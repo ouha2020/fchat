@@ -3,7 +3,10 @@
 
 import { HomeIcon, PhotoIcon, MapPinIcon, LockClosedIcon, PlusIcon, MicrophoneIcon } from "@/components/ui/FamilyIcons";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useComposerFit } from "@/components/ui/useComposerFit";
+import { navigateMenu } from "@/components/ui/menuNavigation";
+import MemberSearch, { matchesMember } from "@/components/ui/MemberSearch";
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 
 import { useLanguage } from "@/components/LanguageProvider";
 import { useDialog } from "@/components/Dialog";
@@ -21,7 +24,13 @@ import {
 } from "@/lib/recordingService";
 import type { FamilyMember } from "@/types/member";
 
+export type ChatComposerHandle = {
+  replyPrivately: (memberId: string) => void;
+  hasUnsent: () => boolean;
+};
+
 interface Props {
+  replyRef?: Ref<ChatComposerHandle>;
   disabled?: boolean;
   sending?: boolean;
   onSendText: (text: string) => Promise<SendTextResult> | SendTextResult;
@@ -31,6 +40,7 @@ interface Props {
   members?: FamilyMember[];
   currentMemberId?: string | null;
   whisperTargetId?: string | null;
+  onExitWhisper?: () => void;
   onSelectWhisper?: (memberId: string) => void;
   keeperMode?: boolean;
   onOpenKeeper?: () => void;
@@ -43,6 +53,7 @@ type RecordingState =
       handle: RecordingHandle;
       elapsedMs: number;
       stopping: boolean;
+      manual: boolean;
     }
   | {
       status: "uploading";
@@ -67,6 +78,7 @@ const inputShellClass =
   "native-input-bar relative z-50 mx-auto min-h-[61px] w-full max-w-3xl shrink-0 overflow-visible border-t border-white/70";
 
 export default function ChatInput({
+  replyRef,
   disabled,
   sending,
   onSendText,
@@ -77,6 +89,7 @@ export default function ChatInput({
   currentMemberId = null,
   whisperTargetId = null,
   onSelectWhisper,
+  onExitWhisper,
   keeperMode = false,
   onOpenKeeper,
 }: Props) {
@@ -84,6 +97,14 @@ export default function ChatInput({
   const dialog = useDialog();
   const toast = useToast();
   const [text, setText] = useState("");
+  const draftVersion = useRef(0);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const submittingText = useRef(false);
+  const [recipientQuery, setRecipientQuery] = useState("");
+  const recipientsRef = useRef(members);
+  useLayoutEffect(() => { recipientsRef.current = members; }, [members]);
+  const imageAudience = useRef<string | null>(null);
+  const reselectRef = useRef<HTMLButtonElement>(null);
   const [recordingState, setRecordingState] = useState<RecordingState>({
     status: "idle",
   });
@@ -100,20 +121,66 @@ export default function ChatInput({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const recordingStateRef = useRef<RecordingState>(recordingState);
   const voiceButtonRef = useRef<HTMLButtonElement>(null);
+  const recordingAudience = useRef<string | null>(null);
+  const keyboardRecording = useRef(false);
   const recordingBarRef = useRef<HTMLDivElement>(null);
   const safeRectRef = useRef<DOMRect | null>(null);
   const [slideOffActive, setSlideOffActive] = useState(false);
   const isHoldingRef = useRef(false);
   const recordingRequestRef = useRef<AbortController | null>(null);
   const docPointerCleanupRef = useRef<(() => void) | null>(null);
-  const whisperCandidates = members.filter(
+  const whisperCandidates = useMemo(() => members.filter(
     (member) => member.status === "active" && member.id !== currentMemberId,
-  );
+  ), [members, currentMemberId]);
+  const recipient = whisperCandidates.find((member) => member.id === whisperTargetId);
+  const blocked = whisperTargetId !== null && !recipient;
   const canPickWhisper = Boolean(onSelectWhisper) && whisperCandidates.length > 0;
 
+  const visibleRecipients = useMemo(() => recipientQuery
+    ? whisperCandidates.filter((m) => matchesMember(m.nickname, recipientQuery)) : whisperCandidates,
+    [recipientQuery, whisperCandidates]);
+  // An unanswered microphone permission request has no draft; unmount aborts it.
+  const unsent = !!text || recordingState.status !== "idle";
+  useImperativeHandle(replyRef, () => ({
+    hasUnsent: () => unsent,
+    replyPrivately(memberId) {
+      if (disabled || sending || recordingRequestRef.current || recordingState.status !== "idle") {
+        toast.info(t("chatBusy"));
+        return;
+      }
+      void handleSelectWhisper(memberId, true);
+    },
+  }));
+
+  useComposerFit(fieldRef, text, recordingState.status === "idle");
   useEffect(() => {
+    if (!unsent) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsent]);
+
+  useLayoutEffect(() => {
     recordingStateRef.current = recordingState;
   }, [recordingState]);
+
+  useLayoutEffect(() => {
+    if (!blocked) return;
+    // A pending microphone permission or pointer-up must not send after removal.
+    const current = recordingStateRef.current;
+    if (current.status === "uploading" || current.status === "failed") return;
+    recordingRequestRef.current?.abort();
+    recordingRequestRef.current = null;
+    removeDocPointerListeners();
+    if (current.status === "recording") {
+      current.handle.cancel();
+      setRecordingState({ status: "idle" });
+    }
+    setActionsOpen(false);
+  }, [blocked]);
 
   useEffect(() => {
     return () => {
@@ -129,6 +196,12 @@ export default function ChatInput({
   useEffect(() => {
     if (recordingState.status === "recording" && recordingBarRef.current) {
       safeRectRef.current = recordingBarRef.current.getBoundingClientRect();
+      if (keyboardRecording.current) {
+        recordingBarRef.current.querySelector("button")?.focus({ preventScroll: true });
+      }
+    } else if (recordingState.status === "idle" && keyboardRecording.current) {
+      keyboardRecording.current = false;
+      voiceButtonRef.current?.focus({ preventScroll: true });
     }
   }, [recordingState.status]);
 
@@ -150,15 +223,21 @@ export default function ChatInput({
     if (recordingState.status !== "recording") return;
     if (recordingState.stopping) return;
     if (recordingState.elapsedMs < MAX_RECORD_MS) return;
+    if (recordingState.manual || slideOffActive) {
+      handleCancelRecording();
+      setPrivacyNotice(t("inputVoiceCancelled"));
+      return;
+    }
     void stopRecording();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recordingState]);
+  }, [recordingState, slideOffActive]);
 
   useEffect(() => {
     const visualViewport = window.visualViewport;
     let viewportFrame = 0;
 
     function discardForPrivacy() {
+      audioRef.current?.pause();
       const current = recordingStateRef.current;
       if (current.status !== "recording" && !recordingRequestRef.current) return;
       if (current.status === "uploading" || current.status === "failed") return;
@@ -211,17 +290,18 @@ export default function ChatInput({
       if (!target) return;
       if (moreMenuRef.current?.contains(target)) return;
       if (moreButtonRef.current?.contains(target)) return;
-      if (whisperPickerRef.current?.contains(target)) return;
+      if (whisperPickerRef.current?.contains(target) || reselectRef.current?.contains(target)) return;
       if (whisperButtonRef.current?.contains(target)) return;
       setActionsOpen(false);
       setWhisperPickerOpen(false);
     }
 
     function handleEscape(event: KeyboardEvent) {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
         setActionsOpen(false);
         setWhisperPickerOpen(false);
-        moreButtonRef.current?.focus({ preventScroll: true });
+        (reselectRef.current ?? moreButtonRef.current)?.focus({ preventScroll: true });
       }
     }
 
@@ -284,7 +364,8 @@ export default function ChatInput({
       const target = whisperPickerOpen
         ? whisperPickerRef.current
         : moreMenuRef.current;
-      target?.focus({ preventScroll: true });
+      const first = !whisperPickerOpen && target?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)');
+      (first || target)?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
   }, [actionsOpen, whisperPickerOpen]);
@@ -311,7 +392,7 @@ export default function ChatInput({
     isHoldingRef.current = false;
   }
 
-  function addDocPointerListeners() {
+  function addDocPointerListeners(pointerId: number) {
     function isInZone(clientX: number, clientY: number): boolean {
       const rect = safeRectRef.current;
       if (!rect) return true;
@@ -324,10 +405,12 @@ export default function ChatInput({
     }
 
     function handlePointerMove(e: PointerEvent) {
+      if (e.pointerId !== pointerId) return;
       setSlideOffActive(!isInZone(e.clientX, e.clientY));
     }
 
     function handlePointerUp(e: PointerEvent) {
+      if (e.pointerId !== pointerId) return;
       removeDocPointerListeners();
       const current = recordingStateRef.current;
       if (current.status === "idle") {
@@ -343,7 +426,8 @@ export default function ChatInput({
       }
     }
 
-    function handlePointerCancel() {
+    function handlePointerCancel(e: PointerEvent) {
+      if (e.pointerId !== pointerId) return;
       removeDocPointerListeners();
       const current = recordingStateRef.current;
       if (current.status === "idle") {
@@ -368,28 +452,35 @@ export default function ChatInput({
 
   async function submit() {
     const trimmed = text.trim();
-    if (!trimmed || disabled || sending || recordingState.status !== "idle") return;
+    if (!trimmed || blocked || disabled || sending || submittingText.current ||
+        recordingRequestRef.current || recordingState.status !== "idle") return;
+    submittingText.current = true;
     setActionsOpen(false);
     setWhisperPickerOpen(false);
-    const shouldClear = await onSendText(trimmed);
-    if (shouldClearTextAfterSend(shouldClear)) {
-      setText("");
+    const submittedVersion = draftVersion.current;
+    try {
+      const shouldClear = await onSendText(trimmed);
+      if (draftVersion.current === submittedVersion && shouldClearTextAfterSend(shouldClear)) {
+        draftVersion.current++;
+        setText("");
+      }
+    } finally {
+      submittingText.current = false;
     }
   }
 
-  async function handleVoicePointerDown(
-    e: React.PointerEvent<HTMLButtonElement>,
-  ) {
-    if (disabled || sending || recordingState.status !== "idle" || recordingRequestRef.current) return;
-    e.preventDefault();
+  async function beginRecording(e?: React.PointerEvent<HTMLButtonElement>) {
+    if (blocked || disabled || sending || recordingState.status !== "idle" ||
+        submittingText.current || recordingRequestRef.current) return;
+    if (e && (e.button !== 0 || e.isPrimary === false)) return;
+    e?.preventDefault();
     const controller = new AbortController();
     recordingRequestRef.current = controller;
-
-    safeRectRef.current = expandRect(
-      e.currentTarget.getBoundingClientRect(),
-      40,
-    );
-    addDocPointerListeners();
+    recordingAudience.current = whisperTargetId;
+    if (e) {
+      safeRectRef.current = expandRect(e.currentTarget.getBoundingClientRect(), 40);
+      addDocPointerListeners(e.pointerId);
+    }
     isHoldingRef.current = true;
 
     setActionsOpen(false);
@@ -405,6 +496,7 @@ export default function ChatInput({
         });
         if (!ok) return;
         saveRecordingConsent();
+        if (controller.signal.aborted && fieldRef.current) setPrivacyNotice(t("voiceHoldAgain"));
       }
       if (controller.signal.aborted) return;
       const handle = await startRecording(controller.signal);
@@ -413,7 +505,9 @@ export default function ChatInput({
         return;
       }
       recordingStarted = true;
+      keyboardRecording.current = !e;
       setRecordingState({
+        manual: !e,
         status: "recording",
         handle,
         elapsedMs: 0,
@@ -437,7 +531,12 @@ export default function ChatInput({
     const controller = recordingRequestRef.current;
 
     removeDocPointerListeners();
-    setRecordingState({ ...current, stopping: true });
+    if (blocked || recordingAudience.current !== whisperTargetId) {
+      handleCancelRecording();
+      return;
+    }
+    recordingStateRef.current = { ...current, stopping: true };
+    setRecordingState(recordingStateRef.current);
     try {
       const result = await current.handle.stop();
       if (controller?.signal.aborted || recordingRequestRef.current !== controller) return;
@@ -490,13 +589,18 @@ export default function ChatInput({
 
   function dismissFailed() {
     const current = recordingStateRef.current;
+    audioRef.current?.pause();
     cleanupRecordingState(current);
     setRecordingState({ status: "idle" });
   }
 
   async function retrySend() {
     const current = recordingStateRef.current;
-    if (current.status !== "failed") return;
+    if (blocked || sending || disabled || current.status !== "failed" ||
+        recordingRequestRef.current || recordingAudience.current !== whisperTargetId) return;
+    const controller = new AbortController();
+    recordingRequestRef.current = controller;
+    audioRef.current?.pause();
     setRecordingState({
       status: "uploading",
       result: current.result,
@@ -505,29 +609,34 @@ export default function ChatInput({
 
     try {
       await onSendAudio(current.result);
+      if (controller.signal.aborted) return;
       revokeObjectUrl(current.objectUrl);
       audioRef.current?.pause();
       audioRef.current = null;
       setRecordingState({ status: "idle" });
     } catch {
+      if (controller.signal.aborted) return;
       setRecordingState({
         status: "failed",
         result: current.result,
         objectUrl: current.objectUrl,
         error: t("inputAudioSendFailed"),
       });
+    } finally {
+      if (recordingRequestRef.current === controller) recordingRequestRef.current = null;
     }
   }
 
   function handlePickImage() {
-    if (disabled || sending || recordingState.status !== "idle") return;
+    if (blocked || disabled || sending || recordingRequestRef.current || recordingState.status !== "idle") return;
     setActionsOpen(false);
     setWhisperPickerOpen(false);
+    imageAudience.current = whisperTargetId;
     fileRef.current?.click();
   }
 
   function handleSendLocation() {
-    if (disabled || sending || recordingState.status !== "idle") return;
+    if (blocked || recordingRequestRef.current || disabled || sending || recordingState.status !== "idle") return;
     setActionsOpen(false);
     setWhisperPickerOpen(false);
     void onSendLocation();
@@ -536,13 +645,59 @@ export default function ChatInput({
   function handleOpenWhisperPicker() {
     if (disabled || sending || recordingState.status !== "idle" || !canPickWhisper) return;
     setActionsOpen(false);
+    setRecipientQuery("");
     setWhisperPickerOpen(true);
   }
 
-  function handleSelectWhisper(memberId: string) {
-    onSelectWhisper?.(memberId);
+  async function handleSelectWhisper(memberId: string, fromMessage = false) {
+    const target = whisperCandidates.find((m) => m.id === memberId);
+    if (!target || !onSelectWhisper || recordingRequestRef.current || submittingText.current) return;
+    const switching = memberId !== whisperTargetId;
+    // A re-selection after removal is explicit. A shortcut must never silently
+    // move a draft to another audience, including from a paused conversation.
+    const discard = switching && !!whisperTargetId && (!blocked || fromMessage);
+    if (text && switching && (discard || fromMessage)) {
+      const version = draftVersion.current;
+      const confirmed = await dialog.confirm({
+        title: t("chatChangeRecipient"),
+        message: t(discard ? "chatSwitchDraft" : "chatDraftToPrivate", { name: target.nickname }),
+        confirmLabel: t(discard ? "whisperDiscard" : "chatChangeRecipient"),
+        cancelLabel: t("commonCancel"),
+        danger: discard,
+      });
+      if (!confirmed || version !== draftVersion.current || !fieldRef.current) return;
+    }
+    if (!recipientsRef.current.some((m) => m.id === memberId && m.status === "active")) {
+      toast.info(t("whisperTargetUnavailable"));
+      return;
+    }
+    if (switching) {
+      draftVersion.current++;
+      if (discard) setText("");
+      onSelectWhisper(memberId);
+    }
     setActionsOpen(false);
     setWhisperPickerOpen(false);
+    requestAnimationFrame(() => fieldRef.current?.focus({ preventScroll: true }));
+  }
+
+  async function leaveWhisper(next: () => void) {
+    if (recordingRequestRef.current || submittingText.current) return;
+    if (whisperTargetId && text) {
+      const version = draftVersion.current;
+      const confirmed = await dialog.confirm({
+        title: t("whisperDiscard"),
+        message: t("whisperDiscardConfirm"),
+        confirmLabel: t("whisperDiscard"),
+        cancelLabel: t("commonCancel"),
+        danger: true,
+      });
+      if (!confirmed || draftVersion.current !== version) return;
+      draftVersion.current++;
+      setText("");
+    }
+    setWhisperPickerOpen(false);
+    next();
   }
 
   function recordingStartErrorMessage(err: unknown): string {
@@ -565,19 +720,54 @@ export default function ChatInput({
     });
   }
 
+  const whisperBar = whisperTargetId && onExitWhisper ? (
+    <div className="flex flex-wrap items-center gap-x-2 border-b border-violet-100 bg-violet-50 px-3 text-sm text-violet-900">
+      <div role="status" className="flex min-h-11 min-w-0 flex-1 items-center gap-2 font-semibold">
+        <LockClosedIcon className="h-6 w-6 shrink-0" aria-hidden="true" />
+        {recipient ? (
+          <span className="line-clamp-2 break-words py-1 [overflow-wrap:anywhere]" title={recipient.nickname}>
+            {t("whisperModeLabel", { nickname: recipient.nickname })}
+          </span>
+        ) : (
+          <span className="py-2">{t("whisperTargetUnavailable")}</span>
+        )}
+      </div>
+      {recordingState.status === "idle" ? (
+        <div className={blocked ? "flex w-full items-center justify-end gap-2 pb-1" : ""}>
+          {canPickWhisper && (blocked || whisperCandidates.length > 1) ? (
+            <button type="button" ref={reselectRef} disabled={sending} aria-haspopup="dialog"
+              aria-expanded={whisperPickerOpen}
+              className="native-press min-h-11 min-w-11 rounded-xl px-2 text-sm font-semibold text-violet-800 hover:bg-violet-100"
+              onClick={handleOpenWhisperPicker}>
+              {t(blocked ? "whisperReselect" : "chatChangeRecipient")}
+            </button>
+          ) : null}
+          <button type="button" disabled={sending} onClick={() => void leaveWhisper(onExitWhisper)}
+            className="native-press min-h-11 min-w-11 rounded-xl px-2 font-semibold text-violet-800 hover:bg-violet-100">
+            {blocked && text ? t("whisperDiscard") : t("whisperExit")}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  ) : null;
+
   if (recordingState.status === "recording") {
     return (
       <div
         ref={recordingBarRef}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && !event.nativeEvent.isComposing) handleCancelRecording();
+        }}
         className={inputShellClass}
         style={{ paddingBottom: "max(env(safe-area-inset-bottom), 6px)" }}
       >
+        {whisperBar}
         <div className="px-3 py-2 sm:px-4">
           <div
             className={
               slideOffActive
-                ? "flex h-11 items-center justify-center gap-2 rounded-2xl bg-slate-100/90 px-4 text-sm text-slate-500 shadow-sm ring-1 ring-white/70 transition-colors"
-                : "flex h-11 items-center justify-center gap-2 rounded-2xl bg-rose-50/95 px-4 text-sm text-rose-700 shadow-sm ring-1 ring-rose-100/80 transition-colors"
+                ? "flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-slate-100/90 px-4 text-sm text-slate-500 shadow-sm ring-1 ring-white/70 transition-colors"
+                : "flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-rose-50/95 px-4 text-sm text-rose-700 shadow-sm ring-1 ring-rose-100/80 transition-colors"
             }
           >
             <span
@@ -590,8 +780,8 @@ export default function ChatInput({
                     : "inline-block h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-rose-500"
               }
             />
-            <span className="truncate font-semibold">
-              {slideOffActive
+            <span role="status" className="min-w-0 font-semibold leading-tight">
+              {recordingState.manual ? t("voiceManualHint") : slideOffActive
                 ? t("inputRecordingReleaseCancel")
                 : t("inputRecordingHoldHint")}
             </span>
@@ -599,6 +789,15 @@ export default function ChatInput({
               {formatDuration(recordingState.elapsedMs)}
             </span>
           </div>
+          {recordingState.manual && (
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <button type="button" className="btn-secondary" disabled={recordingState.stopping}
+                onClick={handleCancelRecording}>{t("commonCancel")}</button>
+              <button type="button" className="btn-primary chat-compose-send" data-private={!!whisperTargetId}
+                disabled={recordingState.stopping || blocked || recordingState.elapsedMs < MIN_RECORD_MS}
+                onClick={() => void stopRecording()}>{t("commonSend")}</button>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -610,7 +809,8 @@ export default function ChatInput({
         className={inputShellClass}
         style={{ paddingBottom: "max(env(safe-area-inset-bottom), 6px)" }}
       >
-        <div className="flex items-center gap-2 px-3 py-2 sm:px-4">
+        {whisperBar}
+        <div className="flex items-center gap-1.5 px-2.5 py-2 sm:gap-2 sm:px-4">
           <div className="flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-2xl bg-blue-50/95 px-3 text-sm text-blue-700 shadow-sm ring-1 ring-blue-100/80">
             <span
               aria-hidden
@@ -632,10 +832,13 @@ export default function ChatInput({
         className={inputShellClass}
         style={{ paddingBottom: "max(env(safe-area-inset-bottom), 6px)" }}
       >
+        {whisperBar}
         <div className="space-y-2 px-3 py-2 sm:px-4">
-          <div className="rounded-2xl bg-rose-50/95 px-3 py-2 text-xs text-rose-700 shadow-sm ring-1 ring-rose-100/80">
+          <div role="alert" className="rounded-2xl bg-rose-50/95 px-3 py-2 text-xs text-rose-700 shadow-sm ring-1 ring-rose-100/80">
             {recordingState.error}
           </div>
+          <audio ref={audioRef} controls preload="metadata" src={recordingState.objectUrl}
+            aria-label={t("voicePreview")} className="h-11 w-full" controlsList="nodownload" />
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex min-w-40 flex-1 items-center justify-center gap-2 rounded-2xl bg-white/90 px-3 py-3 text-sm text-slate-700 shadow-sm ring-1 ring-white/80">
               <span className="truncate font-semibold">
@@ -655,6 +858,7 @@ export default function ChatInput({
             <button
               type="button"
               className="btn-primary native-press h-10 px-4 text-sm shadow-none"
+              disabled={blocked || sending || disabled}
               onClick={() => void retrySend()}
             >
               {t("inputRetryAudioSend")}
@@ -671,41 +875,46 @@ export default function ChatInput({
       className={inputShellClass}
       style={{ paddingBottom: "max(env(safe-area-inset-bottom), 6px)" }}
     >
-      {actionsOpen ? (
+      {whisperBar}
+      {actionsOpen && !blocked ? (
         <div
           id="chat-input-actions-menu"
           ref={moreMenuRef}
           tabIndex={-1}
-          className="chat-input-actions-popover native-scroll"
+          className="chat-input-actions-popover chat-input-actions-labeled native-scroll"
           style={{ maxHeight: popoverMaxHeight }}
           role="menu"
+          onKeyDown={navigateMenu}
           aria-label={t("inputMoreActions")}
         >
           <button
             type="button"
-            className={iconButtonClass}
-
+            className="chat-input-tool native-press"
             aria-label={t("inputSendImage")}
             title={t("inputSendImage")}
             role="menuitem"
-            disabled={disabled || sending}
+            disabled={blocked || disabled || sending}
             onClick={handlePickImage}
-          ><PhotoIcon className="h-8 w-8" aria-hidden="true" /></button>
+          >
+            <PhotoIcon className="h-9 w-9" aria-hidden="true" />
+            {t("chatToolPhoto")}
+          </button>
           <button
             type="button"
-            className={iconButtonClass}
-
+            className="chat-input-tool native-press"
             aria-label={t("inputSendLocation")}
             title={t("inputSendLocation")}
             role="menuitem"
-            disabled={disabled || sending}
+            disabled={blocked || disabled || sending}
             onClick={handleSendLocation}
-          ><MapPinIcon className="h-8 w-8" aria-hidden="true" /></button>
+          >
+            <MapPinIcon className="h-9 w-9" aria-hidden="true" />
+            {t("chatToolLocation")}
+          </button>
           <button
             ref={whisperButtonRef}
             type="button"
-            className={iconButtonClass}
-
+            className="chat-input-tool native-press"
             aria-label={t("inputWhisper")}
             title={canPickWhisper ? t("inputWhisper") : t("inputWhisperNoMembers")}
             role="menuitem"
@@ -716,22 +925,26 @@ export default function ChatInput({
             }
             disabled={disabled || sending || !canPickWhisper}
             onClick={handleOpenWhisperPicker}
-          ><LockClosedIcon className="h-8 w-8" aria-hidden="true" /></button>
+          >
+            <LockClosedIcon className="h-9 w-9" aria-hidden="true" />
+            {t("inputWhisper")}
+          </button>
           {onOpenKeeper ? (
             <button
               type="button"
-              className="tool-icon-button native-press"
+              className="chat-input-tool native-press"
               aria-label={t("keeperTalk")}
               title={t("keeperTalk")}
               role="menuitem"
-              disabled={disabled || sending}
+              disabled={blocked || disabled || sending}
               onClick={() => {
                 setActionsOpen(false);
                 setWhisperPickerOpen(false);
-                onOpenKeeper();
+                void leaveWhisper(onOpenKeeper);
               }}
             >
-              <HomeIcon className="h-8 w-8" aria-hidden="true" />
+              <HomeIcon className="h-9 w-9" aria-hidden="true" />
+              {t("chatToolKeeper")}
             </button>
           ) : null}
         </div>
@@ -751,20 +964,27 @@ export default function ChatInput({
             <span className="truncate">{t("inputWhisperPick")}</span>
           </div>
           <div className="native-scroll chat-input-whisper-list">
-            {whisperCandidates.map((member) => (
+            {whisperCandidates.length > 5 || recipientQuery ? (
+              <div className="px-2 py-1">
+                <MemberSearch value={recipientQuery} onChange={setRecipientQuery} />
+              </div>
+            ) : null}
+            {!visibleRecipients.length && <p role="status" className="px-4 py-2 text-sm text-slate-600">{t("chatNoPerson")}</p>}
+            {visibleRecipients.map((member) => (
               <button
                 key={member.id}
                 type="button"
                 className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-800 transition hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-200"
-                onClick={() => handleSelectWhisper(member.id)}
+                aria-pressed={member.id === whisperTargetId}
+                onClick={() => void handleSelectWhisper(member.id)}
               >
                 <span
                   aria-hidden
                   className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-violet-100 text-xs font-bold text-violet-700"
                 >
-                  {member.nickname.trim().slice(0, 1) || "?"}
+                  {Array.from(member.nickname.trim())[0] || "?"}
                 </span>
-                <span className="min-w-0 flex-1 truncate font-semibold">
+                <span className="min-w-0 flex-1 break-words font-semibold [overflow-wrap:anywhere]">
                   {member.nickname}
                 </span>
                 {member.id === whisperTargetId ? (
@@ -777,15 +997,18 @@ export default function ChatInput({
           </div>
           <button
             type="button"
-            className="w-full border-t border-slate-100 px-3 py-2 text-sm font-semibold text-slate-500 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-slate-200"
-            onClick={() => setWhisperPickerOpen(false)}
+            className="min-h-11 w-full border-t border-slate-100 px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50"
+            onClick={() => {
+              setWhisperPickerOpen(false);
+              (reselectRef.current ?? moreButtonRef.current)?.focus({ preventScroll: true });
+            }}
           >
             {t("commonCancel")}
           </button>
         </div>
       ) : null}
       {privacyNotice ? (
-        <div className="border-b border-amber-100/70 bg-amber-50/90 px-4 py-2 text-xs text-amber-700">
+        <div role="status" className="border-b border-amber-100/70 bg-amber-50/90 px-4 py-2 text-xs text-amber-700">
           {privacyNotice}
         </div>
       ) : null}
@@ -797,7 +1020,7 @@ export default function ChatInput({
           className="hidden"
           onChange={async (e) => {
             const f = e.target.files?.[0];
-            if (f) await onPickImage(f);
+            if (f && !blocked && imageAudience.current === whisperTargetId) await onPickImage(f);
             if (fileRef.current) fileRef.current.value = "";
           }}
         />
@@ -808,7 +1031,7 @@ export default function ChatInput({
 
           aria-label={t("inputMoreActions")}
           title={t("inputMoreActions")}
-          disabled={disabled || sending}
+          disabled={blocked || disabled || sending}
           aria-haspopup="menu"
           aria-expanded={actionsOpen}
           aria-controls={actionsOpen ? "chat-input-actions-menu" : undefined}
@@ -826,21 +1049,31 @@ export default function ChatInput({
           }}
           aria-label={t("inputRecordVoice")}
           title={t("inputRecordVoice")}
-          disabled={disabled || sending}
-          onPointerDown={(e) => {
-            void handleVoicePointerDown(e);
-          }}
+          disabled={blocked || disabled || sending}
+          onPointerDown={(e) => void beginRecording(e)}
+          onContextMenu={(e) => e.preventDefault()}
+          onClick={(e) => { if (e.detail === 0) void beginRecording(); }}
         ><MicrophoneIcon className="h-8 w-8" aria-hidden="true" /></button>
         <textarea
+          ref={fieldRef}
           rows={1}
-          className="field max-h-32 min-h-[44px] flex-1 resize-none rounded-xl border-stone-200 bg-white/95 py-3 shadow-none focus:border-brand-300"
-          aria-label={keeperMode ? t("keeperInputPlaceholder") : t("inputPlaceholder")}
+          className="field chat-compose-field flex-1 resize-none"
+          data-private={whisperTargetId !== null}
+          aria-label={recipient ? t("whisperModeLabel", { nickname: recipient.nickname })
+            : keeperMode ? t("keeperInputPlaceholder") : t("inputPlaceholder")}
+          autoComplete="off"
+          spellCheck={whisperTargetId ? false : undefined}
           placeholder={keeperMode ? t("keeperInputPlaceholder") : t("inputPlaceholder")}
           value={text}
           disabled={disabled}
           style={{ fontSize: 16 }}
-          onChange={(e) => setText(e.target.value)}
+          readOnly={blocked}
+          onChange={(e) => {
+            draftVersion.current++;
+            setText(e.target.value);
+          }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
               void submit();
@@ -849,8 +1082,11 @@ export default function ChatInput({
         />
         <button
           type="button"
-          className="btn-primary native-press min-h-11 rounded-xl px-3 shadow-none"
-          disabled={disabled || sending || !text.trim()}
+          className="btn-primary native-press chat-compose-send"
+          data-private={whisperTargetId !== null}
+          aria-busy={sending}
+          onMouseDown={(e) => e.preventDefault()}
+          disabled={blocked || disabled || sending || !text.trim()}
           onClick={() => void submit()}
         >
           {t("commonSend")}

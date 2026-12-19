@@ -1,5 +1,560 @@
 # UI Iteration Latest
 
+## 2026-12-19 · R12 至 R20 · 本地自动化回归通过，待真机验证
+
+- **audit / select**　Codex 依据 TASKS_UI.md 在 R1–R11 工作区继续。已读治理文件与本地 Next 指南，沿用新芽绿和现有路由。设计使用 Stitch 官方本地流程及 product-design 的交互与层级方法。
+- **implement**　R12 聊天查找、定位、私下回复、媒体和草稿保护。R13 日程日期、筛选、共用表单和会话。R14–R16 家人、个人页、设置及进入家庭。R17–R20 共用移动控件、成员背景偏好、相册、维护页交互及列表返回。
+- **范围**　app 下相应页面与 globals.css，components 下聊天、弹窗与 ui 控件，lib 下 i18n、format、pageOrigin 及 chatBackground。沿用身份和服务端权限、同步、私有媒体授权、推送与 SW。旧背景在无法确认图片可见性时不展示，原偏好保留。
+- **集中修复**　app/chat、components/ChatInput、ChatMessage 保留连续消息相册链接，暂停空或重复收件人链接的发送，区分麦克风等待与已有草稿。app/schedule 保护重新输入的同文草稿，app/album 恢复焦点，settings 与 admin/system-health 忽略过时回调。补充 tests/browser 与 lib/chatBackground.test.ts。
+- **validate / review**　隔离副本使用合成数据。npm run lint、typecheck、test（219 项）、test:e2e（Chromium 125 项，单进程、零重试）、build 和 git diff --check 通过。360、390、430px 及短屏横屏检查元素尺寸、可见性和触控。未截图。
+- **record / continue**　未连接真机，录音为合成音轨，组合输入和通知回流为浏览器模拟。iOS、Android 键盘、权限中断、锁屏摘要与系统投递待复核。未连接生产服务。按任务分别撤销本批相关改动，保留原有未提交内容和旧偏好。普通消息逐人回执、结构化引用回复和完整跨日范围检索需另议数据支持。
+
+
+## 2026-12-18 · R6 至 R11 移动布局复核
+
+- 本次共八个小任务，均在既有未提交工作区基础上增量完成。按 Google Labs Stitch 的 extract-design-md 和 enhance-prompt 本地步骤提炼现有规范与页面方案。云环境未挂载先前安装的副本，使用官方公开技能文件。没有上传项目素材、调用云端生成、提交或部署。
+- 最终隔离副本与工作区的应用、组件、测试及公共资源已核对。lint、typecheck、216 项单元及路由测试、96 项浏览器回归、生产构建、git diff --check 通过。浏览器使用合成家庭，单 worker、零重试，不能证明系统投递。仓库外留存 16 个场景 × 360、390、430px 的 48 组前后对照。私聊长草稿对照 R11 前后，其余对照 R5 与对应任务完成后。
+- 390 × 844px 合成样本的日程周视图内容高度从 1232px 收至 944px，设置从 1430px 收至 1347px。保留日程操作、确认和权限边界。聊天普通连续文本可缩减重复信息，私聊和家庭消息分开显示。
+- 发布 NO-GO。未连接 iOS、Android，R5 中的 TC-016、018、021、023、031、033、034、035 仍为 BLOCKED。优先在两平台验证私聊收件人、输入法、录音和锁屏通知回流，详见下方第五轮验收记录。
+
+## 2026-12-18 · R11 聊天与日程多行草稿
+
+### 基本信息与 audit
+
+- Codex，TASKS_UI.md P1：F-011、015、033、034。聊天和日程共用书写区的多行草稿按可视空间自适应，高度受限时内滚；不得改变选人、组合输入、录音或发送逻辑。
+- 已核对 AGENTS、UI_RULES、DESIGN_SYSTEM、CODEX_UI_LOOP、前次日志、浏览器回归说明与 Next 本地 CSS、客户端边界、Link、Image 指南。以 R5 工作区为起点，在隔离副本使用合成数据。
+
+### select 与 implement
+
+- app/globals.css、components/ChatInput.tsx、app/schedule/page.tsx、DESIGN_SYSTEM.md 和 tests/browser/composer-privacy.spec.ts。书写区随草稿增高，超过四行内滚，视口高度至多 600px 时限制两行。日程详情仅在书写区聚焦时跟随高度变化，离开时清理 ResizeObserver。
+- 仅改本轮展示或对应验证。沿用原组件和数据源，未改 Auth、API、RPC、权限、缓存、Realtime、Push、Storage、SW 或数据库。
+
+### validate
+
+- npm run lint、npm run typecheck、npm run test（216）、npm run build、git diff --check 通过。无 test:lhci。
+- npm run test:e2e 全量 96/96 通过，零重试。覆盖 1000 条历史、日期与私聊分组、组合输入、录音打断、通知定位、窄屏代码遮罩、日程详情、多行收起和先聚焦再压缩视口。单 worker，拦截外部数据请求。360、390、430px 均已复核，页面无横向滚动。仓库外保存 Chromium 截图。未连接真机。
+
+### review 与 record
+
+- UX、无障碍与性能。390px 下同一段私聊草稿从 46px 增至 118px，清空后复原。日程双行从 46px 增至 70px。冻结时间会延迟聊天自动定位，改用正常走时后，三宽最新消息底边均为 620px，阅读区底边为 658px。未修改录音、组合输入、收件人或提交途径。保留焦点与可读名称，无新增资源依赖或数据请求。
+- 风险与后续。不支持 field-sizing 的环境退回原生单行内滚。浏览器测试阻止 Service Worker，真实移动端系统权限和推送尚未验证。下一项为 优先补 TC-035，使用隔离测试家庭按 D01～D05 覆盖 iOS 与 Android 的输入法、权限、录音和真实通知。
+- 回滚时单独恢复本轮涉及的 JSX、样式或对应测试差异，不回退原工作树或其他轮次。同步调整此条记录与任务标记。
+
+## 2026-12-18 · R10b 移动欢迎页
+
+### 基本信息与 audit
+
+- Codex，TASKS_UI.md P2：F-001、002、007。欢迎页重新安排插图和入口，保证短屏、长文案及身份恢复路径。
+- 已核对 AGENTS、UI_RULES、DESIGN_SYSTEM、CODEX_UI_LOOP、前次日志、浏览器回归说明与 Next 本地 CSS、客户端边界、Link、Image 指南。以 R5 工作区为起点，在隔离副本使用合成数据。
+
+### select 与 implement
+
+- app/page.tsx、lib/i18n.ts。核对现有 ensureFamilyCode、safeRestoreSession 和注册链接。创建与加入入口纵向排列，注明受邀邮箱及家庭代码，入口说明、已有家庭提示和账号链接随界面语种显示。
+- 仅改本轮展示或对应验证。沿用原组件和数据源，未改 Auth、API、RPC、权限、缓存、Realtime、Push、Storage、SW 或数据库。
+
+### validate
+
+- npm run lint、npm run typecheck、npm run test（216）、npm run build、git diff --check 通过。无 test:lhci。
+- npm run test:e2e entry-accessibility 访客场景 3/3。单 worker，拦截外部数据请求。360、390、430px 均已复核，页面无横向滚动。仓库外保存 Chromium 截图。未连接真机。
+
+### review 与 record
+
+- UX、无障碍与性能。三宽 844px 与 667px 中文视口及英文长文案复核。沿用欢迎图，原插画中日文标语保留。登录和忘记密码触控区至少 44px。英文截图等待界面语种更新后再取。保留焦点与可读名称，无新增资源依赖或数据请求。
+- 风险与后续。极短屏、放大或长译文可纵向滚动，实际邮件和已有账号服务未连接。下一项为 R11 多行书写区。
+- 回滚时单独恢复本轮涉及的 JSX、样式或对应测试差异，不回退原工作树或其他轮次。同步调整此条记录与任务标记。
+
+## 2026-12-18 · R10a 家庭设置
+
+### 基本信息与 audit
+
+- Codex，TASKS_UI.md P2：F-037、042、044。设置页将家庭代码与邀请动作就近排列，保留遮罩、通知和权限边界。
+- 已核对 AGENTS、UI_RULES、DESIGN_SYSTEM、CODEX_UI_LOOP、前次日志、浏览器回归说明与 Next 本地 CSS、客户端边界、Link、Image 指南。以 R5 工作区为起点，在隔离副本使用合成数据。
+
+### select 与 implement
+
+- app/settings/page.tsx、tests/browser/family-actions.spec.ts。核对 handleCopy、maskFamilyCode 和管理员分支。代码、显隐与两项复制操作相邻，身份信息独立成组，语言切换沿用选中色。
+- 仅改本轮展示或对应验证。沿用原组件和数据源，未改 Auth、API、RPC、权限、缓存、Realtime、Push、Storage、SW 或数据库。
+
+### validate
+
+- npm run lint、npm run typecheck、npm run test（216）、npm run build、git diff --check 通过。无 test:lhci。
+- npm run test:e2e 剪贴板成功及失败、遮罩、角色、返回路径和三语 6/6。单 worker，拦截外部数据请求。360、390、430px 均已复核，页面无横向滚动。仓库外保存 Chromium 截图。未连接真机。
+
+### review 与 record
+
+- UX、无障碍与性能。家庭代码按需折行。360px 下复制单列，390px 和 430px 双列。遮罩和显隐可用键盘切换，不向未授权成员展示管理员按钮。保留焦点与可读名称，无新增资源依赖或数据请求。
+- 风险与后续。系统剪贴板权限待真机复核。下一项为 R10b 欢迎页。
+- 回滚时单独恢复本轮涉及的 JSX、样式或对应测试差异，不回退原工作树或其他轮次。同步调整此条记录与任务标记。
+
+## 2026-12-18 · R9b 个人页与日程清单
+
+### 基本信息与 audit
+
+- Codex，TASKS_UI.md P2：F-040、041。个人页精简身份区与日程空态，保留头像操作和四组完整列表。
+- 已核对 AGENTS、UI_RULES、DESIGN_SYSTEM、CODEX_UI_LOOP、前次日志、浏览器回归说明与 Next 本地 CSS、客户端边界、Link、Image 指南。以 R5 工作区为起点，在隔离副本使用合成数据。
+
+### select 与 implement
+
+- app/me/page.tsx。核对 personalDashboardService、avatarService 和缓存上下文。头像操作显示文字，身份区下方按四组展示日程，保留查看日程和各事项跳转。
+- 仅改本轮展示或对应验证。沿用原组件和数据源，未改 Auth、API、RPC、权限、缓存、Realtime、Push、Storage、SW 或数据库。
+
+### validate
+
+- npm run lint、npm run typecheck、npm run test（216）、npm run build、git diff --check 通过。无 test:lhci。
+- npm run test:e2e 个人资料、头像与仪表盘 6/6。单 worker，拦截外部数据请求。360、390、430px 均已复核，页面无横向滚动。仓库外保存 Chromium 截图。未连接真机。
+
+### review 与 record
+
+- UX、无障碍与性能。合成空态和有安排状态在三宽下均可查看四组标题。头像变更及删除继续独立。时间、私密锁、负责人和重复标识保留。保留焦点与可读名称，无新增资源依赖或数据请求。
+- 风险与后续。真机照片选择与系统授权弹窗待测。截图发现日程会话多行草稿在单行框内需滚动，另列 R11。下一项为 R10a 设置。
+- 回滚时单独恢复本轮涉及的 JSX、样式或对应测试差异，不回退原工作树或其他轮次。同步调整此条记录与任务标记。
+
+## 2026-12-18 · R9a 家庭通讯录
+
+### 基本信息与 audit
+
+- Codex，TASKS_UI.md P2：F-036、037。成员通讯录区分家人与助理，保留悄悄话和管理权限。
+- 已核对 AGENTS、UI_RULES、DESIGN_SYSTEM、CODEX_UI_LOOP、前次日志、浏览器回归说明与 Next 本地 CSS、客户端边界、Link、Image 指南。以 R5 工作区为起点，在隔离副本使用合成数据。
+
+### select 与 implement
+
+- app/members/page.tsx。核对 lib/memberService.ts 和 PageHeader。助理入口整行可点，家人列表按身份、活跃状态和联系动作排列。
+- 仅改本轮展示或对应验证。沿用原组件和数据源，未改 Auth、API、RPC、权限、缓存、Realtime、Push、Storage、SW 或数据库。
+
+### validate
+
+- npm run lint、npm run typecheck、npm run test（216）、npm run build、git diff --check 通过。无 test:lhci。
+- npm run test:e2e member contact、non-admin、reduced motion 3/3。单 worker，拦截外部数据请求。360、390、430px 均已复核，页面无横向滚动。仓库外保存 Chromium 截图。未连接真机。
+
+### review 与 record
+
+- UX、无障碍与性能。三宽下按钮无重叠，助理有说明，链接保留可读名称。移除与悄悄话分开，仅管理员可见移除，取消后焦点返回。保留焦点与可读名称，无新增资源依赖或数据请求。
+- 风险与后续。需真机复核屏幕阅读器表述与系统字号。下一项为 R9b 个人页。
+- 回滚时单独恢复本轮涉及的 JSX、样式或对应测试差异，不回退原工作树或其他轮次。同步调整此条记录与任务标记。
+
+## 2026-12-18 · R8 日程详情与会话
+
+### 基本信息与 audit
+
+- Codex，TASKS_UI.md P1：F-027、033、034。详情抽屉突出时间与负责人，保留提醒、会话、编辑、键盘避让和确认。
+- 已核对 AGENTS、UI_RULES、DESIGN_SYSTEM、CODEX_UI_LOOP、前次日志、浏览器回归说明与 Next 本地 CSS、客户端边界、Link、Image 指南。以 R5 工作区为起点，在隔离副本使用合成数据。
+
+### select 与 implement
+
+- app/schedule/page.tsx、DESIGN_SYSTEM.md、tests/browser/schedule-interaction.spec.ts。检查 scheduleService、协作和权限组件。详情时间前置，四项信息分两列，备注与提醒可展开，会话用同一套输入区样式。
+- 仅改本轮展示或对应验证。沿用原组件和数据源，未改 Auth、API、RPC、权限、缓存、Realtime、Push、Storage、SW 或数据库。
+
+### validate
+
+- npm run lint、npm run typecheck、npm run test（216）、npm run build、git diff --check 通过。无 test:lhci。
+- npm run test:e2e schedule-interaction 与 schedule-privacy 专项 10/10。摘要对齐后重测长备注与三宽聚焦共 4/4。单 worker，拦截外部数据请求。360、390、430px 均已复核，页面无横向滚动。仓库外保存 Chromium 截图。未连接真机。
+
+### review 与 record
+
+- UX、无障碍与性能。同屏显示标题、时间和确认状态。会话最大化时保留时间和备注。长备注、私密范围、横屏与 520px 高度实测，私聊发送沿用明确选择的目标。保留焦点与可读名称，无新增资源依赖或数据请求。
+- 风险与后续。系统键盘、原生录音和真实推送待真机复核。下一项为 R9a 家庭成员。
+- 回滚时单独恢复本轮涉及的 JSX、样式或对应测试差异，不回退原工作树或其他轮次。同步调整此条记录与任务标记。
+
+## 2026-12-18 · R7 日程浏览
+
+### 基本信息与 audit
+
+- Codex，TASKS_UI.md P1：F-025、028、032。日程浏览视图压缩重复空态与日历留白，保留搜索、视图切换、今日定位、私密范围和独立操作。
+- 已核对 AGENTS、UI_RULES、DESIGN_SYSTEM、CODEX_UI_LOOP、前次日志、浏览器回归说明与 Next 本地 CSS、客户端边界、Link、Image 指南。以 R5 工作区为起点，在隔离副本使用合成数据。
+
+### select 与 implement
+
+- app/schedule/page.tsx。检查 lib/scheduleService.ts，保留按范围读取、筛选和选日跳转。今日预览改为 44px 操作行，月历日期居中放大，周视图空日单行，日程卡区分时间、责任与管理操作。
+- 仅改本轮展示或对应验证。沿用原组件和数据源，未改 Auth、API、RPC、权限、缓存、Realtime、Push、Storage、SW 或数据库。
+
+### validate
+
+- npm run lint、npm run typecheck、npm run test（216）、npm run build、git diff --check 通过。无 test:lhci。
+- npm run test:e2e schedule-interaction.spec.ts 6/6。单 worker，拦截外部数据请求。360、390、430px 均已复核，页面无横向滚动。仓库外保存 Chromium 截图。未连接真机。
+
+### review 与 record
+
+- UX、无障碍与性能。复核三种视图各三宽。日期按钮与事件按钮保持独立，日程卡标题覆盖正文区，完成和删除按钮分离，按键不触发详情。保留焦点与可读名称，无新增资源依赖或数据请求。
+- 风险与后续。月历长标题仍节略，点事项可读完整标题，点日期可看当天清单。下一项为 R8 日程详情。
+- 回滚时单独恢复本轮涉及的 JSX、样式或对应测试差异，不回退原工作树或其他轮次。同步调整此条记录与任务标记。
+
+## 2026-12-18 · R6 聊天阅读与书写区
+
+### 基本信息与 audit
+
+- Codex，TASKS_UI.md P1：F-011、015、018、021、022。聊天阅读与书写区按日期和发言人整理，保留每条消息相册入口、隐私标识、长按、历史与目标定位。
+- 已核对 AGENTS、UI_RULES、DESIGN_SYSTEM、CODEX_UI_LOOP、前次日志、浏览器回归说明与 Next 本地 CSS、客户端边界、Link、Image 指南。以 R5 工作区为起点，在隔离副本使用合成数据。
+
+### select 与 implement
+
+- app/chat/page.tsx、components/ChatMessageRow.tsx、ChatMessage.tsx、ChatInput.tsx、app/globals.css、DESIGN_SYSTEM.md 和 tests/browser/composer-privacy.spec.ts。检查 ChatMessageViewport 与 messageService，按本地日期分段，普通连续文本的昵称与角色仅在读屏中重复。收件人状态沿用 R1。
+- 仅改本轮展示或对应验证。沿用原组件和数据源，未改 Auth、API、RPC、权限、缓存、Realtime、Push、Storage、SW 或数据库。
+
+### validate
+
+- npm run lint、npm run typecheck、npm run test（216）、npm run build、git diff --check 通过。无 test:lhci。
+- npm run test:e2e 私聊、历史、录音和通知共 34/34，输入区样式调整后以测试端口 3103 单独重跑跨日、私聊草稿和输入法 3/3。单 worker，拦截外部数据请求。360、390、430px 均已复核，页面无横向滚动。仓库外保存 Chromium 截图。未连接真机。
+
+### review 与 record
+
+- UX、无障碍与性能。同日同人五分钟内普通文本可收紧，跨日、私聊和撤回中断分组。每条仍有头像、时间、长按与键盘菜单，360px 连续长文不横滚。日期分界不计入定位节点。保留焦点与可读名称，无新增资源依赖或数据请求。
+- 风险与后续。真实系统输入法、麦克风和通知回流仍需设备。下一项为 R7 日程浏览。
+- 回滚时单独恢复本轮涉及的 JSX、样式或对应测试差异，不回退原工作树或其他轮次。同步调整此条记录与任务标记。
+
+## 2026-12-18 · 第五轮移动端验收复核
+
+### 范围与证据
+
+- Codex，TASKS_UI.md 第五轮 R5a～g。按编号逐项复核。既有四轮的未提交修改保留，未暂存、提交或部署。实现范围限页面、语义样式、翻译、浏览器测试和治理记录。未改变 API、RPC、migration、RLS、Auth、Storage 授权、Realtime、服务端 Push 或 Service Worker。
+- 最终工作区在独立副本执行 npm run lint、npm run typecheck、npm run test（35 文件 216 项）、npm run build 与 git diff --check，通过。npm run test:e2e 最终 92/92，单 worker、零重试。隔离副本使用 3102 端口替换测试专用 3101，已对比 242 个文件，除测试端口外完全一致。原端口的日程专项 8/8。无 test:lhci。三宽 27 对图见仓库外交付包。
+- 本地 Supabase 真实 anon RPC 29/29，含既有权限矩阵 18 项，全部回滚。额外本地端到端签名测试使用合成的两户五身份及私有媒体。私聊图片、日程私密语音仅 A、B 得到签名并下载与原始字节一致的内容。C、非参与管理员 D 和另一家庭 E 均 403。B 移除后新签名 401，旧链接立即仍 200，等待 306 秒后均 400。签名按原有 300 秒时效过期，移除不追溯吊销。临时家庭及媒体已清理。
+- 隔离本地 Auth 测试覆盖未获邀注册拒绝、已有合成账号登录、成员与家庭管理员不能代替所有者、所有者开关加入、移除、同名恢复与换码。核对四项系统事件与健康目录可读性，已清理合成家庭及临时账号。未授予平台权限，不涉及真实邮件。
+- 推送验证采用本地服务逻辑、真实合成收件人与替身传输。私聊限目标，重复请求及活跃聊天在服务端抑制，关闭通知不发送，模拟 404/410 停用、503 安排重试。SW 事件和模拟窗口测试覆盖冷启动 URL、已有窗口、跳转失败降级及四种私聊摘要。摘要仍显示发送人和类型。浏览器页面测试拦截外部请求并阻止 SW，单独的事件测试不代表真实系统投递。
+
+### 验收与后续
+
+- 发布 NO-GO。37 项中 29 PASS、8 BLOCKED。TC-010、012、020 部分测量沿用上轮，证据含义仅限矩阵所列。Linux 云环境没有连接移动真机或授权设备云，iOS、Android 各 0 台。WebKit 下载受限，只有 Chromium 证据。
+- 优先补 TC-035，按 D01～D05 在两平台用隔离测试家庭实测私聊、软键盘、前后台录音、断线、锁屏与连续通知定位。TC-021、023 缺读屏及系统缩放，TC-018 缺新用户无提示寻找入口。TC-016、031 缺邀请制正式配置与真实邮件链路，TC-033 缺真实提醒投递与补偿次数，TC-034 缺平台角色及后台审计。保留 S38 与 UX-007 的实机门槛。
+- 回退时按下列任务局部撤销，不覆盖先前未提交变更。保护私聊不得降级为家庭可见。
+
+---
+
+## 2026-12-18 · R5g · 先聚焦再打开键盘的日程会话
+
+### audit → select
+
+- Codex，TASKS_UI.md R5g / P1，TC-004、024、028、035。复核 Next 本地客户端指南、日程详情滚动区和原压缩视口用例。原用例先缩小再输入，无法覆盖移动端先聚焦再出现键盘的顺序。长草稿下复现输入、发送都在视口外。
+
+### implement
+
+- app/schedule/page.tsx、tests/browser/schedule-privacy.spec.ts。高度改变或收件人状态变化后，仅在记录框有焦点且未展开全屏时校正详情正文滚动。保留用户焦点、输入、提交和权限处理，不滚动外层页面。
+
+### validate → review
+
+- npm run lint、npm run typecheck、npm run test（216）、npm run build、git diff --check 通过。npm run test:e2e 定向 8/8，覆盖压缩前后两种操作次序、权限变化和组合输入。无 test:lhci。
+- 360、390、430px 先聚焦再降至 520px，输入框底部由 y=758/722/722 回到 y=508。844×360/390/430 横向切换和恢复也核对中心命中，6 组长草稿不丢失，无横溢。三宽触控模拟下聊天和日程的合成音轨取消均零上传，正常结束各 1 次上传和 1 次指定收件人提交。
+- 无新网络调用，不读取草稿内容，不随每次输入测量。视口模拟不能验证厂商键盘、真实安全区或录音硬件。
+
+### record
+
+- D02、D03 仍待两类设备。按滚动容器引用和布局效果局部回退，保留原有私聊保护。
+
+---
+
+## 2026-12-18 · R5f · 首页身份入口触控
+
+### audit → select
+
+- Codex，TASKS_UI.md R5f / P2，TC-017。已检查 Next 本地 Link 与样式指南、首页链接、恢复流程和访客测试。首页登录与密码找回高度仅 20px。
+
+### implement
+
+- app/page.tsx、tests/browser/entry-accessibility.spec.ts。扩大点击范围，允许换行，增加焦点圈。保留链接地址、登录、建家和会话逻辑。
+
+### validate → review
+
+- npm run lint、npm run typecheck、npm run test（216）、npm run build、git diff --check 通过。npm run test:e2e 访客三宽用例 3/3，完整结果单列。无 test:lhci。360、390、430px 自动截图与中心命中均通过，登录 44×44、忘记密码 72×44。无新增请求。
+
+### record
+
+- 补充真实操作顺序后发现日程先聚焦再压缩高度会遮住输入，登记 R5g。首页风险为窄屏换行，按样式与尺寸断言局部回退。
+
+---
+
+## 2026-12-18 · R5e · 聊天记录跨分页定位
+
+### audit → select
+
+- Codex，TASKS_UI.md R5e / P1，UX-007、TC-015。复核 Next 本地客户端指南、聊天视口、历史分页、通知用例。连续请求与分页分两次向前插入记录，单次高度差可能被先到的一行消耗。仅调整已显示消息的视口定位。
+
+### implement
+
+- app/chat/page.tsx、tests/browser/recording-notification.spec.ts。显式定位直接滚到目标，现有高亮期间若新增行把目标挤出视口则校正。指针、滚轮、键盘或跟随新发送立即让出定位。保留请求、顺序、URL、历史同步、通知及 SW 行为。
+- 将断言增强为完整可见，加入浏览器自动锚定关闭、A 和分页分别返回、随后用户主动阅读并收到新消息的回归。
+
+### validate → review
+
+- 仅关闭动画的中间版通知定向 11/12，固定分页时序并关闭原生滚动锚定后复现可见比例 0。补充可见性保护后，npm run test:e2e 五个回流场景连续三遍 15/15。npm run lint、npm run typecheck、npm run test（216）、npm run build、git diff --check 均通过。无 test:lhci。
+- 360、390、430px 合成对照，目标行由约 y=52～54 移至 y=76，标题及时间完整。仅高亮期列表变动时测量，未增加轮询、网络或新定时器。未使用真实设备。
+
+### record
+
+- UX-007 保留实机复核。下一项 R5f。仅撤回共享定位与对应测试，不改变既有消息访问权限与数据流程。
+
+---
+
+## 2026-12-18 · R5d · 私聊、语音、输入法与回流交叉验证
+
+### audit → select
+
+- Codex，TASKS_UI.md R5d / P1。对照 browser-regression、commercial-acceptance-runbook、权限矩阵、schema 的助理卡片字段与现有录音、聊天和日程端行为。隔离环境只使用合成数据。真机与实际签名链路单列。
+
+### implement
+
+- tests/browser/fixtures.ts、mobile-acceptance.spec.ts、recording-notification.spec.ts、schedule-privacy.spec.ts。补充合成声音的私聊定向发送与晚授权、日程定位、通知回流中私聊草稿、助理取消、错误空态与离线恢复。未改授权、服务、同步或推送。按 schema 将助理卡片夹具由无发送者修正为发给创建者自身。
+
+### validate → review
+
+- npm run lint、npm run typecheck、npm run test（216）、npm run build、git diff --check 通过，新增测试随最后一轮全量复查。npm run test:e2e 定向首轮 6/7，修正助理后重复三组，助理 3/3，消息和日程定位 8/9，连续点击用例一次 mid 正确但目标完全不在视口。私聊位置与回流 2/2。无 test:lhci。
+- 360、390、430px Chromium 触控模拟下，聊天与日程组合输入中 0 请求，确认后各 1 次且目标正确。三语工具可点，头像与记录框有名称。仅为浏览器证据。隔离本地 anon 回滚测试合并计 29/29，其中仓库 18 项，补充 11 项，未创建媒体对象。
+
+### record
+
+- 记录 R5e 的视口问题及 R5f 的首页触点。UX-007 与 S38 不关闭。测试和夹具可独立回退，保留负向断言。
+
+---
+
+## 2026-12-18 · R5c · 设置返回来源与语种
+
+### audit → select
+
+- Codex，TASKS_UI.md R5c / P2，TC-011、025。复核 Next 本地 Link、useSearchParams、LanguageProvider、成员与加入页。个人页进入设置后旧箭头固定回聊天，提醒健康条目回退到中文。
+
+### implement
+
+- app/me/page.tsx、app/settings/page.tsx、lib/i18n.ts、tests/browser/fixtures.ts、tests/browser/mobile-acceptance.spec.ts。仅识别一个 from=me 标记，返回链接只可去 /me 或 /chat，保留独立聊天入口。日英提醒状态补充到现有字典。测试夹具保留用户刚切换的语言。
+
+### validate → review
+
+- npm run lint、npm run typecheck、npm run test（216）、npm run build、npm run test:e2e 定向 2/2、git diff --check 通过。测试后显式移除再恢复合成会话，避免在加入页自动跳转前误判，纳入最终重跑。无 test:lhci。360、390、430px 截图与点击均从旧 /chat 变为 /me，未知或重复参数保留 /chat。无任意跳转、数据权限和推送改动。真机与全文翻译审校未测。
+
+### record
+
+- 下一项 R5d。可还原来源标记和对应链接，测试随行为调整，无持久数据变更。
+
+---
+
+## 2026-12-18 · R5b · 危险确认辨识度
+
+### audit → select
+
+- Codex，TASKS_UI.md R5b / P1，TC-017、019。检查 Next 本地 CSS 指南、DESIGN_SYSTEM.md、Dialog 和成员、日程操作。白字与旧危险底色对比度仅约 3.67∶1，确认动作未指名。
+
+### implement
+
+- app/globals.css 复用 btn-danger 和 rose 色阶。app/members/page.tsx、app/schedule/page.tsx 复用原动作译文。tests/browser/mobile-acceptance.spec.ts 检查动作、计算色、取消与焦点，不改处理器、确认次数、账户或权限。
+
+### validate → review
+
+- 独立副本 npm run lint、npm run typecheck、npm run test（216）、npm run build、npm run test:e2e 定向 2/2、git diff --check 通过。无 test:lhci。360、390、430px 自动测移除、列表删除和确认均高 44px 且中心可点，白字对比度约 6.29∶1。日程详情取消也恢复焦点。无新增请求和依赖。真机及读屏未测。
+
+### record
+
+- 共享危险按钮同步变深，其他破坏性操作仍需真实角色验证。下一项 R5c。按样式、按钮文案和测试局部撤回，不影响 R5a。
+
+---
+
+## 2026-12-18 · R5a · 日程私聊草稿与收件人保护
+
+### audit → select
+
+- Codex，TASKS_UI.md R5a / P0，F-033、034。核对 AGENTS.md、UI 治理、Next 本地客户端指南、日程详情、Dialog、scheduleService 与浏览器夹具。旧版已有私聊文字时点击退出再按 Enter 会向家庭提交。目标是避免误投，保持原有协作、权限与通知路径。
+
+### implement
+
+- app/schedule/page.tsx、tests/browser/schedule-privacy.spec.ts。只使用主动选择且仍有资格的收件人。文字、位置和语音统一校验，失效暂停，退出需确认放弃文字。取消后焦点恢复。
+
+### validate → review
+
+- 隔离副本 npm run lint、npm run typecheck、npm run test（216）、npm run build、git diff --check 通过。npm run test:e2e 日程录音 8 项通过，首轮新用例发现焦点与定位问题，调整后日程隐私与刷新 5/5。无 test:lhci。
+- 360、390、430px 自动截图均核对退出触点由约 24×16 增至 44×44。旧流程各一次 family 模拟写入，新流程取消保留原目标与草稿，零写入。没有新增后台请求或权限变更。未手测手机、软键盘及屏幕阅读器。
+
+### record
+
+- 真机麦克风与推送仍待验。下一项 R5b。仅回退对应差异，保留防误投校验和测试，不回退前四轮。
+
+---
+
+## 2026-12-18 · 四轮移动端迭代联合复核
+
+### 基本信息与范围
+
+- Codex，TASKS_UI.md QA-001、R1 至 R4b。基线为 9273b66。按任务拆分改动并记录，具体文件、步骤、风险与回滚见下方逐项记录。变更仅限界面交互、语义与本地化、合成测试和治理记录。
+- 保留身份、管理员与所有者边界、悄悄话目标、私人日程、撤回与移除确认、语音图片位置、增量同步和历史恢复。未修改 migration、API、RPC、RLS、Auth、Realtime、Storage、Push 或 Service Worker。未部署。
+
+### 最终验证与证据
+
+- 在不含环境密钥的独立工作副本执行 npm run lint、npm run typecheck、npm run test（35 文件，216 项）、npm run test:e2e（73 项，单 worker，无重试）、npm run build、git diff --check，全部通过。已比对所有 21 个代码与测试文件和测试副本内容。项目无 test:lhci 脚本。
+- Playwright Chromium，合成家庭数据和本地拦截，阻止 Service Worker。三档视口分别为 360、390、430 × 844。每档同场景前后各 16 张，另测 520px 压缩视口。对照图与验收表在仓库外随交付提供，未加入私有素材。
+- TC-001～004：三宽均复现收件人失效后原先 1 次无收件人的模拟发送，新版 0 次且保留草稿。重选、晚回执、组合输入、协作记录另有行为测试。TC-005～009：核对两项拒绝复制、提醒命中、删除与菜单焦点、首错与原生单选。TC-010～015：日期色 #475569 对白底约 7.58∶1。月格事项 24px 高、间隔 2px，完整标题通过名称或日视图获取。三语四项聊天工具均未横溢。通知与游标用例本次通过。
+- TC-017～024：悄悄话退出、会话展开在三宽均 44×44px。会话展开还原保留草稿且零提交。768/1280px 长标题详情的编辑、完成、删除均可聚焦和命中。430px 根字号 200% 时日期与卡片未横溢。这些检查不替代真实设备、读屏器和全部页面无障碍验收。
+
+### 风险、下一步和回滚
+
+- 商用发布 NO-GO。原 37 条产品用例中 21 PASS、12 NOT_RUN、4 BLOCKED。未完整覆盖的用例即使已有部分浏览器证据也保留 NOT_RUN。S38 外部准入未完成，UX-007 的历史间歇问题保留跟踪。实际设备、真实注册邮件和签名服务在当前隔离测试范围之外。
+- 建议在获准的隔离环境，用测试家庭在 iOS Safari/独立 PWA 与 Android Chrome 分别验证软键盘、输入法选词、成员失效、录音取消、双通知回流和缩放。用 VoiceOver、TalkBack 复核读屏。不要向真实家庭发测试消息。
+- 分任务还原对应差异，不整树回退。若需撤回布局调整，保留收件人失效保护和相关自动化用例。无数据回滚步骤。
+
+---
+
+## 2026-12-18 · R4b · 聊天菜单键盘入口与相册名称
+
+### audit → select
+
+- Codex，TASKS_UI.md R4b / P1，F-016、017、018、023。已核对 app/chat/page.tsx、ChatMessageRow、ChatMessage、ChatMessageViewport、Next 本地客户端指南和原始合成页面。手势与消息权限不变，避免对每条消息再增加 Tab 停靠点。
+
+### implement
+
+- app/chat/page.tsx、components/ChatMessageViewport.tsx、components/ChatMessage.tsx、lib/i18n.ts、tests/browser/composer-privacy.spec.ts。聊天记录作为一个可聚焦入口。上下键选可操作消息，Enter 或 Shift+F10 复用原菜单。Esc 与复制后焦点返回消息，链接、媒体控制保留自身键盘行为。相册链接附可见昵称。
+
+### validate → review
+
+- npm run lint、typecheck、test（216）、build、git diff --check 通过。隔离 test:e2e 新增键盘用例通过。360、390、430px 改前改后均按相同路径抓图。私聊不能设重要通知，普通已撤回项跳过，复制、取消回到消息。中日英工具每种语言三宽均 4 项，无横向溢出。
+- 无额外每行监听或请求。只在键盘选行时定位节点，未替换长列表观察器。未改消息正文、收件人、重要通知权限、Push 和同步逻辑。无 test:lhci。真机读屏和硬件键盘待验。
+
+### record
+
+- 回滚限上述键盘事件、焦点入口、昵称标签和用例。后续跟踪 UX-007 历史通知定位与 S38 独立准入，不混入本次 UI 修改。
+
+---
+
+## 2026-12-18 · R4 · 注册与加入、缩放和动效
+
+### audit → select
+
+- Codex，TASKS_UI.md R4 / P1，F-002、007、008、044、045。核对 Next generateViewport、表单和 Playwright 指南，检查 app/create-family/page.tsx、注册准入及找回逻辑。目标是先说明邀请条件、错误可定位、支持方向键与放大。未改接口、恢复流程、Auth、邮件或注册准入。
+
+### implement
+
+- app/join/page.tsx、app/register/page.tsx、components/RoleSelect.tsx、lib/i18n.ts、app/layout.tsx、app/globals.css、tests/browser/entry-accessibility.spec.ts。复用 field-error 与原角色图标，以原生单选组取代按钮模拟。加入时首处缺失项有焦点和关联说明，恢复邮箱独立提示。移除最大缩放限制。减少动态效果下保留消息静态强调及确认内容。
+
+### validate → review
+
+- npm run lint、typecheck、test（216）、build、git diff --check 通过。隔离 test:e2e 初跑误计框架全局 alert，按表单作用域并核对 aria-invalid 后 4/4 通过。三宽均检查注册提示、跳转、错误定位、方向键、Tab、找回邮箱空值与横溢。移除弹窗无入场动画，Esc 恢复焦点。三宽各两组前后截图，目视核对。无 test:lhci。真机缩放、读屏、真实登录和发信未测。
+- 未添加网络请求或新的表单提交路径。创建家庭也使用同一角色组件，真实账号成功路径仍待单独授权的隔离验收。
+
+### record
+
+- 回滚限入口文案、角色控件、错误关联及全局缩放与动效样式。下项 R4b 补同轮聊天菜单键盘操作。
+
+---
+
+## 2026-12-18 · R3b · 设置页邀请与语言
+
+### audit → select
+
+- Codex，TASKS_UI.md R3b / P1，F-037、042。核对设置页、语言提供者、消息身份上下文、Next 客户端指南。旧版忽略剪贴板拒绝后仍提示成功。
+
+### implement
+
+- app/settings/page.tsx、components/LanguageProvider.tsx、lib/i18n.ts、tests/browser/family-actions.spec.ts。管理员复制先核对当前身份，等待写入，区分不支持与写入失败。两按钮和邀请文案随中、日、英切换，同步 html lang。未改家庭代码、读写接口与验证方式。
+
+### validate → review
+
+- npm run lint、typecheck、test（216）、build、git diff --check 通过。隔离 test:e2e 5/5，含拒绝、不支持、模拟延迟成功、语言选择、非管理员不可见。360、390、430px 采集成员、个人、复制与语言切换前后各四图。目视核对窄屏按钮与四组空态，失败时保持遮罩。旧通知按触发时语言短暂显示。无 test:lhci，真机剪贴板待验。
+- 复用 Toast、App Router 和身份上下文，未写敏感日志、未增加网络请求。语言同步不会翻译本来就缺少译文的其他页面。
+
+### record
+
+- 回滚限设置页复制处理与文案、lang 同步及新增用例。下一项 R4。
+
+---
+
+## 2026-12-18 · R3 · 成员联系和个人日程入口
+
+### audit → select
+
+- Codex，TASKS_UI.md R3 / P2，F-036、040、041。核对成员、个人页、头像及 Next Link 指南。原联系按钮只展示图标，个人页要有至少 8 条即将开始的日程才显示查看入口。
+
+### implement
+
+- app/members/page.tsx、app/me/page.tsx、tests/browser/family-actions.spec.ts。助理和悄悄话用图标加名称，独立显示移除。保留四组及计数，空状态改为短文本，查看日程常驻。
+
+### validate → review
+
+- npm run lint、typecheck、test（216）、build、git diff --check 通过。隔离 test:e2e 9 项通过，含三宽布局、360px 四组可见、助理原链接、移除确认取消、成员页发起私聊并验证接收人，原头像与切换回归。未增加业务查询，权限和数据结构未动。无 test:lhci。截图随 R3b 复核，真机待验。
+
+### record
+
+- 下项 R3b。回滚限两页展示与相关合成用例。
+
+---
+
+## 2026-12-18 · R2b · 日程独立操作与月历
+
+### audit → select
+
+- Codex，TASKS_UI.md R2b / P1，F-025、028、032。检查日程卡片、月视图、Next CSS 文档及 lib/scheduleService.ts。卡片父层响应子按钮回车，月历原 16px 高事项难点按。
+
+### implement
+
+- app/schedule/page.tsx、tests/browser/schedule-interaction.spec.ts、tests/browser/fixtures.ts。标题原生按钮覆盖卡片主体，完成、删除独立响应。月历日期与事项分别聚焦，事项至少 24px，提供时间、标题与可见性名称，保留日视图大入口。提醒选项至少 44px。依截图收紧搜索按钮，保留小屏待办数。
+
+### validate → review
+
+- npm run lint、typecheck、test（216）、build、git diff --check 通过。隔离 test:e2e 11 项中 10 项一次通过，月历详情因同名二、四级标题导致断言不唯一；改用精确二级标题，两项键盘用例复跑通过。原型和新版 360/390/430px 各 4 张截图，复核后再次采集。三宽提醒采样由均被挡变为均命中。无 test:lhci。
+- Esc 取消删除后恢复原按钮焦点，零删除，完成仅请求一次。月格仍有省略，详情保留完整标题。无新增列表请求、权限变化或服务变更。真机键盘待验。
+
+### record
+
+- 下一步 R3。回滚仅本任务的日程标记、样式及相应合成测试。
+
+---
+
+## 2026-12-18 · R2 · 日程创建与选词
+
+### audit → select
+
+- Codex，TASKS_UI.md R2 / P0，F-026、027、033。检查日程页、样式、Next.js 表单和 CSS 指南。Tab 到提醒控件会被固定筛选条遮挡，详情记录需要区分确认候选字和正式发送。
+
+### implement
+
+- app/schedule/page.tsx、app/globals.css、lib/i18n.ts、tests/browser/schedule-interaction.spec.ts。搜索改为顶栏展开，创建时收起浏览控件，取消还原搜索和筛选。补记录输入的名称和选词保护。保留原 URL、日期、提醒、私密范围、权限与提交链。
+
+### validate → review
+
+- npm run lint、typecheck、test（216）、build、git diff --check 通过。隔离 npm run test:e2e 4/4 通过，360、390、430px 均验证键盘焦点、实际命中位置及取消后保留筛选，选词期间无创建或通知请求。移除固定工具条测高，未改协作服务。test:lhci 缺失。截图与 R2b 合并复核，真机待验。
+
+### record
+
+- 回滚限以上控件、键盘处理和对应样式、文案、测试。下一项 R2b 独立检验卡片子操作。
+
+---
+
+## 2026-12-18 · R1b · 聊天导航和工具名称
+
+### audit → select
+
+- Codex，TASKS_UI.md R1b / P2，F-012、014、015、022、044。对照 DESIGN_SYSTEM.md 最后补充规则、Next CSS 指南及原三宽截图，仅改变导航和工具展示。
+
+### implement
+
+- app/chat/page.tsx、components/ChatInput.tsx、lib/i18n.ts、app/globals.css。聊天页保持原顶部高度与彩色图标，补常用入口名称。四项工具用等宽布局。仅在聊天工具上使用带文字的网格，保留日程共用容器。
+
+### validate → review
+
+- npm run lint、typecheck、test（216）、build、git diff --check 通过。隔离 Playwright 私聊和消息历史 11 项通过。360、390、430px 改前改后采集并人工看图。三宽均从原先无接收人的 1 次模拟提交变为 0 次，草稿保留。360px 另实测日、英标签无横溢。最终选择器收窄后再做回归。无 test:lhci。
+- UX / A11y：保持操作数与可访问名，标签可见，按钮触控区不小于 44px。性能与安全：不改长列表及权限判断，未增加请求，不改 SW、Realtime、Push、Storage。
+
+### record
+
+- 后续 R2。真机软键盘、屏幕阅读器和系统通知仍待验。回滚限该任务导航 JSX、三语标签和对应样式。
+
+---
+
+## 2026-12-18 · QA-001 与 R1 发送前保护
+
+### audit → select
+
+- Codex，来源 TASKS_UI.md。先单测 QA-001，再处理 R1（P0，F-011、015，TC-001～003）。已读治理文档、浏览器基线、Next 本地客户端与 Playwright 指南、ChatInput、chat、messageService、messageSync、schema 的收件人规则。
+- 原因是目标失效时收件人回落为空、旧响应清除新文字、选词触发发送。限客户端交互，不变更授权、会话及消息写入规则。
+
+### implement
+
+- tests/browser/message-history.spec.ts 限定两项增量测试时钟，另测过期游标。
+- app/chat/page.tsx、components/ChatInput.tsx、lib/i18n.ts 保留私聊意图，暂停失效目标的发送并提供重选或确认放弃。输入版本保护、组合键保护。新增 tests/browser/composer-privacy.spec.ts。
+
+### validate → review
+
+- 独立合成副本。QA-001 三项通过，私聊四项浏览器用例通过，含重选、取消、退出、延迟回执及合成 IME。npm run lint、typecheck、test（216）、build 与 git diff --check 通过。完整回归与三宽视觉复核见同轮后续记录。无 test:lhci。
+- UX / A11y：状态可读、明确退出，放弃有确认。性能与安全：草稿仅内存，未增加轮询、日志及本地缓存。架构：保留 member_token、recipient、RPC、Push、SW 与私有媒体边界。
+
+### record
+
+- 下项 R1b。真实输入法、麦克风、PWA 和服务端多角色仍需隔离设备复验。回滚仅恢复上述对应文件的任务差异，不恢复其他人的改动。
+
+---
+
 ## 发布接续：2026-10-05 商用候选版
 
 - 用户要求提交、push、合并，并明确确认允许本次 Vercel 自动部署/计费；此前“不提交、不推送”约束在本次发布范围内解除。

@@ -1,14 +1,16 @@
 "use client";
 
+import { PhotoIcon, UsersIcon, CalendarDaysIcon } from "@/components/ui/FamilyIcons";
+import { useListReturn } from "@/components/ui/useListReturn";
 import PageHeader from "@/components/ui/PageHeader";
 
 import {
   CheckCircleIcon,
   ChevronRightIcon,
   Cog6ToothIcon,
-  ClockIcon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
+import { calendarLabel } from "@/lib/format";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -44,8 +46,10 @@ export default function MePage() {
   const [session, setSession] = useState<LocalSession | null>(null);
   const [dashboard, setDashboard] = useState<PersonalDashboard | null>(null);
   const [loading, setLoading] = useState(true);
+  const [retry, setRetry] = useState(0);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const { remember, rememberLink } = useListReturn("me", session, !!dashboard && !loading && !loadError);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const avatarUploadRef = useRef<AbortController | null>(null);
   const dashboardRequestsRef = useRef({
@@ -155,7 +159,7 @@ export default function MePage() {
       cancelled = true;
       invalidateDashboard();
     };
-  }, [invalidateDashboard, language, refreshDashboard, router, t]);
+  }, [invalidateDashboard, language, refreshDashboard, router, t, retry]);
 
   useEffect(() => {
     if (!session) return;
@@ -173,7 +177,11 @@ export default function MePage() {
   }, [refreshDashboard, session]);
 
   function openSchedule(item: PersonalDashboardScheduleItem) {
-    router.push(`/schedule?item=${encodeURIComponent(item.id)}`);
+    remember();
+    const start = new Date(item.starts_at);
+    const date = [start.getFullYear(), String(start.getMonth() + 1).padStart(2, "0"),
+      String(start.getDate()).padStart(2, "0")].join("-");
+    router.push(`/schedule?view=day&date=${date}&item=${encodeURIComponent(item.id)}&from=me`);
   }
 
   async function handleAvatarFile(file: File | null) {
@@ -281,7 +289,10 @@ export default function MePage() {
           <p className="mt-2 text-sm leading-6 text-slate-500">
             {loadError ?? t("meLoadFailed")}
           </p>
-          <Link href="/" className="btn-primary mt-5">
+          <button type="button" className="btn-primary mt-5 w-full" onClick={() => setRetry((n) => n + 1)}>
+            {t("chatRetry")}
+          </button>
+          <Link href="/" className="btn-ghost mt-2">
             {t("chatBackHome")}
           </Link>
         </div>
@@ -292,13 +303,13 @@ export default function MePage() {
   const profile = dashboard.profile;
 
   return (
-    <div className="app-page">
+    <div className="app-page" onClickCapture={rememberLink}>
       <PageHeader
         title={t("meTitle")}
         backLabel={t("commonBackToChat")}
         action={
           <Link
-            href="/settings"
+            href="/settings?from=me"
             className="tool-icon-button native-press shrink-0"
             aria-label={t("chatSettings")}
             title={t("chatSettings")}
@@ -308,21 +319,12 @@ export default function MePage() {
         }
       />
 
-      <section className="relative mb-4 overflow-hidden rounded-[28px] bg-[#f2f7e9] px-4 py-5 ring-1 ring-brand-100/80 min-[390px]:px-5">
-        <span
-          className="pointer-events-none absolute -right-8 -top-12 h-32 w-32 rounded-full bg-brand-200/35"
-          aria-hidden="true"
-        />
-        <span
-          className="pointer-events-none absolute -bottom-14 left-8 h-24 w-24 rounded-full bg-amber-100/55"
-          aria-hidden="true"
-        />
-
-        <div className="relative flex min-w-0 items-center gap-4">
-          <div className="relative shrink-0">
+      <section className="mb-4 rounded-[22px] bg-brand-50 p-4 ring-1 ring-brand-100">
+        <div className="flex min-w-0 items-center gap-4">
+          <div className="shrink-0">
             <button
               type="button"
-              className="native-press shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300 focus-visible:ring-offset-2"
+              className="native-press flex w-20 flex-col items-center gap-1.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
               disabled={avatarBusy}
               onClick={() => avatarInputRef.current?.click()}
               aria-label={profile.avatar_url ? t("meAvatarChange") : t("meAvatarUpload")}
@@ -332,18 +334,18 @@ export default function MePage() {
                 session={session}
                 avatarRef={profile.avatar_url}
                 name={profile.nickname}
-                className="h-20 w-20 rounded-full bg-white text-2xl font-bold text-brand-700 shadow-sm ring-4 ring-white min-[390px]:h-24 min-[390px]:w-24"
+                className="h-16 w-16 rounded-full bg-white text-2xl font-bold text-brand-700 ring-1 ring-brand-200"
               />
+              <span className="text-xs font-semibold leading-5 text-brand-700">
+                {profile.avatar_url ? t("meAvatarChange") : t("meAvatarUpload")}
+              </span>
             </button>
-            <span
-              className="absolute bottom-1 right-0 h-4 w-4 rounded-full border-[3px] border-white bg-brand-500"
-              aria-hidden="true"
-            />
           </div>
 
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-brand-700">
-              {t("meIdentity")}
+            <p className="text-sm font-medium text-brand-800 [overflow-wrap:anywhere]">
+              <span className="sr-only">{t("meIdentity")} </span>
+              {profile.family_name}
             </p>
             <h2 className="mt-1 break-words text-2xl font-bold leading-tight text-slate-950">
               {profile.nickname}
@@ -359,12 +361,10 @@ export default function MePage() {
                 {profile.is_admin ? t("commonAdmin") : t("meMember")}
               </span>
             </div>
-            <p className="mt-2 min-w-0 break-words text-sm leading-5 text-slate-600">
-              {profile.family_name}
-            </p>
           </div>
         </div>
 
+        {avatarBusy && <p role="status" className="mt-2 text-sm text-brand-800">{t("meUploading")}</p>}
         <input
           ref={avatarInputRef}
           className="hidden"
@@ -376,12 +376,12 @@ export default function MePage() {
         />
 
         <div
-          className={profile.avatar_url ? "relative mt-5 grid grid-cols-1 gap-2" : "hidden"}
+          className={profile.avatar_url ? "mt-3 grid grid-cols-1 gap-2" : "hidden"}
         >
           {profile.avatar_url ? (
             <button
               type="button"
-              className="btn-ghost min-w-0 gap-2 bg-white/45 px-3 text-sm text-rose-600 hover:bg-rose-50"
+              className="btn-ghost min-w-0 gap-2 px-3 text-sm !text-rose-700 hover:!bg-rose-50"
               disabled={avatarBusy}
               onClick={() => {
                 void handleRemoveAvatar();
@@ -393,7 +393,7 @@ export default function MePage() {
           ) : null}
         </div>
 
-        <div className="relative mt-4 flex min-w-0 items-start gap-2 border-t border-brand-200/70 pt-3 text-xs leading-5 text-slate-600">
+        <div className="mt-3 flex min-w-0 items-start gap-2 border-t border-brand-200 pt-2 text-xs leading-5 text-slate-600">
           <CheckCircleIcon
             className="mt-0.5 h-4 w-4 shrink-0 text-brand-700"
             aria-hidden="true"
@@ -402,7 +402,14 @@ export default function MePage() {
         </div>
       </section>
 
-      <div className="mt-7 space-y-6">
+      <nav className="quick-links mb-4" aria-label={t("meTitle")}>
+        <Link href="/album?from=me"><PhotoIcon className="h-7 w-7" />{t("albumMineTitle")}</Link>
+        <Link href={`/schedule?view=week&assignee=${encodeURIComponent(session.member_id)}&from=me`}>
+          <CalendarDaysIcon className="h-7 w-7" />{t("meMyCalendar")}
+        </Link>
+        <Link href="/members?from=me"><UsersIcon className="h-7 w-7" />{t("chatMembers")}</Link>
+      </nav>
+      <div className="surface-group divide-y divide-stone-100 px-4">
         <DashboardSection
           title={t("meTodayAssigned")}
           empty={t("meTodayAssignedEmpty")}
@@ -421,15 +428,13 @@ export default function MePage() {
           onOpen={openSchedule}
           tone="amber"
           footer={
-            dashboard.upcoming.length >= 8 ? (
-              <Link
-                href="/schedule"
-                className="inline-flex min-h-9 items-center gap-1 rounded-full px-1 text-sm font-semibold text-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-200"
-              >
-                {t("meViewSchedule")}
-                <ChevronRightIcon className="h-4 w-4" aria-hidden="true" />
-              </Link>
-            ) : null
+            <Link
+              href="/schedule?from=me"
+              className="native-press inline-flex min-h-11 shrink-0 items-center gap-1 rounded-xl px-1 text-sm font-semibold text-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+            >
+              {t("meViewSchedule")}
+              <ChevronRightIcon className="h-4 w-4" aria-hidden="true" />
+            </Link>
           }
         />
         <DashboardSection
@@ -478,10 +483,12 @@ function DashboardSection({
   done?: boolean;
 }) {
   const sectionTone = dashboardTone(tone);
+  const [expanded, setExpanded] = useState(false);
+  const limit = 3;
 
   return (
-    <section className="min-w-0 border-b border-stone-200/70 px-1 pb-6 last:border-b-0">
-      <div className="mb-3 flex min-w-0 items-center justify-between gap-3">
+    <section className="min-w-0 py-3">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2">
         <div className="flex min-w-0 items-center gap-2">
           <span
             className={`h-2.5 w-2.5 shrink-0 rounded-full ${sectionTone.dot}`}
@@ -490,49 +497,44 @@ function DashboardSection({
           <h2 className="min-w-0 break-words text-base font-bold text-slate-900">
             {title}
           </h2>
-          <span className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-white px-1.5 text-[11px] font-bold text-slate-500 ring-1 ring-slate-100">
+          <span className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-stone-100 px-1.5 text-xs font-semibold text-slate-600">
             {items.length}
           </span>
         </div>
         {footer}
       </div>
       {items.length === 0 ? (
-        <div
-          className={`flex min-w-0 items-center gap-3 rounded-2xl border border-dashed px-4 py-4 ${sectionTone.empty}`}
-        >
-          <ClockIcon className="h-5 w-5 shrink-0" aria-hidden="true" />
-          <p className="min-w-0 break-words text-sm leading-6">{empty}</p>
-        </div>
+        <p className="mt-1 break-words pl-[18px] text-sm leading-5 text-slate-600">{empty}</p>
       ) : (
-        <div className="flex flex-col gap-3">
-          {items.map((item) => (
+        <div className="mt-1 flex flex-col divide-y divide-stone-100">
+          {(expanded ? items : items.slice(0, limit)).map((item) => (
             <button
               key={item.id}
               type="button"
-              className="group min-w-0 w-full rounded-[22px] bg-white p-3 text-left shadow-[0_8px_24px_rgba(45,55,35,0.04)] ring-1 ring-slate-100 transition hover:-translate-y-0.5 hover:ring-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300"
+              className="group w-full min-w-0 rounded-xl py-2 text-left transition hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
               onClick={() => onOpen(item)}
             >
               <div className="flex min-w-0 items-start gap-3">
                 <div
-                  className={`w-[72px] shrink-0 rounded-2xl px-2 py-2.5 text-center ${
+                  className={`w-16 shrink-0 rounded-xl px-1 py-2 text-center tabular-nums ${
                     done ? "bg-slate-100" : sectionTone.date
                   }`}
                 >
                   <div
-                    className={`whitespace-nowrap text-xs font-bold ${
+                    className={`whitespace-nowrap text-sm font-bold ${
                       done ? "text-slate-500" : sectionTone.time
                     }`}
                   >
-                    {formatTime(item.starts_at, language)}
+                    {calendarLabel(item.starts_at, language, "time")}
                   </div>
-                  <div className="mt-1 text-[11px] font-medium text-slate-500">
-                    {formatShortDate(item.starts_at, language)}
+                  <div className="mt-0.5 text-xs font-medium text-slate-600">
+                    {calendarLabel(item.starts_at, language, "shortDate")}
                   </div>
                 </div>
                 <div className="min-w-0 flex-1 py-0.5">
                   <div className="flex min-w-0 items-start gap-1.5">
                     <span
-                      className={`min-w-0 flex-1 break-words text-sm font-bold leading-5 ${
+                      className={`min-w-0 flex-1 text-base font-semibold leading-5 [overflow-wrap:anywhere] ${
                         done ? "line-through text-slate-500" : "text-slate-900"
                       }`}
                     >
@@ -546,7 +548,7 @@ function DashboardSection({
                       aria-hidden="true"
                     />
                   </div>
-                  <div className="mt-2 flex min-w-0 flex-wrap gap-1.5">
+                  <div className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5">
                     <span
                       className={`tone-chip min-w-0 whitespace-normal break-words ${itemTypeTone(
                         item.item_type,
@@ -555,8 +557,11 @@ function DashboardSection({
                       {itemTypeLabel(item.item_type, t)}
                     </span>
                     <span className="meta-chip min-w-0 whitespace-normal break-words">
-                      {t("scheduleAssignee")}: {item.assignee_nickname}
+                      {t("scheduleAssignee")} · {item.assignee_nickname}
                     </span>
+                    {item.assignee_response === "pending" && !done && (
+                      <span className="tone-chip tone-chip-warning">{t("scheduleResponsePending")}</span>
+                    )}
                     {item.recurrence_rule && item.recurrence_rule !== "none" ? (
                       <span className="meta-chip min-w-0 whitespace-normal break-words">
                         {recurrenceLabel(item.recurrence_rule, t)}
@@ -567,6 +572,11 @@ function DashboardSection({
               </div>
             </button>
           ))}
+          {items.length > limit && (
+            <button type="button" className="btn-ghost w-full" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+              {expanded ? t("commonShowLess") : t("meExpandGroup", { count: items.length - limit })}
+            </button>
+          )}
         </div>
       )}
     </section>
@@ -579,14 +589,12 @@ function dashboardTone(tone: DashboardTone): {
   dot: string;
   date: string;
   time: string;
-  empty: string;
 } {
   if (tone === "amber") {
     return {
       dot: "bg-amber-400",
       date: "bg-amber-50",
       time: "text-amber-700",
-      empty: "border-amber-200 bg-amber-50/60 text-amber-800",
     };
   }
   if (tone === "sky") {
@@ -594,7 +602,6 @@ function dashboardTone(tone: DashboardTone): {
       dot: "bg-sky-400",
       date: "bg-sky-50",
       time: "text-sky-700",
-      empty: "border-sky-200 bg-sky-50/60 text-sky-800",
     };
   }
   if (tone === "slate") {
@@ -602,14 +609,12 @@ function dashboardTone(tone: DashboardTone): {
       dot: "bg-slate-400",
       date: "bg-slate-100",
       time: "text-slate-600",
-      empty: "border-slate-200 bg-white/60 text-slate-500",
     };
   }
   return {
     dot: "bg-brand-500",
     date: "bg-brand-50",
     time: "text-brand-700",
-    empty: "border-brand-200 bg-brand-50/60 text-brand-800",
   };
 }
 
@@ -675,24 +680,4 @@ function addDays(date: Date, days: number): Date {
   const copy = new Date(date);
   copy.setDate(copy.getDate() + days);
   return copy;
-}
-
-function formatTime(value: string, language: string): string {
-  return new Intl.DateTimeFormat(localeFor(language), {
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(value));
-}
-
-function formatShortDate(value: string, language: string): string {
-  return new Intl.DateTimeFormat(localeFor(language), {
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date(value));
-}
-
-function localeFor(language: string): string {
-  if (language === "ja") return "ja-JP";
-  if (language === "en") return "en-US";
-  return "zh-CN";
 }

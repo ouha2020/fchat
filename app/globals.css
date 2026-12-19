@@ -76,7 +76,7 @@ body {
 }
 
 .btn-danger {
-  @apply btn bg-rose-500 text-white hover:bg-rose-600 active:bg-rose-700 focus-visible:ring-rose-200;
+  @apply btn bg-rose-700 text-white hover:bg-rose-800 active:bg-rose-900 focus-visible:ring-rose-700 focus-visible:ring-offset-2;
 }
 
 .btn-sm {
@@ -96,7 +96,7 @@ body {
 }
 
 .field {
-  @apply min-w-0 w-full min-h-11 rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-base leading-6 shadow-none outline-none transition placeholder:text-slate-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-200 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400;
+  @apply min-w-0 w-full min-h-11 rounded-xl border border-stone-200 bg-white px-3 py-2.5 text-base leading-6 shadow-none outline-none transition placeholder:text-slate-500 focus:border-brand-600 focus:ring-2 focus:ring-brand-200 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400;
 }
 
 .field-error {
@@ -104,11 +104,11 @@ body {
 }
 
 .field-hint {
-  @apply mt-1.5 break-words text-xs leading-5 text-slate-500;
+  @apply mt-1.5 break-words text-sm leading-5 text-slate-600;
 }
 
 .field-error-text {
-  @apply mt-1.5 break-words text-xs font-medium leading-5 text-rose-600;
+  @apply mt-1.5 break-words text-sm font-medium leading-5 text-rose-700;
 }
 
 .label {
@@ -131,33 +131,107 @@ body {
   @apply mx-auto flex w-full max-w-md flex-1 flex-col px-4 py-6 sm:px-6 sm:py-8;
 }
 
-.schedule-page {
-  /* Reserve room for the bottom-docked filter panel. --schedule-dock-h is measured from the panel's real height (it
-     grows when the filter fields are expanded or the active-filter notice
-     shows, especially on narrow screens where the fields stack). */
-  padding-bottom: calc(
-    env(safe-area-inset-bottom) + var(--schedule-dock-h, 4.75rem) + 2rem
-  );
+.app-page,
+.app-page-narrow {
+  padding-top: max(env(safe-area-inset-top), clamp(0.75rem, 2.5svh, 1.75rem));
+  padding-bottom: calc(env(safe-area-inset-bottom) + 1.5rem);
+  padding-inline: max(env(safe-area-inset-left), clamp(0.875rem, 4vw, 1.5rem))
+    max(env(safe-area-inset-right), clamp(0.875rem, 4vw, 1.5rem));
 }
 
-.schedule-filter-panel {
-  position: fixed;
-  left: 50%;
-  bottom: calc(env(safe-area-inset-bottom) + 0.75rem);
-  z-index: 39;
-  width: calc(100vw - 1.5rem);
-  max-width: calc(48rem - 2rem);
-  padding: 0.625rem;
-  border-radius: 24px;
-  border: 1px solid rgba(226, 232, 240, 0.86);
-  background: rgba(255, 255, 255, 0.94);
-  -webkit-backdrop-filter: blur(20px);
-  backdrop-filter: blur(20px);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    0 -4px 16px rgba(42, 48, 37, 0.04),
-    0 2px 8px rgba(42, 48, 37, 0.03);
-  transform: translateX(-50%);
+.app-page-narrow :is(input, textarea, select) {
+  scroll-margin-block: 1rem 5rem;
+}
+
+@media (max-height: 510px) and (min-width: 570px) and (orientation: landscape) {
+  .welcome-page > section {
+    max-width: 48rem;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.5rem;
+    padding-inline: max(env(safe-area-inset-left), 0.5rem) max(env(safe-area-inset-right), 0.5rem);
+  }
+
+  .welcome-page .welcome-illustration {
+    flex: 0 1 42%;
+    max-width: 42%;
+  }
+
+  .welcome-page .welcome-actions {
+    flex: 1 1 58%;
+    min-width: 0;
+    padding-inline: 0.5rem;
+  }
+}
+
+.quick-links {
+  @apply grid grid-cols-3 divide-x divide-stone-100 rounded-2xl bg-white py-2;
+}
+
+.quick-links a {
+  @apply flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-center text-sm font-semibold text-brand-900 transition-colors hover:bg-brand-50 active:bg-brand-100;
+  overflow-wrap: anywhere;
+}
+
+.choice-button {
+  @apply inline-flex min-h-11 min-w-11 max-w-full items-center justify-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-center text-sm font-medium leading-5 text-slate-700 transition-colors hover:bg-brand-50 active:bg-brand-100 disabled:opacity-50;
+  overflow-wrap: anywhere;
+}
+
+.choice-button[aria-pressed="true"] {
+  @apply border-brand-600 bg-brand-50 font-bold text-brand-900 ring-1 ring-inset ring-brand-600;
+}
+
+.field.member-search { padding-inline-start: 2.5rem; }
+
+[data-schedule-fields],
+[data-schedule-fields] label {
+  min-inline-size: 0;
+}
+
+[data-schedule-fields] :is(input, textarea, select, button) {
+  scroll-margin-block: 1.25rem 6rem;
+}
+
+.schedule-page :is(input[type="date"], input[type="time"]) {
+  min-width: 0;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.schedule-page input::-webkit-date-and-time-value {
+  text-align: start;
+  min-height: 1.5rem;
+}
+
+.schedule-form-actions {
+  @apply sticky bottom-0 z-10 grid items-center gap-2 border-t border-stone-100 bg-white pt-2;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding-bottom: max(0.25rem, env(safe-area-inset-bottom));
+}
+
+.chat-input-actions-popover.schedule-attachment-menu {
+  @apply right-3 grid max-w-sm grid-cols-2 gap-1;
+  max-height: min(12rem, 45dvh);
+}
+
+.schedule-attachment-menu .tool-icon-button {
+  @apply h-auto min-h-11 w-auto min-w-0 flex-wrap gap-1 rounded-xl px-1.5 py-2 text-sm font-semibold;
+}
+
+@media (orientation: landscape) {
+  .native-input-bar, [data-chat-scroll] {
+    padding-inline: max(env(safe-area-inset-left), 0.75rem) max(env(safe-area-inset-right), 0.75rem);
+  }
+}
+
+.chat-topbar {
+  padding-top: calc(env(safe-area-inset-top) + 0.25rem);
+  padding-inline: max(env(safe-area-inset-left), 0.5rem) max(env(safe-area-inset-right), 0.5rem);
+}
+
+.schedule-page {
+  padding-bottom: calc(env(safe-area-inset-bottom) + 2rem);
 }
 
 .schedule-fab-shell {
@@ -250,7 +324,7 @@ body {
 }
 
 .page-subtitle {
-  @apply text-sm leading-6 text-slate-500;
+  @apply text-sm leading-6 text-slate-600;
 }
 
 .section-card {
@@ -494,7 +568,7 @@ body {
 
 .dialog-panel {
   @apply mx-4 max-w-full overflow-y-auto overscroll-contain break-words rounded-2xl bg-white p-6 shadow-2xl ring-1 ring-slate-200 sm:mx-0;
-  max-height: min(calc(100dvh - 1.5rem), 34rem);
+  max-height: min(calc(var(--dialog-viewport, 100dvh) - 3rem), 34rem);
   padding-bottom: max(1.5rem, calc(env(safe-area-inset-bottom) + 1rem));
 }
 
@@ -541,8 +615,43 @@ body {
   max-width: calc(100vw - 1rem);
 }
 
+.chat-compose-field {
+  @apply overflow-y-auto rounded-[22px] bg-stone-50 px-3.5 placeholder:text-slate-500;
+  /* useComposerFit measures wrapped text when field-sizing is unavailable. */
+  field-sizing: content;
+  max-height: 7.375rem;
+  max-height: calc(4lh + 1.25rem + 2px);
+}
+
+@media (max-height: 600px) {
+  .chat-compose-field {
+    max-height: 4.375rem;
+    max-height: calc(2lh + 1.25rem + 2px);
+  }
+}
+
+.chat-compose-send {
+  @apply shrink-0 rounded-full px-3.5;
+}
+
+.chat-compose-field[data-private="true"] {
+  @apply border-violet-200 bg-violet-50 focus:border-violet-700 focus:ring-violet-200;
+}
+
+.chat-compose-send[data-private="true"] {
+  @apply bg-violet-700 text-white hover:bg-violet-800 active:bg-violet-900;
+}
+
 .chat-input-actions-popover {
-  @apply absolute bottom-full left-3 mb-2 flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-2 overflow-y-auto overscroll-contain rounded-[22px] border border-white/80 bg-white/95 p-2 shadow-[0_18px_42px_rgba(70,62,48,0.14)] backdrop-blur-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-200 sm:left-4;
+  @apply absolute bottom-full left-3 mb-2 flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-2 overflow-y-auto overscroll-contain rounded-[18px] border border-stone-100 bg-white p-2 shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-200 sm:left-4;
+}
+
+.chat-input-actions-labeled {
+  @apply right-3 grid max-w-md grid-flow-col auto-cols-fr gap-1 sm:right-4;
+}
+
+.chat-input-tool {
+  @apply flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-xl py-2 text-xs font-semibold text-slate-700 hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 disabled:opacity-50;
 }
 
 .chat-input-whisper-popover {
@@ -586,6 +695,31 @@ body {
     @apply items-end;
     bottom: max(1.5rem, calc(env(safe-area-inset-bottom) + 1.5rem));
   }
+}
+
+@media (max-height: 540px) {
+  .chat-topbar { min-height: 48px; padding-block: max(env(safe-area-inset-top), 2px) 2px; }
+  .chat-input-whisper-popover { overflow-y: auto; overscroll-behavior-y: contain; }
+  .chat-input-whisper-list { flex: none; }
+  .app-header-stack { margin-bottom: 0.75rem; gap: 0.25rem; }
+  .sheet-backdrop { padding-top: max(env(safe-area-inset-top), 0.5rem); }
+  .dialog-panel { padding: 1rem; }
+  .schedule-form-actions { position: static; }
+}
+
+@media (max-width: 370px) {
+  .section-card { padding: 0.875rem; }
+  .dialog-panel { margin-inline: 0.75rem; padding-inline: 1rem; }
+  .choice-button { padding-inline: 0.625rem; }
+}
+
+:where(button, a, summary, [role="button"]):focus-visible {
+  outline: 2px solid #446520;
+  outline-offset: 2px;
+}
+
+:is(.btn, .choice-button, .toast-message, .dialog-panel, .app-header-stack) {
+  overflow-wrap: anywhere;
 }
 
 @keyframes effect-float {
@@ -864,5 +998,28 @@ body {
     animation: none !important;
     opacity: 1;
     stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(button, a, input, textarea, select, summary, .quick-links a) {
+    transition-duration: 0s !important;
+  }
+  button.native-press:active, a.native-press:active { transform: none !important; }
+  [style*="audio-wave"],
+  .important-message-highlight,
+  .animate-dialog-in,
+  .animate-toast-in,
+  .animate-pulse,
+  .animate-bounce {
+    animation: none;
+  }
+
+  .native-press,
+  .native-press:active,
+  .btn,
+  .btn:active {
+    transition: none;
+    transform: none;
   }
 }

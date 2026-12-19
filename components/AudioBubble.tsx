@@ -19,6 +19,18 @@ interface Props {
 const BAR_COUNT = 14;
 const PLAYED_AUDIO_PREFIX = "family-chat:played-audio:";
 
+let activeVoice: HTMLAudioElement | null = null;
+
+function releaseAudio(audio: HTMLAudioElement | null) {
+  if (!audio) return;
+  if (activeVoice === audio) activeVoice = null;
+  audio.onended = null;
+  audio.onpause = null;
+  audio.onerror = null;
+  audio.ontimeupdate = null;
+  audio.pause();
+}
+
 export default function AudioBubble({
   messageId,
   url,
@@ -29,6 +41,7 @@ export default function AudioBubble({
   onPlaybackError,
 }: Props) {
   const { t } = useLanguage();
+  const [elapsed, setElapsed] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [played, setPlayed] = useState(isMine);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -38,47 +51,82 @@ export default function AudioBubble({
       setPlayed(true);
       return;
     }
-    setPlayed(
-      window.localStorage.getItem(`${PLAYED_AUDIO_PREFIX}${messageId}`) === "1",
-    );
+    try {
+      setPlayed(window.localStorage.getItem(`${PLAYED_AUDIO_PREFIX}${messageId}`) === "1");
+    } catch {
+      setPlayed(false);
+    }
   }, [isMine, messageId]);
 
   useEffect(() => {
+    setPlaying(false);
+    setElapsed(0);
     return () => {
-      audioRef.current?.pause();
+      releaseAudio(audioRef.current);
       audioRef.current = null;
     };
-  }, []);
+  }, [messageId, url]);
+
+  useEffect(() => {
+    if (!playing) return;
+    const pause = () => audioRef.current?.pause();
+    const onVisibility = () => { if (document.hidden) pause(); };
+    window.addEventListener("pagehide", pause);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", pause);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [playing]);
 
   function toggle(e: React.MouseEvent) {
     e.stopPropagation();
+    if (loadFailed) {
+      onPlaybackError?.();
+      return;
+    }
     if (!url) return;
-    const reportPlaybackError = () => {
+    const audio = audioRef.current ?? new Audio(url);
+    if (!audio.paused || playing) {
+      audio.pause();
       setPlaying(false);
+      return;
+    }
+    if (activeVoice !== audio) activeVoice?.pause();
+    activeVoice = audio;
+    audioRef.current = audio;
+    const reportPlaybackError = () => {
+      if (audioRef.current !== audio) return;
+      audioRef.current = null;
+      releaseAudio(audio);
+      setPlaying(false);
+      setElapsed(0);
       onPlaybackError?.();
     };
-    if (!audioRef.current || audioRef.current.src !== url) {
-      audioRef.current?.pause();
-      const a = new Audio(url);
-      a.preload = "metadata";
-      a.addEventListener("ended", () => setPlaying(false));
-      a.addEventListener("pause", () => setPlaying(false));
-      a.addEventListener("error", reportPlaybackError);
-      audioRef.current = a;
-    }
-    if (playing) {
-      audioRef.current.pause();
+    audio.onended = () => {
       setPlaying(false);
-    } else {
-      audioRef.current
-        .play()
-        .then(() => {
-          setPlaying(true);
-          setPlayed(true);
-          window.localStorage.setItem(`${PLAYED_AUDIO_PREFIX}${messageId}`, "1");
-        })
-        .catch(reportPlaybackError);
-    }
+      setElapsed(0);
+      if (activeVoice === audio) activeVoice = null;
+    };
+    audio.onpause = () => setPlaying(false);
+    audio.ontimeupdate = () => {
+      if (!audio.ended) setElapsed(Math.round(audio.currentTime * 1000));
+    };
+    audio.onerror = reportPlaybackError;
+    void audio.play().then(() => {
+      if (audioRef.current !== audio || activeVoice !== audio || audio.paused) return;
+      if (document.hidden) { audio.pause(); return; }
+      setPlaying(true);
+      setPlayed(true);
+      try {
+        window.localStorage.setItem(`${PLAYED_AUDIO_PREFIX}${messageId}`, "1");
+      } catch {
+        // Private browsing may deny storage even when playback succeeded.
+      }
+    }).catch((error: unknown) => {
+      if (error instanceof Error && error.name === "AbortError") return;
+      reportPlaybackError();
+    });
   }
 
   // Width grows with duration up to ~60s. Capped to keep bubbles readable.
@@ -100,8 +148,9 @@ export default function AudioBubble({
   // the bars while the bubble is on screen.
   const heights = useMemo(() => makeWaveform(messageId, BAR_COUNT), [messageId]);
   const durationLabel = formatDuration(durationMs ?? 0);
+  const progress = Math.min(1, elapsed / Math.max(1, durationMs ?? 0));
   const actionLabel = loadFailed
-    ? t("mediaLoadFailed")
+    ? onPlaybackError ? t("chatRetryLoad") : t("mediaLoadFailed")
     : url
       ? playing
         ? t("audioPause")
@@ -111,6 +160,7 @@ export default function AudioBubble({
     actionLabel,
     t("chatAudioMessage"),
     durationLabel,
+    elapsed > 0 ? t("chatVoiceProgress", { time: formatDuration(elapsed) }) : null,
     !isMine && !played ? t("audioUnplayed") : null,
   ]
     .filter(Boolean)
@@ -120,7 +170,7 @@ export default function AudioBubble({
     <button
       type="button"
       onClick={toggle}
-      disabled={!url}
+      disabled={!url && !(loadFailed && onPlaybackError)}
       aria-label={audioLabel}
       aria-pressed={playing}
       title={audioLabel}
@@ -163,7 +213,7 @@ export default function AudioBubble({
             className={`inline-block w-[2px] rounded-full ${barColor}`}
             style={{
               height: `${h}px`,
-              opacity: playing ? 0.95 : 0.65,
+              opacity: i / BAR_COUNT < progress ? 1 : elapsed ? 0.35 : 0.65,
               animation: playing
                 ? `audio-wave ${0.6 + (i % 4) * 0.15}s ease-in-out ${
                     (i % 5) * 0.07
@@ -174,8 +224,10 @@ export default function AudioBubble({
           />
         ))}
       </span>
-      <span className={`min-w-[2.25rem] shrink-0 text-right text-xs tabular-nums ${subColors}`}>
-        {loadFailed ? t("mediaLoadFailed") : durationLabel}
+      <span className={`min-w-[2.25rem] max-w-[65%] shrink-0 break-words text-right text-xs tabular-nums ${subColors}`}>
+        {loadFailed ? actionLabel : elapsed > 0 && durationMs
+          ? formatDuration(Math.max(0, durationMs - elapsed))
+          : durationLabel}
       </span>
     </button>
   );

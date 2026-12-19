@@ -216,6 +216,9 @@
 - `dialog-panel`、`dialog-actions`：已用于 `components/Dialog.tsx`，作为 Dialog 面板 max-height、内部滚动、safe-area、长文案和按钮换行的基础语义；后续只在 Dialog/Sheet 专项任务中演进。
 - `sheet-backdrop`、`sheet-panel`、`sheet-body-safe`：候选用于 keeper sheet 与 schedule detail sheet，但必须先完成层级和 safe-area 策略。
 - `chat-action-dismiss-layer`、`chat-action-menu`：已用于 `/chat` 消息操作菜单，承载 body-level dismiss、z-index、滚动上限和 viewport clamp 的视觉语义；后续只在消息 action menu 专项任务中演进。
+- `chat-compose-field`、`chat-compose-send` 仅用于聊天与日程会话书写区。沿用 field 与 btn-primary 的热区，私聊以紫色底、锁及收件人文字共同提示。颜色跟随已有私聊目标，失效时仍保留暂停状态，样式不参与权限判断。草稿通常最多增高四行，600px 及以下高度最多两行，更长内容在框内滚动。优先用 field-sizing，不支持时由 useComposerFit 测量文本换行。
+- 本批新增样式已实现，待验证。choice-button 用于可切换条件、时长和提醒，选中时同时显示描边和加粗。quick-links 用于个人页的三项常用入口。schedule-form-actions 用于新建与编辑日程，短屏下随表单滚动。
+- 聊天、日程和通讯录共用 MemberSearch。账号页与修改密码弹窗共用 PasswordField，显隐按钮保留独立热区与名称。
 - `chat-input-actions-popover`、`chat-input-whisper-popover`、`chat-input-whisper-list`：已用于 `components/ChatInput.tsx` 的 composer-local popover，高度必须来自输入栏上方可用 visual viewport，并保持内部滚动可达。
 - `surface-soft`、`surface-card`、`surface-muted`：候选用于重复的白色/浅灰信息面，避免每页手写相同 `rounded-* bg-* ring-*`。
 - `info-note`、`warning-note`、`tone-chip-*`、`status-badge-*`：基础语义已加入 `app/globals.css`；后续只做低风险逐处采用，不批量替换聊天或日程高风险路径。

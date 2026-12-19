@@ -1,5 +1,7 @@
 "use client";
 
+import { useLanguage } from "@/components/LanguageProvider";
+import { PasswordField, advanceEntryField } from "@/components/ui/AccountFields";
 import {
   createContext,
   useCallback,
@@ -85,6 +87,7 @@ type ModalState =
     };
 
 export default function DialogProvider({ children }: { children: ReactNode }) {
+  const { t } = useLanguage();
   const [modal, setModal] = useState<ModalState>({ type: "none" });
   const modalRef = useRef<ModalState>({ type: "none" });
   const modalKeyRef = useRef(0);
@@ -179,7 +182,7 @@ export default function DialogProvider({ children }: { children: ReactNode }) {
     <DialogContext.Provider value={value}>
       {children}
       {modal.type !== "none" && (
-        <Backdrop key={modalKeyRef.current} label={getModalLabel(modal)} onClose={dismiss} returnFocusTarget={returnFocusRef.current}>
+        <Backdrop key={modalKeyRef.current} label={getModalLabel(modal, t)} onClose={dismiss} returnFocusTarget={returnFocusRef.current}>
           {modal.type === "confirm" && (
             <ConfirmDialogBody
               opts={modal.opts}
@@ -209,7 +212,7 @@ export default function DialogProvider({ children }: { children: ReactNode }) {
             />
           )}
           {modal.type === "adminPassword" && (
-            <AdminPasswordDialogBody
+            <PasswordDialogBody mode="adminPassword"
               onResolve={(v) => {
                 modal.resolve(v);
                 close();
@@ -217,7 +220,7 @@ export default function DialogProvider({ children }: { children: ReactNode }) {
             />
           )}
           {modal.type === "resetAdminPassword" && (
-            <ResetAdminPasswordDialogBody
+            <PasswordDialogBody mode="resetAdminPassword"
               onResolve={(v) => {
                 modal.resolve(v);
                 close();
@@ -225,7 +228,7 @@ export default function DialogProvider({ children }: { children: ReactNode }) {
             />
           )}
           {modal.type === "accountPassword" && (
-            <AccountPasswordDialogBody
+            <PasswordDialogBody mode="accountPassword"
               onResolve={(v) => {
                 modal.resolve(v);
                 close();
@@ -260,7 +263,13 @@ export function useDialog(): DialogContextValue {
   return ctx;
 }
 
-function getModalLabel(modal: ModalState): string {
+const passwordTitles = {
+  adminPassword: "dialogChangeAdmin",
+  resetAdminPassword: "dialogResetAdmin",
+  accountPassword: "settingsChangeAccountPassword",
+};
+
+function getModalLabel(modal: ModalState, t: ReturnType<typeof useLanguage>["t"]): string {
   switch (modal.type) {
     case "confirm":
       return modal.opts.title;
@@ -269,14 +278,11 @@ function getModalLabel(modal: ModalState): string {
     case "prompt":
       return modal.opts.title;
     case "adminPassword":
-      return "修改管理密码";
     case "resetAdminPassword":
-      return "重置管理密码";
     case "accountPassword":
-      return "修改登录密码";
-    case "none":
+      return t(passwordTitles[modal.type]);
     default:
-      return "对话框";
+      return t("dialogTitle");
   }
 }
 
@@ -309,6 +315,7 @@ function Backdrop({
         'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
       ) ?? []).filter((element) => element.getClientRects().length > 0);
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -383,7 +390,7 @@ function Backdrop({
   return (
     <div
       className="fixed inset-x-0 top-0 z-[9998] flex items-end justify-center overflow-y-auto bg-black/40 px-0 py-3 backdrop-blur-[2px] sm:items-center sm:py-6"
-      style={viewportStyle}
+      style={{ ...viewportStyle, "--dialog-viewport": viewportStyle.height } as CSSProperties}
       onClick={onClose}
     >
       {/* Stop propagation so clicking inside the dialog doesn't close it */}
@@ -413,6 +420,7 @@ function ConfirmDialogBody({
   opts: ConfirmOptions;
   onResolve: (v: boolean) => void;
 }) {
+  const { t } = useLanguage();
   return (
     <div className="dialog-panel">
       <h2 className="text-lg font-bold text-slate-900">{opts.title}</h2>
@@ -425,14 +433,14 @@ function ConfirmDialogBody({
           className="btn-secondary flex-1"
           onClick={() => onResolve(false)}
         >
-          {opts.cancelLabel ?? "取消"}
+          {opts.cancelLabel ?? t("commonCancel")}
         </button>
         <button
           type="button"
           className={opts.danger ? "btn-danger flex-1" : "btn-primary flex-1"}
           onClick={() => onResolve(true)}
         >
-          {opts.confirmLabel ?? "确认"}
+          {opts.confirmLabel ?? t("commonConfirm")}
         </button>
       </div>
     </div>
@@ -452,6 +460,7 @@ function AlertDialogBody({
   message: string;
   onDone: () => void;
 }) {
+  const { t } = useLanguage();
   return (
     <div className="dialog-panel">
       <h2 className="text-lg font-bold text-slate-900">{title}</h2>
@@ -464,7 +473,7 @@ function AlertDialogBody({
           className="btn-primary w-full"
           onClick={onDone}
         >
-          知道了
+          {t("dialogGotIt")}
         </button>
       </div>
     </div>
@@ -482,6 +491,7 @@ function PromptDialogBody({
   opts: PromptOptions;
   onResolve: (v: string | null) => void;
 }) {
+  const { t } = useLanguage();
   const inputRef = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState(opts.defaultValue ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -493,6 +503,7 @@ function PromptDialogBody({
       const msg = opts.validate(trimmed);
       if (msg) {
         setError(msg);
+        inputRef.current?.focus();
         return;
       }
     }
@@ -510,6 +521,10 @@ function PromptDialogBody({
       )}
       <input
         ref={inputRef}
+        aria-label={opts.title}
+        aria-invalid={!!error}
+        aria-describedby={error ? "prompt-error" : undefined}
+        enterKeyHint="done"
         type="text"
         value={value}
         onChange={(e) => {
@@ -521,7 +536,7 @@ function PromptDialogBody({
         autoFocus
       />
       {error && (
-        <p className="mt-1.5 text-xs text-rose-600" role="alert">
+        <p id="prompt-error" className="field-error-text" role="alert">
           {error}
         </p>
       )}
@@ -531,394 +546,69 @@ function PromptDialogBody({
           className="btn-secondary flex-1"
           onClick={() => onResolve(null)}
         >
-          取消
+          {t("commonCancel")}
         </button>
         <button type="submit" className="btn-primary flex-1">
-          {opts.confirmLabel ?? "确认"}
+          {opts.confirmLabel ?? t("commonConfirm")}
         </button>
       </div>
     </form>
   );
 }
 
-/* ------------------------------------------------------------------ */
-/*  Admin Password Dialog                                              */
-/* ------------------------------------------------------------------ */
+type PasswordDialogProps =
+  | { mode: "adminPassword"; onResolve: (value: AdminPasswordResult | null) => void }
+  | { mode: "resetAdminPassword" | "accountPassword"; onResolve: (value: AccountPasswordResult | null) => void };
 
-function AdminPasswordDialogBody({
-  onResolve,
-}: {
-  onResolve: (v: AdminPasswordResult | null) => void;
-}) {
+function PasswordDialogBody(props: PasswordDialogProps) {
+  const { t } = useLanguage();
   const [current, setCurrent] = useState("");
   const [newPw, setNewPw] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [showCurrent, setShowCurrent] = useState(false);
-  const [showNew, setShowNew] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
-
-  // Track per-field validation after first submit attempt
   const [touched, setTouched] = useState(false);
-  const currentErr = touched && !current.trim() ? "请输入当前密码" : null;
-  const newErr =
-    touched && (!newPw || newPw.length < 6)
-      ? "新密码至少 6 位"
-      : null;
-  const confirmErr =
-    touched && newPw !== confirm ? "两次输入的密码不一致" : null;
+  const changingAdmin = props.mode === "adminPassword";
+  const account = props.mode === "accountPassword";
+  const minimum = account ? 8 : 6;
+  // Validate the first submission too. "touched" controls the messages only.
+  const currentError = changingAdmin && !current.trim() ? t("error_password_required") : null;
+  const newError = newPw.length < minimum ? t("dialogMinLength", { count: minimum }) : null;
+  const confirmError = newPw !== confirm ? t("authPasswordMismatch") : null;
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
+  function submit(event: FormEvent) {
+    event.preventDefault();
     setTouched(true);
-    if (currentErr || newErr || confirmErr) return;
-    setBusy(true);
-    setError(null);
-    // The actual API call is done by the caller via onResolve;
-    // the DialogProvider closes immediately. The calling code
-    // (`handleChangeAdminPassword` in settings) does the RPC call.
-    // We return the values and let the caller handle loading/error.
-    try {
-      onResolve({ currentPassword: current, newPassword: newPw });
-    } finally {
-      setBusy(false);
+    if (currentError || newError || confirmError) {
+      const id = currentError ? "dialog-current" : newError ? "dialog-new" : "dialog-confirm";
+      document.getElementById(id)?.focus();
+      return;
+    }
+    if (props.mode === "adminPassword") {
+      props.onResolve({ currentPassword: current, newPassword: newPw });
+    } else {
+      props.onResolve({ newPassword: newPw });
     }
   }
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="dialog-panel"
-    >
-      <h2 className="text-lg font-bold text-slate-900">修改管理密码</h2>
-
-      {/* Current password */}
-      <div className="mt-4">
-        <span className="label">当前密码</span>
-        <div className="relative">
-          <input
-            type={showCurrent ? "text" : "password"}
-            value={current}
-            onChange={(e) => setCurrent(e.target.value)}
-            className="field pr-10"
-            placeholder="输入当前管理密码"
-            autoFocus
-          />
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={() => setShowCurrent((v) => !v)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400 hover:text-slate-600"
-          >
-            {showCurrent ? "隐藏" : "显示"}
-          </button>
-        </div>
-        {currentErr && (
-          <p className="mt-1 text-xs text-rose-600" role="alert">
-            {currentErr}
-          </p>
-        )}
-      </div>
-
-      {/* New password */}
-      <div className="mt-3">
-        <span className="label">新密码</span>
-        <div className="relative">
-          <input
-            type={showNew ? "text" : "password"}
-            value={newPw}
-            onChange={(e) => setNewPw(e.target.value)}
-            className="field pr-10"
-            placeholder="输入新管理密码（至少 6 位）"
-          />
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={() => setShowNew((v) => !v)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400 hover:text-slate-600"
-          >
-            {showNew ? "隐藏" : "显示"}
-          </button>
-        </div>
-        {newErr && (
-          <p className="mt-1 text-xs text-rose-600" role="alert">
-            {newErr}
-          </p>
-        )}
-      </div>
-
-      {/* Confirm new password */}
-      <div className="mt-3">
-        <span className="label">确认新密码</span>
-        <div className="relative">
-          <input
-            type={showConfirm ? "text" : "password"}
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            className="field pr-10"
-            placeholder="再次输入新密码"
-          />
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={() => setShowConfirm((v) => !v)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400 hover:text-slate-600"
-          >
-            {showConfirm ? "隐藏" : "显示"}
-          </button>
-        </div>
-        {confirmErr && (
-          <p className="mt-1 text-xs text-rose-600" role="alert">
-            {confirmErr}
-          </p>
-        )}
-      </div>
-
-      {/* Error from server */}
-      {error && (
-        <p className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700" role="alert">
-          {error}
-        </p>
+    <form className="dialog-panel flex flex-col gap-3" onSubmit={submit} onKeyDown={advanceEntryField}>
+      <h2 className="text-lg font-bold text-ink">{t(passwordTitles[props.mode])}</h2>
+      {!changingAdmin && (
+        <p className="text-sm leading-relaxed text-slate-600">{t(account ? "accountPasswordNote" : "dialogAdminNote")}</p>
       )}
-
-      <div className="dialog-actions mt-5">
-        <button
-          type="button"
-          className="btn-secondary flex-1"
-          disabled={busy}
-          onClick={() => onResolve(null)}
-        >
-          取消
+      {changingAdmin && (
+        <PasswordField current autoFocus id="dialog-current" label={t("dialogCurrentPassword")} value={current}
+          onChange={setCurrent} error={touched ? currentError : null} enterKeyHint="next" />
+      )}
+      <PasswordField autoFocus={!changingAdmin} id="dialog-new" label={t("authNewPasswordLabel")}
+        value={newPw} onChange={setNewPw} error={touched ? newError : null} enterKeyHint="next" showHint={account} />
+      <PasswordField id="dialog-confirm" label={t("authConfirmNewPasswordLabel")} value={confirm}
+        onChange={setConfirm} error={touched ? confirmError : null} enterKeyHint="go" />
+      <div className="dialog-actions mt-2">
+        <button type="button" className="btn-secondary flex-1" onClick={() => props.onResolve(null)}>
+          {t("commonCancel")}
         </button>
-        <button
-          type="submit"
-          className="btn-primary flex-1"
-          disabled={busy}
-        >
-          {busy ? "修改中…" : "确认修改"}
-        </button>
-      </div>
-    </form>
-  );
-}
-
-function ResetAdminPasswordDialogBody({
-  onResolve,
-}: {
-  onResolve: (v: ResetAdminPasswordResult | null) => void;
-}) {
-  const [newPw, setNewPw] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [showNew, setShowNew] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
-  const [touched, setTouched] = useState(false);
-
-  const newErr =
-    touched && (!newPw || newPw.length < 6)
-      ? "新管理密码至少 6 位"
-      : null;
-  const confirmErr =
-    touched && newPw !== confirm ? "两次输入的密码不一致" : null;
-
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    setTouched(true);
-    if (newErr || confirmErr) return;
-    setBusy(true);
-    try {
-      onResolve({ newPassword: newPw });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form
-      onSubmit={handleSubmit}
-      className="dialog-panel"
-    >
-      <h2 className="text-lg font-bold text-slate-900">重置管理密码</h2>
-      <p className="mt-1 text-sm leading-relaxed text-slate-500">
-        将通过创建家庭的邮箱账号确认身份。新密码不会通过邮件发送。
-      </p>
-
-      <div className="mt-4">
-        <span className="label">新管理密码</span>
-        <div className="relative">
-          <input
-            type={showNew ? "text" : "password"}
-            value={newPw}
-            onChange={(e) => setNewPw(e.target.value)}
-            className="field pr-10"
-            placeholder="至少 6 位"
-            autoFocus
-          />
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={() => setShowNew((v) => !v)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400 hover:text-slate-600"
-          >
-            {showNew ? "隐藏" : "显示"}
-          </button>
-        </div>
-        {newErr ? (
-          <p className="mt-1 text-xs text-rose-600" role="alert">
-            {newErr}
-          </p>
-        ) : null}
-      </div>
-
-      <div className="mt-3">
-        <span className="label">确认新管理密码</span>
-        <div className="relative">
-          <input
-            type={showConfirm ? "text" : "password"}
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            className="field pr-10"
-            placeholder="再次输入新管理密码"
-          />
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={() => setShowConfirm((v) => !v)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400 hover:text-slate-600"
-          >
-            {showConfirm ? "隐藏" : "显示"}
-          </button>
-        </div>
-        {confirmErr ? (
-          <p className="mt-1 text-xs text-rose-600" role="alert">
-            {confirmErr}
-          </p>
-        ) : null}
-      </div>
-
-      <div className="dialog-actions mt-5">
-        <button
-          type="button"
-          className="btn-secondary flex-1"
-          disabled={busy}
-          onClick={() => onResolve(null)}
-        >
-          取消
-        </button>
-        <button type="submit" className="btn-primary flex-1" disabled={busy}>
-          {busy ? "重置中..." : "确认重置"}
-        </button>
-      </div>
-    </form>
-  );
-}
-
-function AccountPasswordDialogBody({
-  onResolve,
-}: {
-  onResolve: (v: AccountPasswordResult | null) => void;
-}) {
-  const [newPw, setNewPw] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [showNew, setShowNew] = useState(false);
-  const [showConfirm, setShowConfirm] = useState(false);
-  const [touched, setTouched] = useState(false);
-
-  const newErr =
-    touched && (!newPw || newPw.length < 8)
-      ? "新密码至少 8 位"
-      : null;
-  const confirmErr =
-    touched && newPw !== confirm ? "两次输入的密码不一致" : null;
-
-  function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    setTouched(true);
-    if (newErr || confirmErr) return;
-    setBusy(true);
-    try {
-      onResolve({ newPassword: newPw });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form
-      onSubmit={handleSubmit}
-      className="dialog-panel"
-    >
-      <h2 className="text-lg font-bold text-slate-900">修改登录密码</h2>
-      <p className="mt-1 text-sm leading-relaxed text-slate-500">
-        修改创建家庭邮箱账号的登录密码。修改成功后需要重新登录。
-      </p>
-
-      <div className="mt-4">
-        <span className="label">新密码</span>
-        <div className="relative">
-          <input
-            type={showNew ? "text" : "password"}
-            value={newPw}
-            onChange={(e) => setNewPw(e.target.value)}
-            className="field pr-10"
-            placeholder="至少 8 位"
-            autoFocus
-          />
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={() => setShowNew((v) => !v)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400 hover:text-slate-600"
-          >
-            {showNew ? "隐藏" : "显示"}
-          </button>
-        </div>
-        {newErr ? (
-          <p className="mt-1 text-xs text-rose-600" role="alert">
-            {newErr}
-          </p>
-        ) : null}
-      </div>
-
-      <div className="mt-3">
-        <span className="label">确认新密码</span>
-        <div className="relative">
-          <input
-            type={showConfirm ? "text" : "password"}
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            className="field pr-10"
-            placeholder="再次输入新密码"
-          />
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={() => setShowConfirm((v) => !v)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-slate-400 hover:text-slate-600"
-          >
-            {showConfirm ? "隐藏" : "显示"}
-          </button>
-        </div>
-        {confirmErr ? (
-          <p className="mt-1 text-xs text-rose-600" role="alert">
-            {confirmErr}
-          </p>
-        ) : null}
-      </div>
-
-      <div className="dialog-actions mt-5">
-        <button
-          type="button"
-          className="btn-secondary flex-1"
-          disabled={busy}
-          onClick={() => onResolve(null)}
-        >
-          取消
-        </button>
-        <button type="submit" className="btn-primary flex-1" disabled={busy}>
-          {busy ? "修改中..." : "确认修改"}
+        <button type="submit" className="btn-primary flex-1">
+          {t(props.mode === "resetAdminPassword" ? "dialogConfirmReset" : "authUpdatePasswordButton")}
         </button>
       </div>
     </form>

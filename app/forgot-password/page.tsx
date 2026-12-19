@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 
+import { EmailField, useEntryForm } from "@/components/ui/AccountFields";
 import EnvWarning from "@/components/EnvWarning";
 import { useLanguage } from "@/components/LanguageProvider";
 import { resetPasswordEmail } from "@/lib/accountClient";
@@ -11,16 +12,20 @@ import { humanizeError } from "@/lib/errors";
 export default function ForgotPasswordPage() {
   const { language, t } = useLanguage();
   const [email, setEmail] = useState("");
+  const { pending, reject, fieldError, clearIssue } = useEntryForm();
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (pending.current) return;
+    clearIssue();
     setError(null);
     setMessage(null);
     const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail) return setError(t("error_email_required"));
+    if (!cleanEmail) return reject("email", t("error_email_required"));
+    pending.current = true;
     setLoading(true);
     try {
       await resetPasswordEmail(cleanEmail);
@@ -30,6 +35,7 @@ export default function ForgotPasswordPage() {
         err instanceof Error ? humanizeError(err, language) : t("authSendFailed"),
       );
     } finally {
+      pending.current = false;
       setLoading(false);
     }
   }
@@ -48,31 +54,24 @@ export default function ForgotPasswordPage() {
 
       <EnvWarning />
 
-      <form onSubmit={onSubmit} className="section-card flex flex-col gap-4">
-        <div>
-          <label className="label" htmlFor="email">{t("authEmailLabel")}</label>
-          <input
-            id="email"
-            className="field"
-            type="email"
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            disabled={loading}
-          />
-        </div>
+      <form onSubmit={onSubmit} aria-busy={loading} onInput={() => { clearIssue(); setError(null); }} className="section-card flex flex-col gap-4">
+        <EmailField id="email" label={t("authEmailLabel")} enterKeyHint="go"
+          value={email} disabled={loading} error={fieldError("email")} onChange={(value) => {
+            setEmail(value); setMessage(null);
+          }} />
+
         {message ? (
-          <div className="success-note">
+          <div className="success-note" role="status">
             {message}
           </div>
         ) : null}
         {error ? (
-          <div className="error-note">
+          <div className="error-note" role="alert">
             {error}
           </div>
         ) : null}
         <button type="submit" className="btn-primary" disabled={loading}>
-          {loading ? t("authSendResetBusy") : t("authSendResetButton")}
+          {loading ? t("authSendResetBusy") : message ? t("accountSendAgain") : t("authSendResetButton")}
         </button>
       </form>
     </div>

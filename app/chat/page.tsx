@@ -1,14 +1,19 @@
 "use client";
 
 
-import { HomeIcon, CalendarDaysIcon, UsersIcon, LockClosedIcon } from "@/components/ui/FamilyIcons";
+import { HomeIcon, CalendarDaysIcon, UsersIcon } from "@/components/ui/FamilyIcons";
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import AppLoading from "@/components/AppLoading";
-import ChatInput from "@/components/ChatInput";
+import {
+  ArrowDownIcon, ArrowDownTrayIcon, ArrowPathIcon, ArrowUturnLeftIcon, BellAlertIcon, BellSlashIcon,
+  ClipboardDocumentIcon, InformationCircleIcon, LockClosedIcon, MagnifyingGlassIcon, PhotoIcon, RectangleStackIcon, TrashIcon, XMarkIcon,
+} from "@heroicons/react/24/outline";
+import ChatSearch from "@/components/ChatSearch";
+import ChatInput, { type ChatComposerHandle } from "@/components/ChatInput";
 import ChatMessageRow, { type ChatMessageActions } from "@/components/ChatMessageRow";
 import MemberAvatarCircle from "@/components/MemberAvatarCircle";
 import type { AssistantCardEdit } from "@/components/AssistantActionCard";
@@ -40,6 +45,7 @@ import {
   setChatBackground,
 } from "@/lib/chatBackground";
 import { effectFromColumns, transformForSending, type Effect, detectEffect } from "@/lib/effects";
+import { calendarLabel } from "@/lib/format";
 import { humanizeError } from "@/lib/errors";
 import { safeRestoreSession } from "@/lib/familyService";
 import { createKeeperRequest } from "@/lib/keeperService";
@@ -144,9 +150,10 @@ const MESSAGE_ACTION_MENU_MARGIN = 8;
 const MESSAGE_ACTION_MENU_FALLBACK_WIDTH = 176;
 const MESSAGE_ACTION_MENU_FALLBACK_HEIGHT = 220;
 const MESSAGE_ACTION_MENU_MIN_VISIBLE_HEIGHT = 112;
-const chatHeaderIconClass = "tool-icon-button !bg-transparent native-press";
+const chatHeaderIconClass =
+  "native-press flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-xs font-medium text-slate-600 hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600";
 const chatActionMenuButtonClass =
-  "block min-h-11 w-full whitespace-normal break-words px-4 py-2.5 text-left text-sm font-medium leading-5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset";
+  "flex min-h-11 w-full items-center gap-2.5 whitespace-normal break-words px-3 py-2.5 text-left text-sm font-medium leading-5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:opacity-50";
 
 interface MessageRealtimeEvent {
   id: string;
@@ -727,7 +734,15 @@ export default function ChatPage() {
   const [session, setSession] = useState<LocalSession | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [members, setMembers] = useState<FamilyMember[]>([]);
-  const [whisperTargetId, setWhisperTargetId] = useState<string | null>(null);
+  // Keep the intended audience even if a member refresh removes the recipient.
+  // Only an explicit composer action can return a whisper to family mode.
+  const [whisperTargetId, setWhisperTargetId] = useState(() => {
+    if (typeof window === "undefined") return null;
+    const targets = new URLSearchParams(window.location.search).getAll("whisper");
+    if (!targets.length) return null;
+    // Empty or ambiguous links express private intent but identify no valid member.
+    return targets.length === 1 && targets[0] ? targets[0] : "invalid-whisper";
+  });
   const [keeperMode, setKeeperMode] = useState(false);
   const [keeperDraftText, setKeeperDraftText] = useState<string | null>(null);
   const [keeperSubmitting, setKeeperSubmitting] = useState(false);
@@ -753,13 +768,34 @@ export default function ChatPage() {
   const [messageActionMenu, setMessageActionMenu] =
     useState<MessageActionMenuState | null>(null);
   const [loading, setLoading] = useState(true);
+  const [finding, setFinding] = useState(false);
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    const sync = () => setOffline(!navigator.onLine);
+    sync();
+    window.addEventListener("offline", sync);
+    window.addEventListener("online", sync);
+    return () => {
+      window.removeEventListener("offline", sync);
+      window.removeEventListener("online", sync);
+    };
+  }, []);
+  const findButtonRef = useRef<HTMLButtonElement>(null);
+  const [historyEnded, setHistoryEnded] = useState(false);
+  const [awayFromLatest, setAwayFromLatest] = useState(false);
+  const [firstNewId, setFirstNewId] = useState<string | null>(null);
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
-  const [chatBackgroundSource, setChatBackgroundSource] =
-    useState<ReturnType<typeof getChatBackground>>(null);
+  const [wallpaper, setWallpaper] = useState<{
+    family: string;
+    member: string;
+    source: ReturnType<typeof getChatBackground>;
+  } | null>(null);
+  const chatBackgroundSource = wallpaper && session && wallpaper.family === session.family_id &&
+    wallpaper.member === session.member_id ? wallpaper.source : null;
   const [realtimeConnected, setRealtimeConnected] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
   const messagesContentRef = useRef<HTMLDivElement>(null);
@@ -767,8 +803,13 @@ export default function ChatPage() {
   const messageActionMenuPanelRef = useRef<HTMLDivElement>(null);
   const messageActionMenuStateRef = useRef<MessageActionMenuState | null>(null);
   const messageActionMenuReturnFocusRef = useRef<HTMLElement | null>(null);
+  const privateReplyRef = useRef<ChatComposerHandle>(null);
   const chatComposerRef = useRef<HTMLDivElement>(null);
   const messageRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const historyAnchorRef = useRef<string | null>(null);
+  function releaseHistoryAnchor() {
+    historyAnchorRef.current = null;
+  }
   const lastHeaderTapRef = useRef(0);
   const pullStartYRef = useRef<number | null>(null);
   const didInitialScrollRef = useRef(false);
@@ -802,7 +843,7 @@ export default function ChatPage() {
   const bottomScrollRequestRef = useRef(0);
   const isIOSRef = useRef(false);
   const membersRef = useRef<FamilyMember[]>([]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     membersRef.current = members;
   }, [members]);
   const messagesRef = useRef<Message[]>([]);
@@ -842,6 +883,11 @@ export default function ChatPage() {
     setEffectShow({ effect: eff, key: `${messageId}-${Date.now()}` });
   }, []);
 
+  const highlightTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
+  }, []);
+
   const scrollToMessage = useCallback((messageId: string) => {
     const el = messageRefs.current.get(messageId);
     if (!el) return;
@@ -854,9 +900,12 @@ export default function ChatPage() {
     didInitialScrollRef.current = true;
     forceImmediateBottomScrollRef.current = false;
     preserveScrollRef.current = null;
-    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    // At the history boundary, paging can prepend rows mid-animation and hide the target.
+    el.scrollIntoView({ block: "center", behavior: "instant" });
+    historyAnchorRef.current = messageId;
     setHighlightedMessageId(messageId);
-    window.setTimeout(() => {
+    if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
+    highlightTimer.current = window.setTimeout(() => {
       setHighlightedMessageId((current) =>
         current === messageId ? null : current,
       );
@@ -984,6 +1033,7 @@ export default function ChatPage() {
       sessionRef.current = null;
       setSession(null);
       setMessages([]);
+      setFirstNewId(null);
       router.replace("/");
     };
     if (!isMessageContextCurrent(context)) { retire(); return; }
@@ -1092,13 +1142,21 @@ export default function ChatPage() {
       tryTriggerEffect(incoming.id, eff);
 
       const activeSession = sessionRef.current;
+      if (!isNearBottomRef.current && activeSession && incoming.sender_member_id &&
+          incoming.sender_member_id !== activeSession.member_id && !incoming.deleted_at &&
+          incoming.message_type !== "system") {
+        setFirstNewId((id) => id ?? incoming.id);
+      }
       if (
         activeSession &&
         incoming.sender_member_id &&
         !membersRef.current.some((m) => m.id === incoming.sender_member_id)
       ) {
+        const context = captureMessageCacheContext(activeSession);
         listMembers(activeSession, { includeRemoved: true })
-          .then(setMembers)
+          .then((rows) => {
+            if (sessionRef.current && isMessageContextCurrent(context)) setMembers(rows);
+          })
           .catch(() => undefined);
       }
 
@@ -1517,18 +1575,25 @@ export default function ChatPage() {
 
   useEffect(() => {
     if (!session) {
-      setChatBackgroundSource(null);
+      setWallpaper(null);
       return;
     }
 
     const syncBackground = () => {
-      setChatBackgroundSource(getChatBackground(session.family_id));
+      const source = getChatBackground(session.family_id, session.member_id);
+      setWallpaper((current) =>
+        current && current.family === session.family_id && current.member === session.member_id &&
+        current.source?.messageId === source?.messageId && current.source?.mediaRef === source?.mediaRef &&
+        current.source?.legacy === source?.legacy ? current :
+          { family: session.family_id, member: session.member_id, source });
     };
 
     syncBackground();
+    window.addEventListener("storage", syncBackground);
     window.addEventListener("focus", syncBackground);
     window.addEventListener(CHAT_BACKGROUND_CHANGED, syncBackground);
     return () => {
+      window.removeEventListener("storage", syncBackground);
       window.removeEventListener("focus", syncBackground);
       window.removeEventListener(CHAT_BACKGROUND_CHANGED, syncBackground);
     };
@@ -1701,7 +1766,7 @@ export default function ChatPage() {
   const loadOlderMessages = useCallback(async () => {
     const activeSession = sessionRef.current;
     const scroller = scrollRef.current;
-    if (!activeSession || !scroller || loadingOlderMessagesRef.current) return;
+    if (!activeSession || !scroller || loadingOlderMessagesRef.current || reachedHistoryStartRef.current) return;
     const context = captureMessageCacheContext(activeSession);
 
     const nextLimit = cachedMessageLimitRef.current + CACHED_MESSAGE_PAGE_SIZE;
@@ -1742,6 +1807,7 @@ export default function ChatPage() {
       if (!isMessageContextCurrent(context)) return;
       if (older.length < CACHED_MESSAGE_PAGE_SIZE) {
         reachedHistoryStartRef.current = true;
+        setHistoryEnded(true);
       }
       merged = mergeMessagesById(
         filterVisibleMessages(older, activeSession),
@@ -1753,17 +1819,20 @@ export default function ChatPage() {
       }
       setMessages((current) => mergeMessagesById(current, merged));
     } catch {
-      if (isMessageContextCurrent(context)) preserveScrollRef.current = null;
+      if (isMessageContextCurrent(context)) {
+        preserveScrollRef.current = null;
+        toast.error(t("chatHistoryError"));
+      }
     } finally {
       if (isMessageContextCurrent(context)) {
         loadingOlderMessagesRef.current = false;
         setLoadingOlderMessages(false);
       }
     }
-  }, []);
+  }, [t, toast]);
 
   function isHeaderActionTarget(target: EventTarget | null): boolean {
-    return target instanceof Element && !!target.closest("a,button");
+    return target instanceof Element && !!target.closest("a,button,input,[role=search]");
   }
 
   function handleHeaderDoubleClick(e: React.MouseEvent<HTMLElement>) {
@@ -2055,12 +2124,14 @@ export default function ChatPage() {
   ]);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
+    releaseHistoryAnchor();
     const request = ++bottomScrollRequestRef.current;
     bottomScrollTimeoutsRef.current.forEach((id) => window.clearTimeout(id));
     bottomScrollTimeoutsRef.current = [];
 
     const primaryBehavior: ScrollBehavior =
-      isIOSRef.current && behavior === "smooth" ? "auto" : behavior;
+      behavior === "smooth" && (isIOSRef.current || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
+        ? "auto" : behavior;
 
     const scroll = (mode: ScrollBehavior = "auto", follow = false) => {
       if (request !== bottomScrollRequestRef.current) return;
@@ -2092,7 +2163,10 @@ export default function ChatPage() {
     const measure = () => {
       const distanceFromBottom =
         scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-      isNearBottomRef.current = distanceFromBottom < 120;
+      const near = distanceFromBottom < 120;
+      isNearBottomRef.current = near;
+      setAwayFromLatest(!near);
+      if (near) setFirstNewId(null);
     };
     measure();
     const handleScroll = () => {
@@ -2139,6 +2213,22 @@ export default function ChatPage() {
     forceImmediateBottomScrollRef.current = false;
     didInitialScrollRef.current = true;
   }, [loading, messages.length, scrollToBottom]);
+
+  // A late row and a history page may prepend in separate renders. A single
+  // scroll-height delta can only cover the first. Keep the highlighted row
+  // visible during those renders, until the reader takes over.
+  useLayoutEffect(() => {
+    if (!highlightedMessageId || historyAnchorRef.current !== highlightedMessageId) return;
+    const row = messageRefs.current.get(highlightedMessageId);
+    const viewport = scrollRef.current;
+    if (!row || !viewport) return;
+    const bounds = viewport.getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom <= bounds.top || rect.top >= bounds.bottom ||
+        (rect.height <= bounds.height && (rect.top < bounds.top || rect.bottom > bounds.bottom))) {
+      row.scrollIntoView({ block: "center", behavior: "instant" });
+    }
+  }, [highlightedMessageId, messages.length, loadingOlderMessages]);
 
   useEffect(() => {
     if (loading || !assistantReplyPending) return;
@@ -2256,36 +2346,12 @@ export default function ChatPage() {
     return target;
   }, [memberMap, session?.member_id, whisperTargetId]);
 
-  useEffect(() => {
-    if (!session || members.length === 0 || typeof window === "undefined") return;
-    const url = new URL(window.location.href);
-    const targetId = url.searchParams.get("whisper");
-    if (!targetId) {
-      setWhisperTargetId(null);
-      return;
-    }
-
-    const target = members.find(
-      (member) =>
-        member.id === targetId &&
-        member.status === "active" &&
-        member.id !== session.member_id,
-    );
-    if (!target) {
-      setWhisperTargetId(null);
-      removeWhisperParamFromUrl();
-      toast.info(t("whisperTargetUnavailable"));
-      return;
-    }
-
-    setWhisperTargetId(target.id);
-  }, [members, session, t, toast]);
+  const whisperUnavailable = whisperTargetId !== null && !whisperTarget;
 
   useEffect(() => {
-    if (!session || typeof window === "undefined") return;
-    const url = new URL(window.location.href);
-    setKeeperMode(url.searchParams.get("keeper") === "1");
-  }, [session]);
+    if (!session || whisperTargetId) return;
+    setKeeperMode(new URL(window.location.href).searchParams.get("keeper") === "1");
+  }, [session, whisperTargetId]);
 
   function exitWhisperMode() {
     setWhisperTargetId(null);
@@ -2301,8 +2367,6 @@ export default function ChatPage() {
         member.id !== session.member_id,
     );
     if (!target) {
-      setWhisperTargetId(null);
-      removeWhisperParamFromUrl();
       toast.info(t("whisperTargetUnavailable"));
       return;
     }
@@ -2362,6 +2426,10 @@ export default function ChatPage() {
   const selectedActionMessage = messageActionMenu
     ? messages.find((m) => m.id === messageActionMenu.messageId) ?? null
     : null;
+  const privateReplyId = selectedActionMessage?.sender_member_id === session?.member_id
+    ? selectedActionMessage?.recipient_member_id
+    : selectedActionMessage?.sender_member_id;
+  const replyMember = privateReplyId ? memberMap.get(privateReplyId) : null;
   const selectedActionNotification = selectedActionMessage
     ? visibleImportantByMessageId.get(selectedActionMessage.id) ?? null
     : null;
@@ -2437,10 +2505,25 @@ export default function ChatPage() {
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeMessageActionMenu();
+        return;
+      }
+      if (!["ArrowDown", "ArrowUp", "Home", "End", "Tab"].includes(event.key)) return;
+      const items = Array.from(messageActionMenuPanelRef.current?.querySelectorAll<HTMLButtonElement>(
+        'button[role="menuitem"]:not(:disabled)',
+      ) ?? []);
+      if (!items.length) return;
       event.preventDefault();
-      event.stopPropagation();
-      closeMessageActionMenu();
+      const current = items.findIndex((item) => item === document.activeElement);
+      const back = event.key === "ArrowUp" || (event.key === "Tab" && event.shiftKey);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+        : current < 0 ? (back ? items.length - 1 : 0)
+        : (current + (back ? -1 : 1) + items.length) % items.length;
+      items[next].focus();
     };
 
     visualViewport?.addEventListener("resize", queueReposition);
@@ -2561,7 +2644,7 @@ export default function ChatPage() {
   async function handleCopyMessage(message: Message) {
     const text = getCopyableMessageText(message);
     if (!text) return;
-    setMessageActionMenu(null);
+    closeMessageActionMenu();
     try {
       await copyTextToClipboard(text);
       toast.success(t("messageCopied"));
@@ -2570,11 +2653,47 @@ export default function ChatPage() {
     }
   }
 
+  const canOpenMessageActions = useCallback((message: Message) => {
+    if (message.upload_status) return message.upload_status === "failed";
+    return !message.deleted_at || importantByMessageId.has(message.id);
+  }, [importantByMessageId]);
+
+  function handleMessageKey(event: React.KeyboardEvent<HTMLDivElement>) {
+    // One keyboard entry for the history. Leave links, audio and other controls alone.
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || event.altKey || event.ctrlKey || event.metaKey) return;
+    const fromLog = target === event.currentTarget;
+    if (!fromLog && !target.dataset.messageId) return;
+    const { key } = event;
+    const open = key === "Enter" || key === "ContextMenu" || (event.shiftKey && key === "F10");
+    if (!open && key !== "ArrowUp" && key !== "ArrowDown") return;
+    const step = key === "ArrowDown" ? 1 : -1;
+    let index = fromLog
+      ? step > 0 ? 0 : messages.length - 1
+      : messages.findIndex((message) => message.id === target.dataset.messageId);
+    if (!fromLog && !open) index += step;
+
+    while (messages[index] && !canOpenMessageActions(messages[index])) {
+      if (open && !fromLog) return;
+      index += step;
+    }
+    const message = messages[index];
+    const row = message && messageRefs.current.get(message.id);
+    if (!row) return;
+    event.preventDefault();
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "nearest" });
+    if (open) {
+      const rect = row.getBoundingClientRect();
+      openMessageActions(message, { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+    }
+  }
+
   function openMessageActions(
     message: Message,
     point: { x: number; y: number },
   ) {
-    if (!session) return;
+    if (!session || !canOpenMessageActions(message)) return;
     const activeElement = document.activeElement;
     messageActionMenuReturnFocusRef.current =
       activeElement instanceof HTMLElement ? activeElement : null;
@@ -2591,15 +2710,40 @@ export default function ChatPage() {
     });
   }
 
+  function showMessageDetails(message: Message) {
+    closeMessageActionMenu();
+    if (!session || message.deleted_at || message.upload_status || !isMessageVisibleToSession(message, session)) return;
+    const sender = message.sender_member_id ? memberMap.get(message.sender_member_id)?.nickname : null;
+    const recipient = message.recipient_member_id && memberMap.get(message.recipient_member_id)?.nickname;
+    const scope = message.recipient_member_id
+      ? t("messageWhisperLabel") + " · " + t("messageWhisperTo", { nickname: recipient || t("commonUnknownMember") })
+      : t("chatFamily");
+    void dialog.alert({
+      title: t("chatDetails"),
+      message: [
+        t("chatSentBy", { name: sender || t("commonUnknownMember") }),
+        t("chatAudience", { audience: scope }),
+        calendarLabel(message.created_at, language, "chatDay") + " · " + calendarLabel(message.created_at, language, "time"),
+      ].join("\n"),
+    });
+  }
+
   async function handleSetMessageImageBackground(message: Message) {
-    if (!session || !message.image_url) return;
+    if (!session || !message.image_url || message.deleted_at) return;
+    const context = captureMessageCacheContext(session);
     setMessageActionMenu(null);
     const ok = await dialog.confirm({
       title: t("previewSetBackground"),
-      message: t("previewSetBackgroundConfirm"),
+      message: t(message.recipient_member_id ? "privateWallpaperNote" : "previewSetBackgroundConfirm"),
     });
-    if (!ok) return;
-    setChatBackground(session.family_id, message.image_url, message.id);
+    if (!ok || !isMessageContextCurrent(context)) return;
+    const current = messagesRef.current.find((row) => row.id === message.id);
+    if (!current || current.deleted_at || current.image_url !== message.image_url ||
+        !isMessageVisibleToSession(current, session)) return;
+    if (!setChatBackground(session.family_id, message.image_url, message.id, session.member_id)) {
+      toast.error(t("wallpaperFailed"));
+      return;
+    }
     toast.success(t("previewBackgroundSet"));
   }
 
@@ -2744,7 +2888,7 @@ export default function ChatPage() {
 
   function handleOpenAssistantSchedule(card: AssistantActionCard) {
     const scheduleItemId = assistantScheduleItemId(card);
-    if (!scheduleItemId) return;
+    if (!scheduleItemId || !mayLeaveChat()) return;
     router.push(`/schedule?item=${encodeURIComponent(scheduleItemId)}`);
   }
 
@@ -2977,8 +3121,13 @@ export default function ChatPage() {
     );
   }
 
+  function activeAudience(recipientId: string | null) {
+    return recipientId === null || membersRef.current.some((member) =>
+      member.id === recipientId && member.id !== session?.member_id && member.status === "active");
+  }
+
   async function handleSendText(text: string): Promise<boolean> {
-    if (!session) return false;
+    if (!session || whisperUnavailable || !activeAudience(whisperTargetId)) return false;
     const context = captureMessageCacheContext(session);
     if (!isMessageContextCurrent(context)) return false;
     const explicitAssistantText = assistantDraftFromText(text) ?? keeperDraftFromText(text);
@@ -3061,7 +3210,7 @@ export default function ChatPage() {
         content,
         effect_id: eff?.id ?? null,
         effect_caption: eff?.caption ?? null,
-        recipient_member_id: whisperTarget?.id ?? null,
+        recipient_member_id: whisperTargetId,
       });
       requestMessagePush(session, id);
       if (!isMessageContextCurrent(context)) return true;
@@ -3071,7 +3220,7 @@ export default function ChatPage() {
         content,
         effect_id: eff?.id ?? null,
         effect_caption: eff?.caption ?? null,
-        recipient_member_id: whisperTarget?.id ?? null,
+        recipient_member_id: whisperTargetId,
       }, context);
       tryTriggerEffect(id, eff);
       return true;
@@ -3167,8 +3316,12 @@ export default function ChatPage() {
       ),
     );
     try {
+      let lastPercent = -1;
       const { url, blob } = await uploadChatImage(session, file, (fraction) => {
-        if (!isMessageContextCurrent(context)) return;
+        if (controller.signal.aborted || !isMessageContextCurrent(context)) return;
+        const percent = Math.floor(fraction * 100);
+        if (percent === lastPercent) return;
+        lastPercent = percent;
         setMessages((prev) =>
           prev.map((m) =>
             m.id === tempId ? { ...m, upload_progress: fraction } : m,
@@ -3180,6 +3333,9 @@ export default function ChatPage() {
       // renders instantly (no re-download, no flash) once we swap the id.
       await cacheImageBlob(session, url, blob).catch(() => undefined);
       if (controller.signal.aborted || !isMessageContextCurrent(context)) return;
+      // Uploading is asynchronous. Keep the original audience and require it
+      // still to be active at the point when the message would be committed.
+      if (!activeAudience(recipientId)) throw new Error("recipient_unavailable");
       const id = await sendMessage(session, {
         type: "image",
         image_url: url,
@@ -3228,7 +3384,7 @@ export default function ChatPage() {
           m.id === tempId ? { ...m, upload_status: "failed" } : m,
         ),
       );
-      toast.error(humanizeError(err, language));
+      toast.error(activeAudience(recipientId) ? humanizeError(err, language) : t("whisperTargetUnavailable"));
     } finally {
       if (imageUploadsRef.current.get(tempId) === controller) {
         imageUploadsRef.current.delete(tempId);
@@ -3245,18 +3401,35 @@ export default function ChatPage() {
   }
 
   async function handlePickImage(file: File) {
-    if (!session) return;
+    if (!session || whisperUnavailable || !activeAudience(whisperTargetId)) return;
     const tempId = `pending-image-${crypto.randomUUID()}`;
     const previewUrl = URL.createObjectURL(file);
-    const recipientId = whisperTarget?.id ?? null;
+    const recipientId = whisperTargetId;
     pendingImageFilesRef.current.set(tempId, file);
     previewObjectUrlsRef.current.set(tempId, previewUrl);
     pushPendingImageMessage({ id: tempId, previewUrl, recipientId });
     await uploadPendingImage(tempId, file, recipientId);
   }
 
+  async function discardFailedImage(message: Message) {
+    closeMessageActionMenu();
+    const confirmed = await dialog.confirm({
+      title: t("chatCancelUpload"), message: t("chatAbandonUpload"),
+      confirmLabel: t("chatCancelUpload"), cancelLabel: t("commonCancel"), danger: true,
+    });
+    if (!confirmed || imageUploadsRef.current.has(message.id) ||
+        !messagesRef.current.some((m) => m.id === message.id && m.upload_status === "failed")) return;
+    pendingImageFilesRef.current.delete(message.id);
+    releasePreviewUrl(message.id);
+    setMessages((rows) => rows.filter((m) => m.id !== message.id || m.upload_status !== "failed"));
+  }
+
   async function handleRetryImageUpload(message: Message) {
     if (!session) return;
+    if (message.recipient_member_id && memberMap.get(message.recipient_member_id)?.status !== "active") {
+      toast.info(t("whisperTargetUnavailable"));
+      return;
+    }
     const file = pendingImageFilesRef.current.get(message.id);
     if (!file) return;
     await uploadPendingImage(
@@ -3267,7 +3440,8 @@ export default function ChatPage() {
   }
 
   async function handleSendAudio(result: RecordingResult) {
-    if (!session) return;
+    if (!session || whisperUnavailable || !activeAudience(whisperTargetId)) throw new Error("recipient_unavailable");
+    if (audioUploadRef.current) throw new Error("upload_in_progress");
     const context = captureMessageCacheContext(session);
     if (!isMessageContextCurrent(context)) return;
     if (result.blob.size > 2 * 1024 * 1024) {
@@ -3285,12 +3459,13 @@ export default function ChatPage() {
       );
       if (!isMessageContextCurrent(context)) return;
       if (controller.signal.aborted) throw new Error("upload_cancelled");
+      if (!activeAudience(whisperTargetId)) throw new Error("recipient_unavailable");
       const id = await sendMessage(session, {
         type: "audio",
         audio_url: url,
         audio_duration_ms: result.durationMs,
         content: t("chatAudioMessage"),
-        recipient_member_id: whisperTarget?.id ?? null,
+        recipient_member_id: whisperTargetId,
       });
       requestMessagePush(session, id);
       if (!isMessageContextCurrent(context)) return;
@@ -3300,7 +3475,7 @@ export default function ChatPage() {
         audio_url: url,
         audio_duration_ms: result.durationMs,
         content: t("chatAudioMessage"),
-        recipient_member_id: whisperTarget?.id ?? null,
+        recipient_member_id: whisperTargetId,
       }, context);
     } finally {
       if (audioUploadRef.current === controller) {
@@ -3311,13 +3486,17 @@ export default function ChatPage() {
   }
 
   async function handleSendLocation() {
-    if (!session) return;
+    if (!session || whisperUnavailable) return;
     const context = captureMessageCacheContext(session);
     if (!isMessageContextCurrent(context)) return;
     setSending(true);
     try {
       const fix = await getCurrentLocation();
-      if (!isMessageContextCurrent(context)) return;
+      if (!sessionRef.current || !isMessageContextCurrent(context)) return;
+      if (!activeAudience(whisperTargetId)) {
+        toast.info(t("whisperTargetUnavailable"));
+        return;
+      }
       const mapUrl = createGoogleMapUrl(fix.latitude, fix.longitude);
       const id = await sendMessage(session, {
         type: "location",
@@ -3325,7 +3504,7 @@ export default function ChatPage() {
         latitude: fix.latitude,
         longitude: fix.longitude,
         map_url: mapUrl,
-        recipient_member_id: whisperTarget?.id ?? null,
+        recipient_member_id: whisperTargetId,
       });
       requestMessagePush(session, id);
       if (!isMessageContextCurrent(context)) return;
@@ -3336,7 +3515,7 @@ export default function ChatPage() {
         latitude: fix.latitude,
         longitude: fix.longitude,
         map_url: mapUrl,
-        recipient_member_id: whisperTarget?.id ?? null,
+        recipient_member_id: whisperTargetId,
       }, context);
     } catch (err) {
       if (isMessageContextCurrent(context)) toast.error(humanizeError(err, language) || t("chatLocationError"));
@@ -3345,14 +3524,71 @@ export default function ChatPage() {
     }
   }
 
+  useEffect(() => {
+    const warnPendingPhoto = (event: BeforeUnloadEvent) => {
+      if (!pendingImageFilesRef.current.size) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warnPendingPhoto);
+    return () => window.removeEventListener("beforeunload", warnPendingPhoto);
+  }, []);
+
+  function mayLeaveChat() {
+    const warnings = [
+      pendingImageFilesRef.current.size ? t("chatLeaveMedia") : "",
+      privateReplyRef.current?.hasUnsent() ? t("chatLeaveDraft") : "",
+    ].filter(Boolean);
+    return !warnings.length || window.confirm(warnings.join("\n"));
+  }
+
+  function guardChatNavigation(event: React.MouseEvent<HTMLElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+        event.shiftKey || event.altKey || !(event.target instanceof Element)) return;
+    const link = event.target.closest<HTMLAnchorElement>("a[href]");
+    if (!link || link.target === "_blank" || link.origin !== window.location.origin) return;
+    if (!mayLeaveChat()) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
+
   const currentMember = session ? memberMap.get(session.member_id) ?? null : null;
-  // Background reads from the same local image cache as chat images, so it
-  // shows instantly, survives reloads, and works offline.
-  const chatBackgroundUrl = useCachedImage(
+  const backgroundRow = useMemo(() => {
+    if (!chatBackgroundSource) return undefined;
+    return messages.find((row) => chatBackgroundSource.messageId
+      ? row.id === chatBackgroundSource.messageId
+      : row.image_url === chatBackgroundSource.mediaRef);
+  }, [chatBackgroundSource, messages]);
+  const [legacyAccess, setLegacyAccess] = useState<{
+    source: NonNullable<typeof chatBackgroundSource>;
+    family: string;
+    member: string;
+  } | null>(null);
+  useEffect(() => {
+    if (!session || !chatBackgroundSource?.legacy || backgroundRow || !chatBackgroundSource.messageId) return;
+    let cancelled = false;
+    const context = captureMessageCacheContext(session);
+    void getMessageById(session, chatBackgroundSource.messageId).then((row) => {
+      if (cancelled || !isMessageContextCurrent(context)) return;
+      if (row && row.message_type === "image" && !row.deleted_at &&
+          row.image_url === chatBackgroundSource.mediaRef && isMessageVisibleToSession(row, session)) {
+        setLegacyAccess({ source: chatBackgroundSource, family: session.family_id, member: session.member_id });
+      }
+    }).catch(() => { /* Leave unconfirmed legacy images hidden. */ });
+    return () => { cancelled = true; };
+  }, [session, chatBackgroundSource, backgroundRow]);
+  const backgroundAllowed = !!session && !!chatBackgroundSource && (backgroundRow
+    ? !backgroundRow.deleted_at && backgroundRow.message_type === "image" &&
+      backgroundRow.image_url === chatBackgroundSource.mediaRef && isMessageVisibleToSession(backgroundRow, session)
+    : !chatBackgroundSource.legacy || (legacyAccess?.source === chatBackgroundSource &&
+        legacyAccess.family === session.family_id && legacyAccess.member === session.member_id));
+  const backgroundImage = useCachedImage(
     session,
-    chatBackgroundSource?.mediaRef ?? null,
-    { messageId: chatBackgroundSource?.messageId ?? null },
-  ).url;
+    backgroundAllowed ? chatBackgroundSource?.mediaRef : null,
+    { messageId: chatBackgroundSource?.messageId ?? backgroundRow?.id ?? null },
+  );
+  const chatBackgroundUrl = backgroundAllowed ? backgroundImage.url : null;
 
   const messageActionsRef = useRef<ChatMessageActions>({});
   useLayoutEffect(() => {
@@ -3368,6 +3604,44 @@ export default function ChatPage() {
       onRetryUpload: handleRetryImageUpload,
     };
   });
+
+  const messageRows = useMemo(() => {
+    if (!session) return null;
+    return messages.map((m, index) => {
+      const isMine = m.sender_member_id === session.member_id;
+      const canOpenActions = canOpenMessageActions(m);
+      return (
+        <ChatMessageRow
+          key={m.id}
+          messageNodes={messageRefs}
+          actionsRef={messageActionsRef}
+          canOpenActions={canOpenActions}
+          previous={messages[index - 1]}
+          session={session}
+          message={m}
+          sender={
+            m.sender_member_id
+              ? memberMap.get(m.sender_member_id) ?? null
+              : null
+          }
+          recipient={
+            m.recipient_member_id
+              ? memberMap.get(m.recipient_member_id) ?? null
+              : null
+          }
+          isMine={isMine}
+          highlighted={highlightedMessageId === m.id}
+          assistantCard={assistantCardsByMessageId.get(m.id) ?? null}
+          assistantCardSubmitting={
+            assistantSubmittingCardId ===
+            assistantCardsByMessageId.get(m.id)?.id
+          }
+          currentMemberId={session.member_id}
+        />
+      );
+    });
+  }, [session, messages, memberMap, canOpenMessageActions, highlightedMessageId,
+    assistantCardsByMessageId, assistantSubmittingCardId]);
 
   if (!isSupabaseConfigured()) {
     return (
@@ -3401,6 +3675,7 @@ export default function ChatPage() {
   return (
     <div
       className="chat-paper-bg flex overflow-hidden flex-col"
+      onClickCapture={guardChatNavigation}
       style={{ height: "var(--chat-viewport-height, 100dvh)" }}
     >
       {effectShow ? (
@@ -3430,6 +3705,20 @@ export default function ChatPage() {
               maxHeight: messageActionMenu.maxHeight,
             }}
           >
+            {selectedActionMessage.upload_status ? (
+              <>
+                <button type="button" role="menuitem" className={chatActionMenuButtonClass}
+                  disabled={selectedActionMessage.upload_status !== "failed"}
+                  onClick={() => {
+                    closeMessageActionMenu();
+                    void handleRetryImageUpload(selectedActionMessage);
+                  }}><ArrowPathIcon className="h-5 w-5 shrink-0" aria-hidden />{t("chatRetry")}</button>
+                <button type="button" role="menuitem" className={`${chatActionMenuButtonClass} text-rose-700`}
+                  disabled={selectedActionMessage.upload_status !== "failed"}
+                  onClick={() => void discardFailedImage(selectedActionMessage)}><XMarkIcon className="h-5 w-5 shrink-0" aria-hidden />{t("chatCancelUpload")}</button>
+              </>
+            ) : (
+              <>
             {selectedActionCopyText ? (
               <button
                 type="button"
@@ -3439,7 +3728,19 @@ export default function ChatPage() {
                   void handleCopyMessage(selectedActionMessage);
                 }}
               >
-                {t("messageCopy")}
+                <ClipboardDocumentIcon className="h-5 w-5 shrink-0" aria-hidden />{t("messageCopy")}
+              </button>
+            ) : null}
+            {replyMember?.status === "active" && replyMember.id !== session.member_id &&
+              selectedActionMessage.message_type !== "system" && !selectedActionMessage.deleted_at ? (
+              <button type="button" role="menuitem" disabled={sending}
+                className={`${chatActionMenuButtonClass} text-violet-800 hover:bg-violet-50 focus-visible:ring-violet-200 [overflow-wrap:anywhere]`}
+                onClick={() => {
+                  setMessageActionMenu(null);
+                  setFinding(false);
+                  privateReplyRef.current?.replyPrivately(replyMember.id);
+                }}>
+                <LockClosedIcon className="h-5 w-5 shrink-0" aria-hidden />{t("chatPrivateReply", { name: replyMember.nickname })}
               </button>
             ) : null}
             {selectedActionMessage.recipient_member_id ? null : selectedActionNotification ? (
@@ -3449,7 +3750,7 @@ export default function ChatPage() {
                 className={`${chatActionMenuButtonClass} text-slate-700 hover:bg-slate-50 focus-visible:ring-brand-200`}
                 onClick={() => handleRemoveImportant(selectedActionNotification.id)}
               >
-                {t("importantUnset")}
+                <BellSlashIcon className="h-5 w-5 shrink-0" aria-hidden />{t("importantUnset")}
               </button>
             ) : !selectedActionMessage.deleted_at ? (
               <button
@@ -3458,7 +3759,7 @@ export default function ChatPage() {
                 className={`${chatActionMenuButtonClass} text-slate-700 hover:bg-slate-50 focus-visible:ring-brand-200`}
                 onClick={() => handleAddImportant(selectedActionMessage.id)}
               >
-                {t("importantSet")}
+                <BellAlertIcon className="h-5 w-5 shrink-0" aria-hidden />{t("importantSet")}
               </button>
             ) : null}
             {selectedActionMessage.message_type === "image" &&
@@ -3470,7 +3771,7 @@ export default function ChatPage() {
                 className={`${chatActionMenuButtonClass} text-slate-700 hover:bg-slate-50 focus-visible:ring-brand-200`}
                 onClick={() => handleSetMessageImageBackground(selectedActionMessage)}
               >
-                {t("previewSetBackground")}
+                <PhotoIcon className="h-5 w-5 shrink-0" aria-hidden />{t("previewSetBackground")}
               </button>
             ) : null}
             {selectedActionMessage.message_type === "image" &&
@@ -3483,7 +3784,7 @@ export default function ChatPage() {
                 className={`${chatActionMenuButtonClass} text-slate-700 hover:bg-slate-50 focus-visible:ring-brand-200`}
                 onClick={() => handleAddMessageToAlbum(selectedActionMessage)}
               >
-                {t("albumAdd")}
+                <RectangleStackIcon className="h-5 w-5 shrink-0" aria-hidden />{t("albumAdd")}
               </button>
             ) : null}
             {selectedActionMessage.message_type === "audio" &&
@@ -3495,9 +3796,16 @@ export default function ChatPage() {
                 className={`${chatActionMenuButtonClass} text-slate-700 hover:bg-slate-50 focus-visible:ring-brand-200`}
                 onClick={() => handleDownloadAudio(selectedActionMessage)}
               >
-                {t("chatDownloadAudio")}
+                <ArrowDownTrayIcon className="h-5 w-5 shrink-0" aria-hidden />{t("chatDownloadAudio")}
               </button>
             ) : null}
+            {selectedActionMessage.message_type !== "system" && !selectedActionMessage.deleted_at && (
+              <button type="button" role="menuitem"
+                className={`${chatActionMenuButtonClass} text-slate-700 hover:bg-slate-50`}
+                onClick={() => showMessageDetails(selectedActionMessage)}>
+                <InformationCircleIcon className="h-5 w-5 shrink-0" aria-hidden />{t("chatDetails")}
+              </button>
+            )}
             {selectedActionMessage.message_type !== "system" &&
             !selectedActionMessage.deleted_at &&
             (selectedActionMessage.sender_member_id === session.member_id ||
@@ -3505,27 +3813,29 @@ export default function ChatPage() {
               <button
                 type="button"
                 role="menuitem"
-                className={`${chatActionMenuButtonClass} text-rose-600 hover:bg-rose-50 focus-visible:ring-rose-200`}
+                className={`${chatActionMenuButtonClass} text-rose-700 hover:bg-rose-50 focus-visible:ring-rose-200`}
                 onClick={() => {
                   setMessageActionMenu(null);
                   void handleDeleteMessage(selectedActionMessage.id);
                 }}
               >
-                {t("importantRecallMessage")}
+                <ArrowUturnLeftIcon className="h-5 w-5 shrink-0" aria-hidden />{t("importantRecallMessage")}
               </button>
             ) : null}
             {canDeleteSelectedActionCard && selectedActionCard ? (
               <button
                 type="button"
                 role="menuitem"
-                className={`${chatActionMenuButtonClass} text-rose-600 hover:bg-rose-50 focus-visible:ring-rose-200`}
+                className={`${chatActionMenuButtonClass} text-rose-700 hover:bg-rose-50 focus-visible:ring-rose-200`}
                 onClick={() => {
                   void handleDeleteAssistantCard(selectedActionCard);
                 }}
               >
-                {t("assistantDelete")}
+                <TrashIcon className="h-5 w-5 shrink-0" aria-hidden />{t("assistantDelete")}
               </button>
             ) : null}
+              </>
+            )}
           </div>
         </>
       ) : null}
@@ -3539,25 +3849,41 @@ export default function ChatPage() {
         onSubmit={handleCreateKeeperRequest}
       />
       <header
-        className="relative z-20 flex min-h-[64px] items-center justify-between gap-2 border-b border-stone-100 bg-white px-4 py-2 sm:px-5"
+        className="chat-topbar relative z-20 flex min-h-14 shrink-0 items-center justify-between gap-1 border-b border-stone-100 bg-white px-2 py-1 sm:px-5"
         onDoubleClick={handleHeaderDoubleClick}
         onTouchEnd={handleHeaderTouchEnd}
       >
-        <div className="min-w-0 flex-1 pr-1">
-          <div className="truncate text-lg font-bold leading-6 text-slate-900">
+        {finding ? (
+          <ChatSearch messages={messages} members={memberMap} onJump={scrollToMessage}
+            onLoadOlder={loadOlderMessages} loading={loadingOlderMessages} atStart={historyEnded}
+            onClose={() => {
+              setFinding(false);
+              requestAnimationFrame(() => findButtonRef.current?.focus({ preventScroll: true }));
+            }} />
+        ) : (
+          <>
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <HomeIcon className="hidden h-8 w-8 rounded-full bg-brand-50 p-1 min-[390px]:block" aria-hidden="true" />
+          <h1 className="min-w-0 truncate pl-1 text-lg font-bold leading-7 text-ink" title={session.family_name}>
             {session.family_name}
-          </div>
+          </h1>
         </div>
-        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-2">
+          <button type="button" ref={findButtonRef} className={chatHeaderIconClass}
+            aria-label={t("chatFind")} title={t("chatFind")} onClick={() => setFinding(true)}>
+            <MagnifyingGlassIcon className="h-6 w-6" aria-hidden />
+            {t("scheduleSearchShort")}
+          </button>
           <Link
             href="/schedule"
             className={`${chatHeaderIconClass} relative`}
 
-            aria-label={t("scheduleTitle")}
+            aria-label={scheduleAttentionDot ? t("scheduleTitle") + " · " + t("chatNewSchedule") : t("scheduleTitle")}
             title={t("scheduleTitle")}
             onClick={clearScheduleAttention}
           >
-            <CalendarDaysIcon className="h-8 w-8" aria-hidden="true" />
+            <CalendarDaysIcon className="h-7 w-7" aria-hidden="true" />
+            {t("chatNavSchedule")}
             {scheduleAttentionDot ? (
               <span
                 aria-hidden="true"
@@ -3571,7 +3897,10 @@ export default function ChatPage() {
 
             aria-label={t("chatMembers")}
             title={t("chatMembers")}
-          ><UsersIcon className="h-8 w-8" aria-hidden="true" /></Link>
+          >
+            <UsersIcon className="h-7 w-7" aria-hidden="true" />
+            {t("chatMembers")}
+          </Link>
           <Link
             href="/me"
             className={chatHeaderIconClass}
@@ -3582,19 +3911,26 @@ export default function ChatPage() {
               session={session}
               avatarRef={currentMember?.avatar_url ?? null}
               name={currentMember?.nickname ?? "?"}
-              className="h-full w-full rounded-full bg-brand-50 text-sm font-semibold text-brand-950"
+              className="h-7 w-7 rounded-full bg-brand-50 text-sm font-semibold text-brand-950"
               ariaHidden
             />
+            {t("chatNavMe")}
           </Link>
         </div>
+          </>
+        )}
       </header>
 
-      {error ? (
-        <div
-          className="border-b border-rose-100 bg-rose-50 px-4 py-2 text-sm leading-6 text-rose-800"
-          role="alert"
-        >
-          {error}
+      {offline ? (
+        <div role="status" className="bg-amber-50 px-4 py-1.5 text-sm text-amber-900">
+          {t("chatOfflineNote")}
+        </div>
+      ) : error ? (
+        <div className="flex shrink-0 items-center gap-2 bg-rose-50 px-3 text-sm leading-5 text-rose-800" role="alert">
+          <span className="min-w-0 flex-1 break-words">{error}</span>
+          <button type="button" className="min-h-11 shrink-0 font-semibold" onClick={() => void refreshChatData(true)}>
+            {t("chatRetry")}
+          </button>
         </div>
       ) : null}
       <ImportantNoticeBar
@@ -3611,10 +3947,16 @@ export default function ChatPage() {
         ref={scrollRef}
         data-chat-scroll
         onScroll={handleMessagesScroll}
+        onPointerDownCapture={releaseHistoryAnchor}
+        onWheelCapture={releaseHistoryAnchor}
+        onKeyDownCapture={releaseHistoryAnchor}
         onTouchStart={handleMessagesTouchStart}
         onTouchEnd={handleMessagesTouchEnd}
-        className="native-scroll chat-paper-bg min-h-0 flex-1 overflow-y-auto bg-cover bg-center bg-no-repeat px-3 pt-3 sm:px-5"
+        className="native-scroll chat-paper-bg peer/history min-h-0 flex-1 overflow-y-auto bg-cover bg-center bg-no-repeat px-3 pt-3 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600 sm:px-5"
         role="log"
+        tabIndex={0}
+        aria-describedby="chat-keyboard-help"
+        onKeyDown={handleMessageKey}
         aria-label={`${session.family_name} ${t("chatFamily")}`}
         aria-live="polite"
         aria-relevant="additions"
@@ -3634,7 +3976,7 @@ export default function ChatPage() {
           className={
             messages.length === 0 && !assistantReplyPending
               ? "flex min-h-full flex-col justify-center pb-4"
-              : "space-y-3 pb-2"
+              : "space-y-2.5 pb-3"
           }
         >
           {loadingOlderMessages ? (
@@ -3643,48 +3985,52 @@ export default function ChatPage() {
           {messages.length === 0 && !assistantReplyPending ? (
             <ChatEmptyState />
           ) : (
-            messages.map((m) => {
-              const isMine = m.sender_member_id === session.member_id;
-              const canOpenActions = !m.deleted_at || importantByMessageId.has(m.id);
-              return (
-                <ChatMessageRow
-                  key={m.id}
-                  messageNodes={messageRefs}
-                  actionsRef={messageActionsRef}
-                  canOpenActions={canOpenActions}
-                    session={session}
-                    message={m}
-                    sender={
-                      m.sender_member_id
-                        ? memberMap.get(m.sender_member_id) ?? null
-                        : null
-                    }
-                    recipient={
-                      m.recipient_member_id
-                        ? memberMap.get(m.recipient_member_id) ?? null
-                        : null
-                    }
-                    isMine={isMine}
-                    highlighted={highlightedMessageId === m.id}
-                    assistantCard={assistantCardsByMessageId.get(m.id) ?? null}
-                    assistantCardSubmitting={
-                      assistantSubmittingCardId ===
-                      assistantCardsByMessageId.get(m.id)?.id
-                    }
-                    currentMemberId={session.member_id}
-                  />
-              );
-            })
+            messageRows
           )}
           {assistantReplyPending ? <AssistantReplyPendingBubble /> : null}
           <div ref={messagesEndRef} aria-hidden className="h-4" />
         </div>
       </div>
 
+      <p
+        id="chat-keyboard-help"
+        className="pointer-events-none fixed inset-x-4 bottom-24 z-10 mx-auto hidden max-w-sm rounded-xl bg-white p-3 text-center text-sm text-slate-700 shadow-md peer-focus-visible/history:block"
+      >
+        {t("chatKeyboardHint")}
+      </p>
+
       <div ref={chatComposerRef} className="relative z-40 shrink-0">
-      {keeperMode && !whisperTarget ? (
+        {awayFromLatest && !finding ? (
+          <div className="absolute bottom-full right-3 mb-2 flex max-w-[calc(100%-1.5rem)] items-center gap-2">
+            {firstNewId && (
+              <button type="button" className="native-press min-h-11 min-w-0 rounded-full bg-brand-900 px-3 py-1.5 text-sm font-semibold text-white shadow-sm"
+                aria-label={t("chatFirstNew")} onClick={() => {
+                  const first = messages.find((row) => row.id === firstNewId);
+                  setFirstNewId(null);
+                  if (first && !first.deleted_at && messageRefs.current.has(first.id)) {
+                    scrollToMessage(first.id);
+                    messageRefs.current.get(first.id)?.focus({ preventScroll: true });
+                  } else {
+                    scrollToBottom("auto");
+                  }
+                }}>
+                {t("chatNewBelow")}
+              </button>
+            )}
+            <button type="button" className="native-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-brand-800 shadow-sm ring-1 ring-stone-200"
+              aria-label={t("chatLatest")} title={t("chatLatest")} onClick={() => {
+                suppressBottomScrollUntilRef.current = 0;
+                preserveScrollRef.current = null;
+                scrollToBottom("auto");
+                scrollRef.current?.focus({ preventScroll: true });
+              }}>
+              <ArrowDownIcon className="h-5 w-5" aria-hidden />
+            </button>
+          </div>
+        ) : null}
+      {keeperMode && !whisperTargetId ? (
         <div
-          className="mx-auto flex h-10 w-full max-w-3xl items-center justify-between gap-2 border-t border-brand-100/70 bg-brand-50/90 px-3 text-sm text-brand-950 shadow-none backdrop-blur-xl sm:px-4"
+          className="mx-auto flex min-h-11 w-full max-w-3xl items-center justify-between gap-2 border-t border-brand-100/70 bg-brand-50/90 px-3 text-sm text-brand-950 shadow-none backdrop-blur-xl sm:px-4"
         >
           <div className="flex min-w-0 items-center gap-2">
             <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white text-xs font-black text-brand-700 ring-1 ring-brand-100">
@@ -3694,26 +4040,8 @@ export default function ChatPage() {
           </div>
           <button
             type="button"
-            className="native-press shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+            className="native-press min-h-11 shrink-0 rounded-full px-2.5 py-1 text-sm font-semibold text-brand-700 hover:bg-brand-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
             onClick={exitKeeperMode}
-          >
-            {t("whisperExit")}
-          </button>
-        </div>
-      ) : whisperTarget ? (
-        <div
-          className="mx-auto flex h-10 w-full max-w-3xl items-center justify-between gap-2 border-t border-violet-100/70 bg-violet-50/90 px-3 text-sm text-violet-800 shadow-[0_-10px_24px_rgba(88,70,118,0.08)] backdrop-blur-xl sm:px-4"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <LockClosedIcon className="h-5 w-5 shrink-0" aria-hidden="true" />
-            <span className="truncate font-semibold">
-              {t("whisperModeLabel", { nickname: whisperTarget.nickname })}
-            </span>
-          </div>
-          <button
-            type="button"
-            className="native-press shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold text-violet-700 hover:bg-violet-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-200"
-            onClick={exitWhisperMode}
           >
             {t("whisperExit")}
           </button>
@@ -3721,6 +4049,9 @@ export default function ChatPage() {
       ) : null}
 
       <ChatInput
+        replyRef={privateReplyRef}
+        key={session.family_id + ":" + session.member_id}
+        onExitWhisper={exitWhisperMode}
         sending={sending}
         onSendText={handleSendText}
         onPickImage={handlePickImage}
@@ -3728,7 +4059,7 @@ export default function ChatPage() {
         onSendAudio={handleSendAudio}
         members={members}
         currentMemberId={session.member_id}
-        whisperTargetId={whisperTarget?.id ?? null}
+        whisperTargetId={whisperTargetId}
         onSelectWhisper={enterWhisperMode}
         keeperMode={keeperMode}
         onOpenKeeper={() => enterKeeperMode()}

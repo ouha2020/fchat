@@ -1,0 +1,171 @@
+import { test, expect, itemA, otherMemberId, session } from "./fixtures";
+
+test("destructive actions identify the operation, meet AA and keep cancel safe", async ({ page, app }) => {
+  for (const [route, action] of [
+    ["/members", "移除"],
+    ["/schedule?view=day&date=2026-10-05", "删除"],
+    [`/schedule?view=day&date=2026-10-05&item=${itemA}`, "删除"],
+  ]) {
+    await page.goto(route);
+    const scope = route.includes("item=") ? page.getByRole("dialog") : page;
+    const trigger = scope.getByRole("button", { name: action, exact: true }).first();
+    await trigger.click();
+    const confirm = page.getByRole("dialog", { name: action, exact: true })
+      .getByRole("button", { name: action, exact: true });
+    await expect(confirm).toBeEnabled();
+    await expect.poll(() => confirm.evaluate((el) => {
+      function luminance(color: string) {
+        const [r, g, b] = (color.match(/\d+/g) ?? []).map((n) => Number(n) / 255)
+          .map((n) => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      const style = getComputedStyle(el);
+      const [low, high] = [style.color, style.backgroundColor].map(luminance).sort((a, b) => a - b);
+      return (high + 0.05) / (low + 0.05);
+    })).toBeGreaterThanOrEqual(4.5);
+    await page.keyboard.press("Escape");
+    await expect(confirm).toBeHidden();
+    await expect(trigger).toBeFocused();
+  }
+  expect(app.count("delete_schedule_item")).toBe(0);
+  await expect(page).not.toHaveURL(/login/);
+});
+
+test("settings returns to profile only for the known source and always offers chat", async ({ page }) => {
+  await page.goto("/me");
+  await page.getByRole("link", { name: "设置", exact: true }).click();
+  const header = page.locator("header");
+  await expect(header.getByRole("link", { name: "聊天", exact: true })).toHaveAttribute("href", "/chat");
+  await header.getByRole("link", { name: "返回个人页" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+  for (const suffix of ["?from=other&from=me", "?from=%2Fadmin", ""]) {
+    await page.goto("/settings" + suffix);
+    await expect(header.getByRole("link", { name: /返回聊天/ })).toHaveAttribute("href", "/chat");
+    await expect(header.getByRole("link")).toHaveCount(1);
+  }
+  await header.getByRole("link").click();
+  await expect(page).toHaveURL(/\/chat$/);
+});
+
+test("language selection persists through settings, members and guest entry", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 844 });
+  for (const [label, lang, title, health, members, join] of [
+    ["日本語", "ja", "家族設定", "通知の配信状況", "家族メンバー", "家族に参加"],
+    ["English", "en", "Family settings", "Reminder delivery", "Family members", "Join a family"],
+    ["中文", "zh-CN", "家庭设置", "提醒健康", "家庭成员", "加入家庭"],
+  ]) {
+    await page.goto("/settings?from=me");
+    await page.getByRole("button", { name: label, exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", lang);
+    await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: health, exact: true })).toBeVisible();
+    await page.goto("/members");
+    await expect(page.getByRole("heading", { name: members, exact: true })).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("lang", lang);
+    await page.evaluate(() => localStorage.removeItem("family-chat:session"));
+    await page.goto("/join");
+    await expect(page.getByRole("heading", { name: join, exact: true })).toBeVisible();
+    await page.evaluate((local) => localStorage.setItem("family-chat:session", JSON.stringify(local)), session);
+    await expect(page.locator("html")).toHaveAttribute("lang", lang);
+  }
+});
+
+test("assistant cancellation never creates a schedule and a whisper stays ordinary text", async ({ page, app }) => {
+  app.makeMessages(1);
+  await page.goto("/chat");
+  const input = page.getByRole("textbox");
+  const text = "@家庭助理 明天下午3点提醒开会";
+  await input.fill(text);
+  await input.press("Enter");
+  const card = page.locator("[data-message-id]").filter({ hasText: "开会" });
+  await expect(card).toContainText("待确认");
+  await card.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(card).toContainText("已取消");
+  expect(app.count("cancel_assistant_action_card")).toBe(1);
+  await page.goto(`/chat?whisper=${otherMemberId}`);
+  await expect(page.getByText("正在给 回归家人 发悄悄话")).toBeVisible();
+  await input.fill(text);
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  expect(app.count("send_message")).toBe(1);
+  expect(app.messages.at(-1)).toMatchObject({ recipient_member_id: otherMemberId, content: text });
+  expect(app.count("create_assistant_action_cards_batch")).toBe(1);
+  expect(app.count("confirm_assistant_action_card")).toBe(0);
+});
+
+test("dashboard error, empty groups and keyboard navigation leave a usable profile", async ({ page, app }) => {
+  app.hold("get_personal_dashboard_for_member", { status: 400, data: { message: "fixture-dashboard-error" } }).release();
+  await page.goto("/me");
+  await expect(page.getByRole("link", { name: "返回首页" })).toHaveAttribute("href", "/");
+  await page.reload();
+  for (const label of [
+    "今天没有需要你负责的日程", "暂时没有即将开始的日程", "还没有你创建的日程", "最近还没有完成记录",
+  ]) {
+    await expect(page.getByText(label, { exact: true })).toBeVisible();
+  }
+  const settings = page.getByRole("link", { name: "设置", exact: true });
+  await settings.press("Enter");
+  await expect(page.getByRole("button", { name: "复制家庭代码" })).toBeVisible();
+  await page.getByRole("link", { name: "返回个人页" }).press("Enter");
+  await expect(settings).toBeVisible();
+});
+
+test("online recovery restores missed messages exactly once and keeps a private draft", async ({ page, app, context }) => {
+  app.makeMessages(5);
+  await page.goto(`/chat?whisper=${otherMemberId}`);
+  const rows = page.locator("[data-message-id]");
+  await expect(rows).toHaveCount(5);
+  await expect(page.getByText("正在给 回归家人 发悄悄话")).toBeVisible();
+  const input = page.getByRole("textbox");
+  await input.fill("尚未提交");
+  await context.setOffline(true);
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+  app.makeMessages(6);
+  await context.setOffline(false);
+  await expect(rows).toHaveCount(6);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page.locator(`[data-message-id="${app.messages[5].id}"]`)).toHaveCount(1);
+  await expect(input).toHaveValue("尚未提交");
+  await expect(page.getByText("正在给 回归家人 发悄悄话")).toBeVisible();
+  expect(app.count("send_message")).toBe(0);
+});
+
+for (const [width, language] of [[360, "ja"], [390, "en"], [430, "zh"]] as const) {
+  test(`mobile chat controls stay reachable at ${width}px in ${language} and in landscape`, async ({ page, app }) => {
+    app.activeSession = { ...session, family_name: "家族とFamily".repeat(8) };
+    app.members[1].nickname = "家族の長い名前Family".repeat(4);
+    app.makeMessages(8);
+    app.messages[7].content = "あLongText".repeat(120);
+    await page.addInitScript(lang => localStorage.setItem("family-chat:language", lang), language);
+    await page.setViewportSize({ width, height: 780 });
+    await page.goto("/chat?whisper=" + otherMemberId);
+    const composer = page.locator(".native-input-bar");
+    const draft = composer.getByRole("textbox");
+    await expect(draft).toBeEditable();
+    await expect(page.locator("html")).toHaveAttribute("lang", language === "zh" ? "zh-CN" : language);
+    await expect(page.getByRole("log").locator("[data-message-id]")).toHaveCount(8);
+    await draft.fill("家庭草稿とEnglish\n".repeat(9));
+    const controls = page.locator("header a, header button, .native-input-bar button, .native-input-bar textarea");
+    for (const size of [{ width, height: 780 }, { width, height: 490 }, { width: 844, height: width }]) {
+      await page.setViewportSize(size);
+      await expect.poll(() => controls.evaluateAll((nodes) => nodes.flatMap(el => {
+        const rect = el.getBoundingClientRect();
+        const center = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        return rect.left >= -1 && rect.right <= innerWidth + 1 && rect.top >= -1 &&
+          rect.bottom <= innerHeight + 1 && rect.width >= 43 && rect.height >= 43 && el.contains(center)
+          ? [] : [el.getAttribute("aria-label") || el.textContent, rect.toJSON()];
+      }))).toEqual([]);
+      for (const element of [page.locator("html"), page.locator("header"), page.locator("[data-chat-scroll]"), composer]) {
+        expect(await element.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      }
+    }
+    await page.locator("header button").first().click();
+    const search = page.getByRole("search");
+    await expect(search.getByRole("searchbox")).toBeInViewport({ ratio: 1 });
+    expect(await search.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await expect(draft).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(draft).toHaveValue("家庭草稿とEnglish\n".repeat(9));
+    expect(app.count("send_message")).toBe(0);
+  });
+}

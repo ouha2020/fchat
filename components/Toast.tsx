@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { useLanguage } from "./LanguageProvider";
 import { cx } from "./ui/classNames";
 
 type ToastType = "success" | "error" | "info";
@@ -61,7 +62,7 @@ export default function ToastProvider({ children }: { children: ReactNode }) {
       const id = nextId++;
       active.set(id, { id, message, type });
       setToasts(Array.from(active.values()));
-      const timer = setTimeout(() => remove(id), 4000);
+      const timer = setTimeout(() => remove(id), type === "error" ? 6500 : 4000);
       timersRef.current.set(id, timer);
     },
     [remove],
@@ -107,12 +108,13 @@ function ToastBar({
   item: ToastItem;
   onDismiss: () => void;
 }) {
+  const { t } = useLanguage();
   return (
     <button
       type="button"
       onClick={onDismiss}
       className={cx("toast-bar", `toast-bar-${item.type}`)}
-      aria-label={`关闭提示：${item.message}`}
+      aria-label={t("toastDismiss", { message: item.message })}
       title="关闭提示"
     >
       <span aria-hidden="true" className="text-base leading-none">

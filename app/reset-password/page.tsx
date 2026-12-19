@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { advanceEntryField, PasswordField, useEntryForm } from "@/components/ui/AccountFields";
 import EnvWarning from "@/components/EnvWarning";
 import { useLanguage } from "@/components/LanguageProvider";
 import { updateAccountPassword } from "@/lib/accountClient";
@@ -20,6 +21,7 @@ export default function ResetPasswordPage() {
   const [linkState, setLinkState] = useState<LinkState>("checking");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const { pending, reject, fieldError, clearIssue } = useEntryForm();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,9 +46,12 @@ export default function ResetPasswordPage() {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (pending.current || linkState !== "ready") return;
+    clearIssue();
     setError(null);
-    if (password.length < 8) return setError(t("error_password_too_short"));
-    if (password !== confirmPassword) return setError(t("authPasswordMismatch"));
+    if (password.length < 8) return reject("password", t("error_password_too_short"));
+    if (password !== confirmPassword) return reject("confirm-password", t("authPasswordMismatch"));
+    pending.current = true;
     setLoading(true);
     try {
       await updateAccountPassword(password);
@@ -56,6 +61,7 @@ export default function ResetPasswordPage() {
         err instanceof Error ? humanizeError(err, language) : t("authUpdateFailed"),
       );
     } finally {
+      pending.current = false;
       setLoading(false);
     }
   }
@@ -75,49 +81,28 @@ export default function ResetPasswordPage() {
       <EnvWarning />
 
       {linkState === "invalid" ? (
-        <div className="section-card">
+        <div className="section-card" role="alert">
           <h2 className="text-base font-semibold text-slate-900">
             {t("authLinkInvalidTitle")}
           </h2>
           <p className="mt-2 text-sm leading-6 text-slate-500">
             {t("authLinkInvalidBody")}
           </p>
-          <Link href="/login" className="btn-primary mt-4">
-            {t("authBackLogin")}
+          <Link href="/forgot-password" className="btn-primary mt-4 w-full">
+            {t("accountRetryLink")}
           </Link>
         </div>
       ) : (
-        <form onSubmit={onSubmit} className="section-card flex flex-col gap-4">
-          <div>
-            <label className="label" htmlFor="password">
-              {t("authNewPasswordLabel")}
-            </label>
-            <input
-              id="password"
-              className="field"
-              type="password"
-              autoComplete="new-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              disabled={loading || linkState === "checking"}
-            />
-          </div>
-          <div>
-            <label className="label" htmlFor="confirm-password">
-              {t("authConfirmNewPasswordLabel")}
-            </label>
-            <input
-              id="confirm-password"
-              className="field"
-              type="password"
-              autoComplete="new-password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              disabled={loading || linkState === "checking"}
-            />
-          </div>
+        <form onSubmit={onSubmit} onKeyDown={advanceEntryField} aria-busy={loading} onInput={() => { clearIssue(); setError(null); }} className="section-card flex flex-col gap-4">
+          <PasswordField id="password" label={t("authNewPasswordLabel")}
+            value={password} onChange={setPassword} error={fieldError("password")}
+            disabled={loading || linkState === "checking"} showHint enterKeyHint="next" />
+          <PasswordField id="confirm-password" label={t("authConfirmNewPasswordLabel")}
+            value={confirmPassword} onChange={setConfirmPassword} error={fieldError("confirm-password")}
+            disabled={loading || linkState === "checking"} enterKeyHint="go" />
+
           {error ? (
-            <div className="error-note">
+            <div className="error-note" role="alert">
               {error}
             </div>
           ) : null}

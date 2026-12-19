@@ -4,8 +4,10 @@ import { ArrowLeftIcon, ShieldCheckIcon, KeyIcon, BellIcon, EyeIcon, EyeSlashIco
 import { HomeIcon, UsersIcon, UserIcon } from "@/components/ui/FamilyIcons";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { createLatestRequestGate } from "@/lib/latestRequest";
+import { pageOrigin } from "@/lib/pageOrigin";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import AppLoading from "@/components/AppLoading";
 import { useLanguage } from "@/components/LanguageProvider";
@@ -18,12 +20,13 @@ import {
   updateFamilyNameWithAccount,
 } from "@/lib/accountClient";
 import { clearSession, loadSession, saveSession, updateSession, type LocalSession } from "@/lib/authLocal";
+import { getChatBackground, resetChatBackground } from "@/lib/chatBackground";
 import { humanizeError } from "@/lib/errors";
 import {
   fetchFamilySettings,
   validateMember,
 } from "@/lib/familyService";
-import { LANGUAGE_OPTIONS } from "@/lib/i18n";
+import LanguagePicker from "@/components/ui/LanguagePicker";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
 import {
   fetchPushDiagnostics,
@@ -38,7 +41,7 @@ import type { ScheduleReminderHealth } from "@/types/schedule";
 
 export default function SettingsPage() {
   const router = useRouter();
-  const { language, setLanguage, t } = useLanguage();
+  const { language, t } = useLanguage();
   const dialog = useDialog();
   const toast = useToast();
   const [session, setSession] = useState<LocalSession | null>(null);
@@ -47,8 +50,27 @@ export default function SettingsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
+  const [hasWallpaper, setHasWallpaper] = useState(false);
   const [showFamilyCode, setShowFamilyCode] = useState(false);
+  const ownerAction = useRef(false);
+  const copyPending = useRef(false);
+  const diagnosticsRequests = useRef(createLatestRequestGate());
+  const [diagFailed, setDiagFailed] = useState(false);
   const push = usePushNotificationControls(session);
+
+  useEffect(() => {
+    if (!showFamilyCode) return;
+    const hide = () => setShowFamilyCode(false);
+    const timeout = window.setTimeout(hide, 30000);
+    const onVisibility = () => { if (document.hidden) hide(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", hide);
+    return () => {
+      window.clearTimeout(timeout);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", hide);
+    };
+  }, [showFamilyCode]);
   const [diagnostics, setDiagnostics] = useState<PushDiagnostics | null>(null);
   const [diagLoading, setDiagLoading] = useState(false);
   const [reminderHealth, setReminderHealth] =
@@ -58,19 +80,23 @@ export default function SettingsPage() {
     push.enabled &&
     (diagnostics ? isCurrentEndpointSaved(diagnostics) : true);
 
-  async function loadDiagnostics() {
+  const loadDiagnostics = useCallback(async () => {
     if (!session) return;
     const context = captureMessageCacheContext(session);
+    const latest = diagnosticsRequests.current.begin();
+    const current = () => latest() && isMessageContextCurrent(context);
     setDiagLoading(true);
     try {
       const result = await fetchPushDiagnostics(session);
-      if (isMessageContextCurrent(context)) setDiagnostics(result);
+      if (!current()) return;
+      setDiagnostics(result);
+      setDiagFailed(false);
     } catch {
-      // ignore
+      if (current()) setDiagFailed(true);
     } finally {
-      if (isMessageContextCurrent(context)) setDiagLoading(false);
+      if (current()) setDiagLoading(false);
     }
-  }
+  }, [session]);
 
   async function handleTestNotification() {
     if (!session) return;
@@ -108,6 +134,7 @@ export default function SettingsPage() {
     let cancelled = false;
     setLoading(true);
     setLoadError(null);
+    setShowFamilyCode(false);
     if (!isSupabaseConfigured()) {
       setLoading(false);
       return () => {
@@ -141,6 +168,7 @@ export default function SettingsPage() {
         }
         saveSession(fresh);
         setSession(fresh);
+        setHasWallpaper(!!getChatBackground(fresh.family_id, fresh.member_id));
         const row = await fetchFamilySettings(fresh);
         if (!isCurrent()) return;
         if (row) {
@@ -170,11 +198,12 @@ export default function SettingsPage() {
   }, [language, retryNonce, router, t]);
 
   useEffect(() => {
+    const requests = diagnosticsRequests.current;
     if (session && push.support?.supported) {
       void loadDiagnostics();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, push.enabled, push.support?.supported]);
+    return () => requests.invalidate();
+  }, [session, loadDiagnostics, push.enabled, push.support?.supported]);
 
   async function withOwnerAccount(action: string, fn: () => Promise<void>) {
     if (!session?.is_admin) {
@@ -183,19 +212,22 @@ export default function SettingsPage() {
     }
     const context = captureMessageCacheContext(session);
     if (!isMessageContextCurrent(context)) return;
-    const { data } = await getSupabaseAuth().auth.getSession();
-    if (!isMessageContextCurrent(context)) return;
-    if (!data.session) {
-      toast.info(t("authNeedOwnerLogin"));
-      router.push("/login");
-      return;
-    }
+    if (ownerAction.current || busy) return;
+    ownerAction.current = true;
     setBusy(action);
     try {
+      const { data } = await getSupabaseAuth().auth.getSession();
+      if (!isMessageContextCurrent(context)) return;
+      if (!data.session) {
+        toast.info(t("authNeedOwnerLogin"));
+        router.push("/login");
+        return;
+      }
       await fn();
     } catch (err) {
       if (isMessageContextCurrent(context)) toast.error(humanizeError(err, language));
     } finally {
+      ownerAction.current = false;
       if (isMessageContextCurrent(context)) setBusy(null);
     }
   }
@@ -220,28 +252,15 @@ export default function SettingsPage() {
       return;
     }
     const context = captureMessageCacheContext(session);
-    const { data } = await getSupabaseAuth().auth.getSession();
-    if (!isMessageContextCurrent(context)) return;
-    if (!data.session) {
-      toast.info(t("authNeedOwnerLogin"));
-      router.push("/login");
-      return;
-    }
-    const result = await dialog.accountPassword();
-    if (!result || !isMessageContextCurrent(context)) return;
-
-    setBusy("changeAccountPassword");
-    try {
+    await withOwnerAccount("changeAccountPassword", async () => {
+      const result = await dialog.accountPassword();
+      if (!result || !isMessageContextCurrent(context)) return;
       await updateAccountPassword(result.newPassword);
       if (!isMessageContextCurrent(context)) return;
       toast.success(t("settingsAccountPasswordChanged"));
       await getSupabaseAuth().auth.signOut();
       router.replace("/login?reset=1");
-    } catch (err) {
-      toast.error(humanizeError(err, language));
-    } finally {
-      setBusy(null);
-    }
+    });
   }
 
   async function handleRename() {
@@ -254,11 +273,13 @@ export default function SettingsPage() {
       validate: (v) => (!v.trim() ? t("error_family_name_required") : null),
     });
     if (!newName || !newName.trim() || !isMessageContextCurrent(context)) return;
+    if (newName.trim() === session.family_name) return;
     await withOwnerAccount(t("settingsRenameFamily"), async () => {
       await updateFamilyNameWithAccount(session, newName.trim());
       if (!isMessageContextCurrent(context)) return;
       const next = updateSession({ family_name: newName.trim() });
       if (next) setSession(next);
+      toast.success(t("settingsFamilySaved"));
     });
   }
 
@@ -274,22 +295,36 @@ export default function SettingsPage() {
     await withOwnerAccount(t("settingsResetCode"), async () => {
       const newCode = await resetFamilyCodeWithAccount(session);
       if (!isMessageContextCurrent(context)) return;
+      setShowFamilyCode(false);
+      toast.success(t("settingsCodeChanged"));
       const next = updateSession({ family_code: newCode });
       if (next) setSession(next);
     });
   }
 
-  function handleCopyFamilyCode() {
-    if (!session) return;
-    navigator.clipboard?.writeText(session.family_code).catch(() => undefined);
-    toast.success(t("settingsFamilyCodeCopied"));
-  }
-
-  function handleCopyInviteText() {
-    if (!session) return;
-    const text = `加入「${session.family_name}」家庭聊天室，家庭代码：${session.family_code}`;
-    navigator.clipboard?.writeText(text).catch(() => undefined);
-    toast.success(t("settingsInviteCopied"));
+  async function handleCopy(kind: "code" | "invite") {
+    if (!session?.is_admin) return;
+    const context = captureMessageCacheContext(session);
+    if (!isMessageContextCurrent(context)) return;
+    if (copyPending.current || ownerAction.current) return;
+    copyPending.current = true;
+    try {
+      if (!navigator.clipboard?.writeText) {
+        toast.error(t("settingsCopyUnsupported"));
+        return;
+      }
+      const text = kind === "code"
+        ? session.family_code
+        : t("settingsInviteText", { code: session.family_code, family: session.family_name });
+      await navigator.clipboard.writeText(text);
+      if (isMessageContextCurrent(context)) {
+        toast.success(t(kind === "code" ? "settingsFamilyCodeCopied" : "settingsInviteCopied"));
+      }
+    } catch {
+      if (isMessageContextCurrent(context)) toast.error(t("settingsCopyFailed"));
+    } finally {
+      copyPending.current = false;
+    }
   }
 
   async function handleToggleJoin(next: boolean) {
@@ -299,6 +334,7 @@ export default function SettingsPage() {
       await setJoinEnabledWithAccount(session, next);
       if (!isMessageContextCurrent(context)) return;
       setJoinOn(next);
+      toast.success(t(next ? "settingsJoiningOn" : "settingsJoiningOff"));
     });
   }
 
@@ -308,11 +344,19 @@ export default function SettingsPage() {
     const ok = await dialog.confirm({
       title: t("settingsSwitchFamily"),
       message: t("settingsSwitchConfirm"),
+      danger: true,
     });
     if (!ok || !isMessageContextCurrent(context)) return;
+    setShowFamilyCode(false);
+    setBusy("switch");
     clearSession();
-    await getSupabaseAuth().auth.signOut();
-    router.replace("/");
+    try {
+      await getSupabaseAuth().auth.signOut();
+    } catch (err) {
+      toast.error(humanizeError(err, language));
+    } finally {
+      router.replace("/");
+    }
   }
 
   async function handleEnablePush() {
@@ -320,7 +364,8 @@ export default function SettingsPage() {
     setBusy("push");
     try {
       await push.enable();
-      await loadDiagnostics();
+      // A change in enabled state already triggers the diagnostics effect.
+      if (push.enabled) await loadDiagnostics();
       toast.success(t("settingsPushEnabledAlert"));
     } catch (err) {
       toast.error(pushNotificationErrorMessage(err, t));
@@ -392,17 +437,9 @@ export default function SettingsPage() {
           paddingBottom: "calc(env(safe-area-inset-bottom) + 28px)",
         }}
       >
-        <header className="mb-5 flex min-h-11 items-center gap-3">
-          <Link href="/chat" className="tool-icon-button !bg-white" aria-label={t("commonBackToChat")}>
-            <ArrowLeftIcon className="tool-icon" aria-hidden="true" />
-          </Link>
-          <div className="min-w-0 flex-1">
-            <h1 className="page-title">{t("settingsTitle")}</h1>
-            <p className="mt-1 truncate text-xs text-slate-500">{session.family_name} · {session.nickname}</p>
-          </div>
-        </header>
+        <SettingsHeader session={session} />
 
-        <SettingsSection>
+        <SettingsSection title={canManageFamily ? t("membersFamilySettings") : t("settingsFamilyName")}>
           <SettingsGroup>
             <SettingsRow
               label={t("settingsFamilyName")}
@@ -412,8 +449,8 @@ export default function SettingsPage() {
               <SettingsRow
                 label={t("settingsFamilyCode")}
                 value={
-                  <span className="inline-flex min-w-0 items-center justify-end gap-2">
-                    <span className="min-w-0 select-all truncate font-mono text-base tracking-widest text-slate-900">
+                  <span className="settings-family-code">
+                    <span className="settings-family-code-text select-all text-ink">
                       {showFamilyCode
                         ? session.family_code
                         : maskFamilyCode(session.family_code)}
@@ -438,6 +475,27 @@ export default function SettingsPage() {
                 }
               />
             ) : null}
+          </SettingsGroup>
+
+          {canManageFamily ? (
+            <>
+              {showFamilyCode && <p className="field-hint" role="status">{t("settingsHideCodeNote")}</p>}
+              {!joinOn && <p className="warning-note mt-2">{t("membersInviteClosed")}</p>}
+              <div className="settings-action-grid">
+                <SoftButton disabled={!!busy} onClick={() => void handleCopy("code")}>{t("settingsCopyCode")}</SoftButton>
+                <SoftButton disabled={!!busy} onClick={() => void handleCopy("invite")}>{t("settingsCopyInvite")}</SoftButton>
+              </div>
+            </>
+          ) : (
+            <InfoPanel className="mt-3">
+              {t("settingsIdentityNote")}
+            </InfoPanel>
+          )}
+
+        </SettingsSection>
+
+        <SettingsSection title={t("settingsMyProfile")}>
+          <SettingsGroup>
             <SettingsRow label={t("settingsMyNickname")} value={session.nickname} />
             <SettingsRow
               label={t("settingsMyRole")}
@@ -454,43 +512,32 @@ export default function SettingsPage() {
               value={session.is_admin ? t("commonYes") : t("commonNo")}
             />
           </SettingsGroup>
-
-          {canManageFamily ? (
-            <div className="settings-action-grid mt-3">
-              <SoftButton onClick={handleCopyFamilyCode}>
-                复制家庭代码
-              </SoftButton>
-              <SoftButton onClick={handleCopyInviteText}>
-                复制邀请文案
-              </SoftButton>
-            </div>
-          ) : (
-            <InfoPanel className="mt-3">
-              当前身份保存在此浏览器中。如果更换手机或清除浏览器数据，可能需要重新输入家庭代码加入。
-            </InfoPanel>
-          )}
+          <nav className="settings-action-grid" aria-label={t("settingsMyProfile")}>
+            <Link href="/me" className="btn-secondary">{t("meTitle")}</Link>
+            <Link href="/members" className="btn-secondary">{t("chatMembers")}</Link>
+          </nav>
         </SettingsSection>
 
+        {hasWallpaper && (
+          <SettingsSection title={t("wallpaperTitle")}>
+            <SettingsGroup>
+              <ActionRow label={t("wallpaperReset")} disabled={!!busy} onClick={async () => {
+                const context = captureMessageCacheContext(session);
+                const ok = await dialog.confirm({ title: t("wallpaperReset"), message: t("wallpaperResetNote") });
+                if (!ok || !isMessageContextCurrent(context)) return;
+                if (!resetChatBackground(session.family_id, session.member_id)) {
+                  toast.error(t("wallpaperFailed"));
+                  return;
+                }
+                setHasWallpaper(false);
+                toast.success(t("wallpaperRestored"));
+              }} />
+            </SettingsGroup>
+          </SettingsSection>
+        )}
+
         <SettingsSection title={t("settingsLanguage")}>
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-stone-50 p-1">
-            {LANGUAGE_OPTIONS.map((opt) => {
-              const selected = language === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={`min-h-11 rounded-xl px-2 text-sm font-semibold transition active:translate-y-px active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#52752d] ${
-                    selected
-                      ? "bg-brand-100 text-brand-950 shadow-none"
-                      : "text-[#667067] hover:text-[#293d1d]"
-                  }`}
-                  onClick={() => setLanguage(opt.value)}
-                >
-                  <span className="block truncate">{opt.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <LanguagePicker />
         </SettingsSection>
 
         <SettingsSection
@@ -518,19 +565,25 @@ export default function SettingsPage() {
                 <SettingsRow
                   label={t("settingsPushNewMessages")}
                   value={
-                    <StatusBadge ok={pushReady}>
-                      {pushReady ? t("commonYes") : t("commonNo")}
-                    </StatusBadge>
+                    push.enabled && (diagFailed || (diagLoading && !diagnostics)) ? (
+                      <span role="status" className="text-sm text-slate-600">
+                        {t(diagLoading ? "commonLoading" : "settingsUnknownPush")}
+                      </span>
+                    ) : (
+                      <StatusBadge ok={pushReady}>
+                        {pushReady ? t("commonYes") : t("commonNo")}
+                      </StatusBadge>
+                    )
                   }
                 />
               </SettingsGroup>
               <div className="settings-action-grid mt-3">
                 <SoftButton
                   variant="primary"
-                  disabled={!!busy || push.busy || pushReady}
+                  disabled={!!busy || push.busy || pushReady || (push.enabled && diagLoading)}
                   onClick={handleEnablePush}
                 >
-                  {t("settingsPushEnable")}
+                  {busy === "push" && !push.enabled ? t("commonLoading") : t("settingsPushEnable")}
                 </SoftButton>
                 <SoftButton
                   disabled={!!busy || push.busy || !push.enabled}
@@ -557,7 +610,15 @@ export default function SettingsPage() {
           )}
         </SettingsSection>
 
-        {push.support?.supported && diagnostics ? (
+        {push.support?.supported && diagFailed && (
+          <div className="warning-note mt-3 flex flex-wrap items-center justify-between gap-1" role="status">
+            {t("settingsDiagError")}
+            <button className="btn-ghost" type="button" disabled={diagLoading} onClick={() => void loadDiagnostics()}>
+              {diagLoading ? t("commonLoading") : t("chatRetry")}
+            </button>
+          </div>
+        )}
+        {push.support?.supported && diagnostics && !diagFailed ? (
           <details className="surface-group mt-5">
             <summary className="min-h-14 cursor-pointer px-4 py-4 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600">{t("settingsPushDiagnostics")}</summary>
             <SettingsGroup>
@@ -669,6 +730,7 @@ export default function SettingsPage() {
                 onClick={handleRename}
               />
               <ActionRow
+                danger
                 label={t("settingsResetCode")}
                 disabled={!!busy}
                 onClick={handleResetCode}
@@ -686,7 +748,7 @@ export default function SettingsPage() {
               />
             </SettingsGroup>
             <InfoPanel tone="blue" className="mt-3">
-              管理操作使用创建者邮箱账号验证，不再单独使用管理员密码。
+              {t("settingsOwnerNote")}
             </InfoPanel>
 
             <div className="mt-3 rounded-[18px] bg-white/95 p-3 shadow-none ring-1 ring-[#e8e9e2]">
@@ -717,6 +779,7 @@ export default function SettingsPage() {
         <SettingsSection title={t("settingsSession")}>
           <SettingsGroup>
             <ActionRow
+              danger
               label={t("settingsSwitchFamily")}
               disabled={!!busy}
               onClick={handleSwitch}
@@ -725,6 +788,29 @@ export default function SettingsPage() {
         </SettingsSection>
       </div>
     </main>
+  );
+}
+
+function SettingsHeader({ session }: { session: LocalSession }) {
+  const { t } = useLanguage();
+  const origin = pageOrigin(useSearchParams().getAll("from"));
+  return (
+    <header className="mb-5 flex min-h-11 items-center gap-3">
+      <Link
+        href={origin.href}
+        className="tool-icon-button !bg-white"
+        aria-label={t(origin.label)}
+      >
+        <ArrowLeftIcon className="tool-icon" aria-hidden="true" />
+      </Link>
+      <div className="min-w-0 flex-1">
+        <h1 className="page-title">{t("settingsTitle")}</h1>
+        <p className="mt-1 truncate text-xs text-slate-500">{session.family_name} · {session.nickname}</p>
+      </div>
+      {origin.source && (
+        <Link href="/chat" className="btn-ghost shrink-0 px-3">{t("settingsChatLink")}</Link>
+      )}
+    </header>
   );
 }
 
@@ -820,7 +906,7 @@ function SettingsSection({
   children: ReactNode;
 }) {
   return (
-    <section className="section-card mt-4">
+    <section className="section-card mt-3">
       {title ? (
         <div className="mb-3">
           <h2 className="text-base font-semibold text-ink">
@@ -854,11 +940,12 @@ function SettingsRow({ label, value }: { label: string; value: ReactNode }) {
     : label === t("settingsMyRole") ? UsersIcon
     : label === t("settingsIsAdmin") ? ShieldCheckIcon : BellIcon;
   return (
-    <div className="flex min-h-[56px] items-center justify-between gap-3 px-0 py-3 last:border-b-0">
-      <span className="min-w-0 max-w-[55%] break-words text-base font-medium text-slate-800">
-        <span className="flex items-center gap-3"><Icon className="h-7 w-7 shrink-0" aria-hidden="true" />{label}</span>
+    <div className="settings-row min-h-11 !items-center !px-0">
+      <span className="settings-row-label flex items-center gap-2 !text-slate-700">
+        <Icon className="h-6 w-6 shrink-0" aria-hidden="true" />
+        {label}
       </span>
-      <span className="min-w-0 flex-1 text-right text-base font-medium leading-5 text-slate-800 [overflow-wrap:anywhere]">
+      <span className="settings-row-value !text-base text-ink [overflow-wrap:anywhere]">
         {value}
       </span>
     </div>
@@ -880,12 +967,12 @@ function ActionRow({
     <button
       type="button"
       className={`flex min-h-[56px] w-full items-center justify-between gap-3 rounded-xl px-3 py-3 text-left text-sm font-semibold transition last:border-b-0 active:translate-y-px active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#52752d] disabled:cursor-not-allowed disabled:opacity-50 ${
-        danger ? "text-rose-600" : "text-slate-800 hover:bg-[#f2f8e8]"
+        danger ? "text-rose-700" : "text-slate-800 hover:bg-[#f2f8e8]"
       }`}
       disabled={disabled}
       onClick={onClick}
     >
-      <span className="min-w-0 truncate">{label}</span>
+      <span className="min-w-0 break-words">{label}</span>
     </button>
   );
 }

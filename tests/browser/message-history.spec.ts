@@ -131,7 +131,20 @@ test("sending a location keeps loaded history and the existing location behavior
   await expect(page.getByText("回归消息 10", { exact: true })).toHaveCount(1);
 });
 
+// AppFixture.makeMessages uses 2026-10-01, independent of the CI host clock.
+test("an expired cursor triggers a full refresh on reconnect", async ({ page, app }) => {
+  await page.clock.setFixedTime(new Date("2026-10-10T00:00:00Z"));
+  app.makeMessages(200); await page.goto("/chat");
+  await expect.poll(() => cacheCounts(page)).toEqual({ messages: 100, states: 1 });
+  const reads = app.count("list_messages_for_member");
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => app.count("list_messages_for_member")).toBeGreaterThan(reads);
+  expect(app.count("list_messages_after_seq")).toBe(0);
+});
+
 test("another tab expiring the identity prevents a delayed sync from refilling native cache", async ({ page, app, context }) => {
+  // Keep the incremental cursor recent for the delayed-response race.
+  await page.clock.setFixedTime(new Date("2026-10-05T00:00:00Z"));
   app.makeMessages(200); await page.goto("/chat");
   await expect.poll(() => cacheCounts(page)).toEqual({ messages: 100, states: 1 });
   const stale = app.hold("list_messages_after_seq", { data: [app.messages[0]] });
@@ -148,6 +161,8 @@ test("another tab expiring the identity prevents a delayed sync from refilling n
 });
 
 test("same-identity relogin accepts new messages while an earlier tab response stays stale", async ({ page, app, context }) => {
+  // Keep the incremental cursor recent for the delayed-response race.
+  await page.clock.setFixedTime(new Date("2026-10-05T00:00:00Z"));
   app.makeMessages(200); await page.goto("/chat");
   await expect.poll(() => cacheCounts(page)).toEqual({ messages: 100, states: 1 });
   const oldRow = makeMessage({ id: "40000000-0000-4000-8000-000000009999", family_id: session.family_id,

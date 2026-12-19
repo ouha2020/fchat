@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import FamilySetupStep from "@/components/ui/FamilySetupStep";
+import { FamilyCodeField, useEntryForm } from "@/components/ui/AccountFields";
 import EnvWarning from "@/components/EnvWarning";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useToast } from "@/components/Toast";
@@ -16,22 +18,21 @@ export default function VerifyFamilyCodePage() {
   const router = useRouter();
   const toast = useToast();
   const { language, t } = useLanguage();
+  const { pending, reject, fieldError, clearIssue } = useEntryForm();
   const [familyCode, setFamilyCode] = useState("");
   const [checking, setChecking] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(() => {
-    if (typeof window === "undefined") return null;
-    return new URLSearchParams(window.location.search).get("sent")
-      ? t("authCodeSentNotice")
-      : null;
-  });
+  const [notice, setNotice] = useState<string | null>(null);
+  const [verified, setVerified] = useState(false);
+  const [resending, setResending] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     async function run() {
       try {
         const { data } = await getSupabaseAuth().auth.getSession();
+        if (cancelled) return;
         if (!data.session) {
           router.replace("/login");
           return;
@@ -44,6 +45,7 @@ export default function VerifyFamilyCodePage() {
           return;
         }
         if (status.status === "verified") {
+          setVerified(true);
           setNotice(t("authCodeVerifiedNotice"));
           return;
         }
@@ -53,6 +55,7 @@ export default function VerifyFamilyCodePage() {
         }
         setNotice(t("authCodeSentNotice"));
       } catch (err) {
+        if (cancelled) return;
         setError(humanizeError(err, language));
       } finally {
         if (!cancelled) setChecking(false);
@@ -66,11 +69,15 @@ export default function VerifyFamilyCodePage() {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (checking || pending.current) return;
+    clearIssue();
     setError(null);
     if (!familyCode.trim()) {
-      setError(t("authFamilyCodeRequired"));
+      reject("family-code", t("authFamilyCodeRequired"));
       return;
     }
+    setNotice(null);
+    pending.current = true;
     setLoading(true);
     try {
       await verifyFamilyCode(familyCode);
@@ -79,19 +86,34 @@ export default function VerifyFamilyCodePage() {
     } catch (err) {
       setError(humanizeError(err, language));
     } finally {
+      pending.current = false;
       setLoading(false);
     }
   }
 
   async function handleResend() {
+    if (checking || pending.current) return;
+    clearIssue();
+    setNotice(null);
+    setResending(true);
     setError(null);
+    pending.current = true;
     setLoading(true);
     try {
-      await ensureFamilyCode(true);
-      setNotice(t("authCodeResent"));
+      const result = await ensureFamilyCode(true);
+      if (result.status === "has_family" && result.session) {
+        saveSession(result.session);
+        router.replace("/chat");
+        return;
+      }
+      const alreadyVerified = result.status === "verified";
+      setVerified(alreadyVerified);
+      setNotice(t(alreadyVerified ? "authCodeVerifiedNotice" : "authCodeResent"));
     } catch (err) {
       setError(humanizeError(err, language));
     } finally {
+      pending.current = false;
+      setResending(false);
       setLoading(false);
     }
   }
@@ -102,6 +124,7 @@ export default function VerifyFamilyCodePage() {
         <Link href="/" className="back-link">
           {t("authBackHome")}
         </Link>
+        <FamilySetupStep step={2} />
         <h1 className="page-title">{t("authVerifyTitle")}</h1>
         <p className="page-subtitle">
           {t("authVerifySubtitle")}
@@ -110,43 +133,34 @@ export default function VerifyFamilyCodePage() {
 
       <EnvWarning />
 
-      <form onSubmit={onSubmit} className="section-card flex flex-col gap-4">
+      <form onSubmit={onSubmit} aria-busy={checking || loading} onInput={() => { clearIssue(); setError(null); }} className="section-card flex flex-col gap-4">
         {checking ? (
-          <div className="text-sm text-slate-500">{t("authCheckingAccount")}</div>
+          <div role="status" className="text-sm text-slate-600">{t("authCheckingAccount")}</div>
         ) : null}
 
-        <div>
-          <label className="label" htmlFor="family-code">
-            {t("authFamilyCodeLabel")}
-          </label>
-          <input
-            id="family-code"
-            className="field tracking-widest uppercase"
-            maxLength={12}
-            value={familyCode}
-            onChange={(e) => setFamilyCode(e.target.value.toUpperCase())}
-            disabled={loading}
-            autoComplete="one-time-code"
-          />
-        </div>
-
-        {notice ? <div className="info-note">{notice}</div> : null}
+        {verified && (
+          <Link href="/create-family" className="btn-primary">{t("accountContinue")}</Link>
+        )}
+        {!verified && <FamilyCodeField id="family-code" label={t("authFamilyCodeLabel")} autoComplete="one-time-code"
+          value={familyCode} onChange={setFamilyCode} error={fieldError("family-code")}
+          enterKeyHint="go" disabled={loading || checking} />}
+        {notice ? <div className="info-note" role="status">{notice}</div> : null}
         {error ? (
-          <div className="error-note">
+          <div role="alert" className="error-note">
             {error}
           </div>
         ) : null}
 
-        <button type="submit" className="btn-primary" disabled={loading || checking}>
-          {loading ? t("authVerifyBusy") : t("authVerifyButton")}
-        </button>
+        {!verified && <button type="submit" className="btn-primary" disabled={loading || checking}>
+          {loading && !resending ? t("authVerifyBusy") : t("authVerifyButton")}
+        </button>}
         <button
           type="button"
           className="btn-secondary"
           disabled={loading || checking}
           onClick={handleResend}
         >
-          {t("authResendButton")}
+          {resending ? t("authSendResetBusy") : t("authResendButton")}
         </button>
       </form>
     </div>

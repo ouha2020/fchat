@@ -1,4 +1,5 @@
 import { test as base, expect, type Route, type WebSocketRoute } from "@playwright/test";
+import type { AlbumItem } from "@/types/album";
 import type { LocalSession } from "@/lib/authLocal";
 import type { ScheduleItem, ScheduleContextEvent } from "@/types/schedule";
 import type { Message } from "@/types/message";
@@ -78,13 +79,19 @@ type Channel = { socket: WebSocketRoute; topic: string; joinRef: string;
 
 export class AppFixture {
   activeSession = session;
+  members = [session, {
+    ...session, member_id: otherMemberId, nickname: "回归家人", role: "mother",
+  }].map((member) => ({ ...member, id: member.member_id, status: "active", avatar_url: null,
+    last_active_at: "2026-10-05T00:00:00.000Z" }));
   items = [scheduleItem(itemA, "回归日程 A"), scheduleItem(itemB, "回归日程 B")];
   avatar: string | null = null;
+  album: AlbumItem[] = [];
   messages: Message[] = [];
   contexts: ScheduleContextEvent[] = [];
   calls: string[] = [];
   unexpected: string[] = [];
   channels: Channel[] = [];
+  private assistantCards: Record<string, unknown>[] = [];
   private holds: Hold[] = [];
 
   hold(path: string, reply?: Reply, predicate = (_body: Record<string, unknown>) => true) {
@@ -112,19 +119,22 @@ export class AppFixture {
   private rpc(name: string, body: Record<string, unknown>): Reply {
     const id = body.p_item_id ?? body.p_schedule_item_id;
     switch (name) {
+      case "resolve_join_family_state": return { data: [{ status:
+        body.p_family_code === this.activeSession.family_code ? "can_join" : "invalid_family_code" }] };
+      case "join_family": return { data: [this.activeSession] };
       case "validate_member": return { data: body.p_member_id === this.activeSession.member_id &&
         body.p_member_token === this.activeSession.member_token ? [this.activeSession] : [] };
-      case "list_family_members_for_member": return { data: [session, {
-        ...session, member_id: otherMemberId, nickname: "回归家人", role: "mother",
-      }].map((member) => ({ ...member, id: member.member_id, status: "active", avatar_url: null,
-        last_active_at: "2026-10-05T00:00:00.000Z" })) };
+      case "list_family_members_for_member": return { data: this.members };
       case "get_personal_dashboard_for_member": return { data: {
         profile: { ...session, avatar_url: this.avatar }, today_assigned: [], upcoming: [],
         created_by_me: [], recent_done: [],
       } };
       case "get_family_settings_for_member": return { data: [{ family_name: session.family_name,
         family_code: session.family_code, join_enabled: true }] };
-      case "list_album_items": return { data: [] };
+      case "list_album_items": return { data: this.album.filter(item => item.owner_member_id === body.p_owner_member_id) };
+      case "remove_album_item":
+        this.album = this.album.filter(item => item.id !== body.p_item_id || item.owner_member_id !== body.p_member_id);
+        return { data: null };
       case "update_member_avatar": this.avatar = body.p_avatar_url as string | null;
         return { data: this.avatar };
       case "list_schedule_items_for_member":
@@ -138,6 +148,7 @@ export class AppFixture {
       case "get_schedule_reminder_status_for_member": return { data: {
         configured: false, remind_at: null, rules: [], current_member_delivery: null, deliveries: [],
       } };
+      case "create_schedule_item_with_reminder_rules": return { data: "30000000-0000-4000-8000-000000000003" };
       case "create_schedule_context_event": return { data: "50000000-0000-4000-8000-000000000001" };
       case "list_messages_for_member": return { data: this.messages.slice(-Number(body.p_limit)).reverse() };
       case "list_messages_before": return { data: this.messages.filter((message) =>
@@ -148,8 +159,30 @@ export class AppFixture {
       case "list_messages_after_seq": return { data: this.messages.filter((message) =>
         (message.family_seq ?? 0) > Number(body.p_after_seq)).slice(0, Number(body.p_limit)) };
       case "list_messages_delta":
-      case "list_important_notifications_for_member":
-      case "list_assistant_action_cards_for_member": return { data: [] };
+      case "list_important_notifications_for_member": return { data: [] };
+      case "list_assistant_action_cards_for_member": return { data: this.assistantCards };
+      case "create_assistant_action_cards_batch": {
+        const drafts = body.p_cards as Record<string, unknown>[];
+        return { data: drafts.map((draft) => {
+          const id = crypto.randomUUID();
+          const messageId = crypto.randomUUID();
+          const createdAt = new Date().toISOString();
+          this.assistantCards.push({ ...draft, id, family_id: session.family_id, card_message_id: messageId,
+            created_by_member_id: session.member_id, status: "pending", created_at: createdAt });
+          this.messages.push(makeMessage({ id: messageId, created_at: createdAt, family_id: session.family_id,
+            family_seq: this.messages.length + 1, sender_member_id: session.member_id,
+            recipient_member_id: session.member_id, message_type: "system",
+            content: "Home Assistant confirmation card", system_event_type: "assistant_card_created",
+            system_event_payload: { actor_type: "assistant", card_id: id, card_type: draft.card_type, status: "pending" } }));
+          return { card_id: id, message_id: messageId, status: "pending" };
+        }) };
+      }
+      case "cancel_assistant_action_card": {
+        const card = this.assistantCards.find((row) => row.id === body.p_card_id);
+        if (!card) return { status: 404, data: { message: "missing card" } };
+        card.status = "cancelled";
+        return { data: { card_id: card.id, status: card.status } };
+      }
       case "send_message": {
         const message = makeMessage({ id: crypto.randomUUID(), family_id: session.family_id,
           sender_member_id: session.member_id, family_seq: this.messages.length + 1,
@@ -171,6 +204,7 @@ export class AppFixture {
       case "mark_messages_read":
       case "update_schedule_item_with_reminder_rules":
       case "respond_schedule_assignment":
+      case "set_schedule_item_status":
       case "delete_schedule_item": return { data: null };
       default: this.unexpected.push(`RPC:${name}`); return { status: 501, data: { message: "unmocked RPC" } };
     }
@@ -287,7 +321,7 @@ export const test = base.extend<{ app: AppFixture }>({
         localStorage.setItem("family-chat:session", JSON.stringify(local));
         localStorage.setItem("family-chat:browser-fixture-initialized", "1");
       }
-      localStorage.setItem("family-chat:language", "zh");
+      if (!localStorage.getItem("family-chat:language")) localStorage.setItem("family-chat:language", "zh");
     }, session);
     await context.route("**/*", (route) => app.route(route));
     await context.routeWebSocket("ws://127.0.0.1:4319/**", (socket) => app.socket(socket));

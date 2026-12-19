@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { advanceEntryField, FamilyCodeField } from "@/components/ui/AccountFields";
+import { useEffect, useRef, useState } from "react";
 
 import EnvWarning from "@/components/EnvWarning";
 import { useLanguage } from "@/components/LanguageProvider";
@@ -27,11 +28,14 @@ import type { FamilyRole } from "@/types/family";
 export default function JoinPage() {
   const router = useRouter();
   const { language, t } = useLanguage();
+  const joining = useRef(false);
+  const recovering = useRef(false);
   const [familyCode, setFamilyCode] = useState("");
   const [nickname, setNickname] = useState("");
   const [role, setRole] = useState<FamilyRole | null>(null);
   const [needsAdminPassword, setNeedsAdminPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [invalidField, setInvalidField] = useState<"code" | "nickname" | "role" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [recoverOpen, setRecoverOpen] = useState(false);
   const [recoverEmail, setRecoverEmail] = useState("");
@@ -66,40 +70,50 @@ export default function JoinPage() {
     };
   }, [router]);
 
-  async function handleRecoverCode() {
+  useEffect(() => {
+    if (recoverOpen) document.getElementById("recover-email")?.focus();
+  }, [recoverOpen]);
+
+  async function handleRecoverCode(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (joining.current || recovering.current) return;
     setRecoverError(null);
     setRecoverNotice(null);
     const email = recoverEmail.trim().toLowerCase();
     if (!email) {
-      setRecoverError("请输入创建家庭时使用的邮箱");
+      setRecoverError(t("joinRecoverEmailRequired"));
+      document.getElementById("recover-email")?.focus();
       return;
     }
+    recovering.current = true;
     setRecoverLoading(true);
     try {
       await resendExistingFamilyCode(email);
-      setRecoverNotice("如果这个邮箱创建过家庭，家庭代码会发送到该邮箱。");
+      setRecoverNotice(t("joinRecoverSent"));
     } catch (err) {
       setRecoverError(humanizeError(err, language));
     } finally {
+      recovering.current = false;
       setRecoverLoading(false);
     }
   }
 
-  async function onSubmit(e: React.FormEvent) {
+  async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (recovering.current || joining.current) return;
     setError(null);
 
     const code = familyCode.trim().toUpperCase();
     const name = nickname.trim();
-    if (!code || !name) {
-      setError(t("homeMissingFields"));
-      return;
-    }
-    if (!needsAdminPassword && !role) {
-      setError("请选择角色");
+    const missing = !code ? "code" : !name ? "nickname" : !needsAdminPassword && !role ? "role" : null;
+    setInvalidField(missing);
+    if (missing) {
+      const selector = missing === "role" ? 'input[type="radio"]' : `#${missing}`;
+      e.currentTarget.querySelector<HTMLInputElement>(selector)?.focus();
       return;
     }
 
+    joining.current = true;
     setLoading(true);
     try {
       if (needsAdminPassword) {
@@ -146,9 +160,19 @@ export default function JoinPage() {
         setError(humanizeError(err, language));
       }
     } finally {
+      joining.current = false;
       setLoading(false);
     }
   }
+
+  const fieldError = invalidField === "code"
+    ? t("error_family_code_required")
+    : invalidField === "nickname" ? t("error_nickname_required") : t("error_invalid_role");
+  const hint = (
+    <p id="join-error" className="field-error-text !text-sm !text-rose-700" role="alert">
+      {fieldError}
+    </p>
+  );
 
   return (
     <div className="app-page-narrow">
@@ -156,53 +180,56 @@ export default function JoinPage() {
         <Link href="/" className="back-link">
           {t("authBackHome")}
         </Link>
-        <h1 className="page-title">加入家庭</h1>
+        <h1 className="page-title">{t("joinTitle")}</h1>
         <p className="page-subtitle">
-          家人加入家庭只需要家庭代码，不需要注册。
+          {t("joinSubtitle")}
         </p>
       </header>
 
       <EnvWarning />
 
-      <form onSubmit={onSubmit} className="section-card flex flex-col gap-4">
+      <form id="recover-family-code" onSubmit={handleRecoverCode} />
+      <form onSubmit={onSubmit} onKeyDown={advanceEntryField} aria-busy={loading} className="section-card flex flex-col gap-4">
         <div>
-          <label className="label" htmlFor="code">
-            家庭代码
-          </label>
-          <input
-            id="code"
-            className="field tracking-widest uppercase"
-            placeholder={t("homeCodePlaceholder")}
-            maxLength={12}
-            value={familyCode}
-            onChange={(e) => {
-              setFamilyCode(e.target.value.toUpperCase());
+          <FamilyCodeField id="code" label={t("homeFamilyCode")} value={familyCode} disabled={loading}
+            enterKeyHint="next" autoComplete="off" error={invalidField === "code" ? fieldError : null}
+            onChange={(value) => {
+              setError(null);
+              if (invalidField === "code") setInvalidField(null);
+              setFamilyCode(value);
               setNeedsAdminPassword(false);
-            }}
-            autoComplete="off"
-          />
+            }} />
           <button
             type="button"
-            className="mt-2 text-sm font-medium text-brand-600 hover:underline"
+            disabled={loading || recoverLoading}
+            aria-expanded={recoverOpen}
+            aria-controls={recoverOpen ? "recover-panel" : undefined}
+            className="min-h-11 rounded-lg text-sm font-medium text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-600"
             onClick={() => {
               setRecoverOpen((open) => !open);
               setRecoverError(null);
               setRecoverNotice(null);
             }}
           >
-            忘记家庭代码？找回代码
+            {t("joinForgotCode")}
           </button>
         </div>
 
         {recoverOpen ? (
-          <div className="rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-100">
+          <div id="recover-panel" role="region" aria-label={t("joinForgotCode")} className="rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-100">
             <label className="label" htmlFor="recover-email">
-              创建家庭的邮箱
+              {t("joinCreatorEmail")}
             </label>
             <div className="flex flex-col gap-2 sm:flex-row">
               <input
                 id="recover-email"
-                className="field"
+                form="recover-family-code"
+                disabled={recoverLoading || loading}
+                autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                enterKeyHint="go" inputMode="email" aria-required="true"
+                aria-invalid={Boolean(recoverError)}
+                aria-describedby={recoverError ? "recover-error" : "recover-hint"}
+                className={recoverError ? "field field-error" : "field"}
                 type="email"
                 value={recoverEmail}
                 onChange={(e) => {
@@ -214,24 +241,27 @@ export default function JoinPage() {
                 placeholder="name@example.com"
               />
               <button
-                type="button"
+                type="submit" form="recover-family-code"
                 className="btn-secondary shrink-0"
-                disabled={recoverLoading}
-                onClick={handleRecoverCode}
+                disabled={recoverLoading || loading}
               >
-                {recoverLoading ? "发送中..." : "发送代码"}
+                {recoverLoading ? t("joinRecoverBusy") : t("joinRecoverSend")}
               </button>
             </div>
-            <p className="mt-2 text-xs leading-5 text-slate-500">
-              家庭代码只会发送到创建家庭时使用的邮箱，页面不会直接显示代码。
+            <p id="recover-hint" className="mt-2 text-xs leading-5 text-slate-600">
+              {t("joinRecoverHint")}
             </p>
             {recoverNotice ? (
-              <div className="info-note mt-2">
+              <div role="status" className="info-note mt-2">
                 {recoverNotice}
+                <button type="button" className="btn-ghost mt-1" onClick={() => {
+                  setRecoverOpen(false);
+                  document.getElementById("code")?.focus();
+                }}>{t("authFamilyCodeLabel")}</button>
               </div>
             ) : null}
             {recoverError ? (
-              <div className="mt-2 error-note">
+              <div role="alert" id="recover-error" className="mt-2 error-note">
                 {recoverError}
               </div>
             ) : null}
@@ -240,27 +270,35 @@ export default function JoinPage() {
 
         <div>
           <label className="label" htmlFor="nickname">
-            你的昵称
+            {t("homeNickname")}
           </label>
           <input
             id="nickname"
-            className="field"
+            disabled={loading}
+            enterKeyHint="done"
+            aria-required="true"
+            aria-invalid={invalidField === "nickname"}
+            aria-describedby={invalidField === "nickname" ? "join-error" : undefined}
+            className={`field ${invalidField === "nickname" ? "field-error" : ""}`}
             placeholder={t("homeNicknamePlaceholder")}
             maxLength={20}
             value={nickname}
             onChange={(e) => {
+              if (invalidField === "nickname") setInvalidField(null);
+              setError(null);
               setNickname(e.target.value);
               setNeedsAdminPassword(false);
             }}
-            autoComplete="off"
+            autoComplete="nickname"
           />
+          {invalidField === "nickname" ? hint : null}
         </div>
 
         {needsAdminPassword ? (
-          <div className="warning-note">
-            这个昵称已经存在。请使用创建家庭的邮箱账号登录，登录成功后就可以恢复这个身份。
+          <div className="warning-note" role="status">
+            {t("joinExisting")}
             <Link
-              className="ml-1 font-semibold text-brand-600 underline"
+              className="ml-1 inline-flex min-h-11 items-center font-semibold text-brand-800 underline"
               href="/login?next=owner-rejoin"
               onClick={() => {
                 savePendingOwnerRejoin(
@@ -269,28 +307,45 @@ export default function JoinPage() {
                 );
               }}
             >
-              去登录
+              {t("authGoLogin")}
             </Link>
+            <button type="button" className="btn-ghost" disabled={loading} onClick={() => {
+              setNeedsAdminPassword(false);
+              setError(null);
+              const field = document.getElementById("nickname") as HTMLInputElement | null;
+              field?.focus();
+              field?.select();
+            }}>{t("accountChangeName")}</button>
           </div>
         ) : (
           <div>
-            <span className="label">你的角色</span>
-            <RoleSelect value={role} onChange={setRole} />
+            <span className="label">{t("joinRoleLabel")}</span>
+            <RoleSelect
+              value={role}
+              disabled={loading}
+              errorId={invalidField === "role" ? "join-error" : undefined}
+              onChange={(next) => {
+                setError(null);
+                setRole(next);
+                if (invalidField === "role") setInvalidField(null);
+              }}
+            />
+            {invalidField === "role" ? hint : null}
           </div>
         )}
 
         {error ? (
-          <div className="error-note">
+          <div role="alert" className="error-note">
             {error}
           </div>
         ) : null}
 
-        <button type="submit" className="btn-primary mt-1" disabled={loading}>
+        <button type="submit" className="btn-primary mt-1" disabled={loading || recoverLoading}>
           {loading
             ? t("homeJoining")
             : needsAdminPassword
               ? t("homeRejoin")
-              : "加入聊天"}
+              : t("joinChatButton")}
         </button>
       </form>
     </div>

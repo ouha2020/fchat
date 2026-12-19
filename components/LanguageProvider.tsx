@@ -32,6 +32,10 @@ export default function LanguageProvider({ children }: { children: ReactNode }) 
     setLanguageState(getStoredLanguage());
   }, []);
 
+  useEffect(() => {
+    document.documentElement.lang = language === "zh" ? "zh-CN" : language;
+  }, [language]);
+
   const value = useMemo<LanguageContextValue>(() => {
     const setLanguage = (next: Language) => {
       saveLanguage(next);

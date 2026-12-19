@@ -1,10 +1,10 @@
 "use client";
 
 
-import { HomeIcon, LockClosedIcon } from "@/components/ui/FamilyIcons";
+import { HomeIcon, LockClosedIcon, MapPinIcon } from "@/components/ui/FamilyIcons";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import AssistantActionCardView, {
   type AssistantCardEdit,
@@ -34,9 +34,9 @@ const ROLE_KEYS: Record<FamilyRole, TranslationKey> = {
   mother: "roleMother",
   child: "roleChild",
 };
-const messageBodyWidthClass = "min-w-0 max-w-[78%] sm:max-w-md";
+const messageBodyWidthClass = "min-w-0 max-w-[82%] sm:max-w-md";
 const messageMetaClass =
-  "flex max-w-full min-w-0 flex-wrap items-center gap-1.5 text-[11px] leading-4 text-slate-500";
+  "flex max-w-full min-w-0 flex-wrap items-center gap-1.5 text-xs leading-4 text-slate-600";
 
 // One progress indicator for both directions: a determinate ring with a
 // percentage when the fraction is known (upload, or download with a known
@@ -108,6 +108,7 @@ export interface ChatMessageProps {
   sender: FamilyMember | null;
   recipient?: FamilyMember | null;
   isMine: boolean;
+  continuation?: boolean;
   mediaActive?: boolean;
   highlighted?: boolean;
   assistantCard?: AssistantActionCard | null;
@@ -136,6 +137,7 @@ export default function ChatMessage({
   sender,
   recipient,
   isMine,
+  continuation = false,
   mediaActive = true,
   highlighted,
   assistantCard,
@@ -159,6 +161,7 @@ export default function ChatMessage({
   const actionClass = onRequestActions
     ? "cursor-pointer select-none [-webkit-touch-callout:none] [-webkit-user-select:none]"
     : "";
+  const [mediaAttempt, setMediaAttempt] = useState(0);
   const roleLabel = sender ? t(ROLE_KEYS[sender.role]) : "";
   const showRole =
     !!sender && sender.nickname.trim().toLowerCase() !== roleLabel.trim().toLowerCase();
@@ -180,7 +183,7 @@ export default function ChatMessage({
     const label = isMine ? t("messageYouDeleted") : t("messageOtherDeleted");
     return (
       <div className="flex justify-center py-2" {...actionHandlers}>
-        <span className={`rounded-full bg-white/75 px-3 py-1 text-xs italic text-slate-500 shadow-sm ring-1 ring-white/70 ${highlightClass}`}>
+        <span className={`rounded-xl bg-white/80 px-3 py-1 text-xs text-slate-600 shadow-sm ring-1 ring-white/70 ${highlightClass}`}>
           {label}
         </span>
       </div>
@@ -258,44 +261,53 @@ export default function ChatMessage({
           : "bg-white/70 text-slate-600 shadow-sm ring-1 ring-white/70";
     return (
       <div className="flex justify-center py-2" {...actionHandlers}>
-        <span className={`rounded-full px-3 py-1 text-xs ${toneClass} ${actionClass} ${highlightClass}`}>
+        <span className={`max-w-full rounded-xl px-3 py-1 text-center text-sm leading-5 [overflow-wrap:anywhere] ${toneClass} ${actionClass} ${highlightClass}`}>
           {localizeSystemMessage(message, t)}
         </span>
       </div>
     );
   }
 
+  const sentAt = new Date(message.created_at);
+  const time = (
+    <time className="shrink-0 text-xs tabular-nums text-slate-600" dateTime={message.created_at}
+      title={formatTime(message.created_at, language)}>
+      {String(sentAt.getHours()).padStart(2, "0")}:{String(sentAt.getMinutes()).padStart(2, "0")}
+    </time>
+  );
+
   return (
     <div
-      className={`flex w-full gap-2 ${isMine ? "flex-row-reverse" : "flex-row"}`}
+      className={`flex w-full items-start gap-2 ${isMine ? "flex-row-reverse" : "flex-row"}`}
     >
       <MemberAvatar session={session} sender={sender} isMine={isMine} mediaActive={mediaActive} />
       <div
-        className={`flex ${messageBodyWidthClass} flex-col gap-1 ${
-          isMine ? "items-end" : "items-start"
-        }`}
+        className={`flex min-w-0 ${continuation
+          ? `max-w-[calc(100%-2.75rem)] items-end gap-2 sm:max-w-md ${isMine ? "flex-row-reverse" : ""}`
+          : `${messageBodyWidthClass} flex-col gap-1 ${isMine ? "items-end" : "items-start"}`}`}
       >
-        <div className={messageMetaClass}>
+        <div className={continuation ? "sr-only" : messageMetaClass}>
           {whisperRecipientLabel ? (
-            <span className="max-w-36 truncate font-medium text-violet-700">
+            <span className="max-w-full break-words font-semibold text-violet-800 [overflow-wrap:anywhere]">
               {whisperRecipientLabel}
             </span>
           ) : null}
-          <span className="max-w-[9rem] truncate font-medium text-slate-700">
+          <span className="max-w-full font-semibold text-ink [overflow-wrap:anywhere]">
             {sender?.nickname ?? t("commonUnknownMember")}
           </span>
           {showRole ? (
             <>
               <span className="text-slate-300">·</span>
-              <span className="max-w-[5rem] truncate font-medium text-slate-500">
+              <span className="max-w-[5rem] truncate font-medium text-slate-600">
                 {roleLabel}
               </span>
             </>
           ) : null}
-          <span className="text-slate-300">·</span>
-          <span className="shrink-0">{formatTime(message.created_at, language)}</span>
+          {!continuation && time}
         </div>
         <Bubble
+          key={mediaAttempt}
+          onReloadMedia={() => setMediaAttempt((n) => n + 1)}
           message={message}
           session={session}
           isMine={isMine}
@@ -311,6 +323,7 @@ export default function ChatMessage({
           }
           onRetryUpload={onRetryUpload}
         />
+        {continuation && time}
       </div>
     </div>
   );
@@ -334,10 +347,10 @@ function MemberAvatar({
       mediaActive={mediaActive}
       avatarRef={sender?.avatar_url ?? null}
       name={sender?.nickname ?? "?"}
-      className={`h-8 w-8 rounded-full text-sm font-semibold sm:h-9 sm:w-9 sm:text-base ${
+      className={`h-9 w-9 rounded-full text-base font-semibold ${
         isMine
           ? "bg-brand-100 text-brand-950"
-          : "bg-white/90 text-slate-700 shadow-[0_8px_18px_rgba(71,64,49,0.08)] ring-1 ring-white/80"
+          : "bg-white text-slate-700 ring-1 ring-stone-200"
       }`}
     />
   );
@@ -348,7 +361,7 @@ function MemberAvatar({
       <Link
         href={`/album?member=${encodeURIComponent(sender.id)}`}
         className="-m-1 flex shrink-0 rounded-full p-1 transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-200"
-        aria-label={t("albumOpenAria")}
+        aria-label={`${t("albumOpenAria")} · ${sender.nickname}`}
         title={t("albumOpenAria")}
       >
         {avatar}
@@ -365,6 +378,9 @@ function useLongPress(
 ) {
   const timeoutRef = useRef<number | null>(null);
   const firedRef = useRef(false);
+  useEffect(() => () => {
+    if (timeoutRef.current !== null) window.clearTimeout(timeoutRef.current);
+  }, []);
 
   function clear() {
     if (timeoutRef.current) {
@@ -420,6 +436,7 @@ function useLongPress(
 }
 
 function Bubble({
+  onReloadMedia,
   message,
   session,
   isMine,
@@ -431,6 +448,7 @@ function Bubble({
   onReplayEffect,
   onRetryUpload,
 }: {
+  onReloadMedia: () => void;
   message: Message;
   session: LocalSession;
   isMine: boolean;
@@ -443,14 +461,14 @@ function Bubble({
   onRetryUpload?: (message: Message) => void;
 }) {
   const { t } = useLanguage();
-  const base = `max-w-full rounded-[18px] px-3.5 py-2.5 text-base ${
+  const base = `min-w-0 max-w-full rounded-[18px] px-3.5 py-2.5 text-base [overflow-wrap:anywhere] ${isMine ? "rounded-tr-md" : "rounded-tl-md"} ${
     isPrivate && isMine
-      ? "bg-violet-500 text-white shadow-[0_10px_24px_rgba(124,58,237,0.22)] ring-1 ring-violet-300/70"
+      ? "bg-violet-700 text-white"
       : isPrivate
-        ? "bg-white/95 text-slate-800 shadow-[0_8px_22px_rgba(88,70,118,0.08)] ring-1 ring-violet-100"
+        ? "bg-violet-50 text-slate-800 ring-1 ring-violet-200"
         : isMine
-      ? "bg-brand-100 text-brand-950"
-      : "bg-white text-slate-800"
+      ? "bg-brand-200 text-brand-950"
+      : "bg-white text-ink ring-1 ring-stone-200/70"
   }`;
   const highlightClass = highlighted
     ? "important-message-highlight"
@@ -472,14 +490,21 @@ function Bubble({
     },
   );
   const imageUrl = imageMedia.url;
+  const [brokenImage, setBrokenImage] = useState<string | null>(null);
 
   if (message.message_type === "image" && message.upload_status) {
     const previewSrc = message.local_preview_url ?? null;
     const failed = message.upload_status === "failed";
     return (
       <div
-        className={`relative max-w-full overflow-hidden rounded-[20px] shadow-[0_10px_24px_rgba(77,67,50,0.1)] ${isPrivate ? "ring-2 ring-violet-200" : ""} ${highlightClass}`}
+        {...(failed ? actionHandlers : {})}
+        className={`relative min-h-28 max-w-full overflow-hidden rounded-[20px] bg-stone-100 shadow-sm ${isPrivate ? "ring-2 ring-violet-200" : ""} ${highlightClass}`}
       >
+        {isPrivate && (
+          <span className="absolute left-2 top-2 z-10 rounded-full bg-white px-2 py-1 text-xs font-semibold text-violet-800">
+            {t("messageWhisperLabel")}
+          </span>
+        )}
         {previewSrc ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -498,7 +523,7 @@ function Bubble({
             <button
               type="button"
               onClick={() => onRetryUpload?.(message)}
-              className="flex max-w-[85%] flex-col items-center gap-1 rounded-2xl bg-black/50 px-4 py-2 text-center text-xs font-medium text-white backdrop-blur"
+              className="flex min-h-11 max-w-[85%] flex-col items-center gap-1 rounded-2xl bg-black/50 px-4 py-2 text-center text-xs font-medium text-white backdrop-blur"
             >
               <svg
                 viewBox="0 0 24 24"
@@ -528,19 +553,19 @@ function Bubble({
   }
 
   if (message.message_type === "image" && message.image_url) {
-    if (!imageUrl) {
-      const failed = imageMedia.status === "error";
+    if (!imageUrl || brokenImage === imageUrl) {
+      const failed = imageMedia.status === "error" || !!imageUrl;
       return (
         <div
           {...actionHandlers}
           role="status"
-          className={`relative max-w-full overflow-hidden rounded-[20px] shadow-[0_10px_24px_rgba(77,67,50,0.1)] ${isPrivate ? "ring-2 ring-violet-200" : ""} ${actionClass} ${highlightClass}`}
+          className={`relative max-w-full overflow-hidden rounded-[20px] ring-1 ring-stone-200 ${isPrivate ? "ring-2 ring-violet-200" : ""} ${actionClass} ${highlightClass}`}
         >
           <div className="flex h-40 w-48 max-w-full items-center justify-center rounded-[20px] bg-slate-200/80">
             {failed ? (
-              <span className="text-xs font-medium text-slate-500">
-                {t("mediaLoadFailed")}
-              </span>
+              <button type="button" className="btn-secondary" onClick={onReloadMedia}>
+                {t("chatRetryLoad")}
+              </button>
             ) : (
               <MediaProgressRing
                 fraction={imageMedia.progress}
@@ -560,7 +585,7 @@ function Bubble({
     return (
       <div
         {...actionHandlers}
-        className={`relative max-w-full overflow-hidden rounded-[20px] shadow-[0_10px_24px_rgba(77,67,50,0.1)] ${isPrivate ? "ring-2 ring-violet-200" : ""} ${actionClass} ${highlightClass}`}
+        className={`relative max-w-full overflow-hidden rounded-[20px] ring-1 ring-stone-200 ${isPrivate ? "ring-2 ring-violet-200" : ""} ${actionClass} ${highlightClass}`}
       >
         {isPrivate ? (
           <span className="absolute left-2 top-2 z-10 rounded-full bg-white/90 px-2 py-0.5 text-[11px] font-semibold text-violet-700 shadow-sm">
@@ -578,6 +603,8 @@ function Bubble({
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={imageUrl}
+            decoding="async"
+            onError={() => setBrokenImage(imageUrl)}
             alt={t("messageImageAlt")}
             className="max-h-72 max-w-full rounded-[20px] object-cover"
             draggable={false}
@@ -619,7 +646,8 @@ function Bubble({
 
     return (
       <a
-        href={mapUrl ?? "#"}
+        href={mapUrl ?? undefined}
+        aria-disabled={!mapUrl}
         target={mapUrl ? "_blank" : undefined}
         rel={mapUrl ? "noreferrer" : undefined}
         onClick={(e) => {
@@ -632,9 +660,7 @@ function Bubble({
           <WhisperInlineLabel className="mb-0.5 opacity-90" />
         ) : null}
         <span className="flex items-center gap-1.5 text-sm font-semibold">
-          <span aria-hidden className="text-xs">
-            📍
-          </span>
+          <MapPinIcon className="h-6 w-6 shrink-0" aria-hidden />
           <span>{t("messageLocationTitle")}</span>
         </span>
         <span
@@ -645,7 +671,7 @@ function Bubble({
         <span
           className={`text-xs font-medium leading-5 ${isMine && isPrivate ? "text-white" : "text-brand-700"}`}
         >
-          {t("messageOpenMap")}
+          {mapUrl ? t("messageOpenMap") : t("chatMediaUnavailable")}
         </span>
       </a>
     );
@@ -666,13 +692,13 @@ function Bubble({
           className={isMine ? "text-violet-50/90" : "text-violet-700"}
         />
       ) : null}
-      <span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">
         <LinkifiedText
           text={message.content ?? ""}
           linkClassName={
             isMine && isPrivate
               ? "text-white decoration-white/60 hover:decoration-white"
-              : "text-brand-600 decoration-brand-300 hover:decoration-brand-500"
+              : "text-brand-900 decoration-brand-700 hover:decoration-brand-900"
           }
         />
       </span>

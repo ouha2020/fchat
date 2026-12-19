@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { advanceEntryField, EmailField, PasswordField, useEntryForm } from "@/components/ui/AccountFields";
+import FamilySetupStep from "@/components/ui/FamilySetupStep";
 import EnvWarning from "@/components/EnvWarning";
 import { useLanguage } from "@/components/LanguageProvider";
 import { registerAccount, signInAccount } from "@/lib/accountClient";
@@ -15,23 +17,27 @@ export default function RegisterPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const { pending, reject, fieldError, clearIssue } = useEntryForm();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [registeredEmail, setRegisteredEmail] = useState(false);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (pending.current) return;
+    clearIssue();
     setError(null);
     setRegisteredEmail(false);
     const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail) return setError(t("error_email_required"));
+    if (!cleanEmail) return reject("email", t("error_email_required"));
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      return setError(t("error_invalid_email"));
+      return reject("email", t("error_invalid_email"));
     }
-    if (!password) return setError(t("error_password_required"));
-    if (password.length < 8) return setError(t("error_password_too_short"));
-    if (password !== confirmPassword) return setError(t("authPasswordMismatch"));
+    if (!password) return reject("password", t("error_password_required"));
+    if (password.length < 8) return reject("password", t("error_password_too_short"));
+    if (password !== confirmPassword) return reject("confirm-password", t("authPasswordMismatch"));
 
+    pending.current = true;
     setLoading(true);
     try {
       await registerAccount(cleanEmail, password);
@@ -46,6 +52,7 @@ export default function RegisterPage() {
           : t("authRegisterFailed"),
       );
     } finally {
+      pending.current = false;
       setLoading(false);
     }
   }
@@ -56,56 +63,32 @@ export default function RegisterPage() {
         <Link href="/" className="back-link">
           {t("authBackHome")}
         </Link>
+        <FamilySetupStep step={1} />
         <h1 className="page-title">{t("authRegisterTitle")}</h1>
         <p className="page-subtitle">
           {t("authRegisterSubtitle")}
         </p>
+        <Link href="/join" className="inline-flex min-h-11 items-center rounded-lg text-sm font-semibold text-brand-700 underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-brand-600">
+          {t("registerJoinLink")}
+        </Link>
       </header>
 
       <EnvWarning />
 
-      <form onSubmit={onSubmit} className="section-card flex flex-col gap-4">
-        <div>
-          <label className="label" htmlFor="email">{t("authEmailLabel")}</label>
-          <input
-            id="email"
-            className="field"
-            type="email"
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            disabled={loading}
-          />
-        </div>
-        <div>
-          <label className="label" htmlFor="password">{t("authPasswordLabel")}</label>
-          <input
-            id="password"
-            className="field"
-            type="password"
-            autoComplete="new-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            disabled={loading}
-          />
-        </div>
-        <div>
-          <label className="label" htmlFor="confirm-password">
-            {t("authConfirmPasswordLabel")}
-          </label>
-          <input
-            id="confirm-password"
-            className="field"
-            type="password"
-            autoComplete="new-password"
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            disabled={loading}
-          />
-        </div>
+      <form onSubmit={onSubmit} onKeyDown={advanceEntryField} aria-busy={loading} onInput={() => { clearIssue(); setError(null); }} className="section-card flex flex-col gap-4">
+        <EmailField id="email" label={t("authEmailLabel")} enterKeyHint="next"
+          value={email} disabled={loading} error={fieldError("email")} onChange={(value) => {
+            setEmail(value); setRegisteredEmail(false);
+          }} />
+        <PasswordField id="password" label={t("authPasswordLabel")}
+          value={password} onChange={setPassword} error={fieldError("password")}
+          disabled={loading} showHint enterKeyHint="next" />
+        <PasswordField id="confirm-password" label={t("authConfirmPasswordLabel")}
+          value={confirmPassword} onChange={setConfirmPassword} error={fieldError("confirm-password")}
+          disabled={loading} enterKeyHint="go" />
 
         {error ? (
-          <div className="error-note">
+          <div role="alert" className="error-note">
             {error}
           </div>
         ) : null}
@@ -124,12 +107,12 @@ export default function RegisterPage() {
         </button>
       </form>
 
-      <div className="mt-6 text-center text-sm text-slate-500">
+      {!registeredEmail && <div className="mt-3 text-center text-sm text-slate-600">
         {t("authHaveAccount")}
-        <Link className="ml-1 text-brand-600 hover:underline" href="/login">
+        <Link className="ml-1 inline-flex min-h-11 items-center text-brand-700 hover:underline" href="/login">
           {t("authLoginDirect")}
         </Link>
-      </div>
+      </div>}
     </div>
   );
 }

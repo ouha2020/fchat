@@ -1,0 +1,267 @@
+import { expect, otherMemberId, session, test } from "./fixtures";
+
+test("member contact preserves the private audience, assistant and removal confirmation", async ({ page, app }) => {
+  await page.setViewportSize({ width: 360, height: 844 });
+  await page.goto("/members");
+  await expect(page.getByRole("link", { name: "和家庭助理说话" })).toHaveAttribute("href", "/chat?keeper=1");
+  await page.getByRole("button", { name: "移除", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  const whisper = page.getByRole("link", { name: "悄悄话 回归家人" });
+  await expect(whisper).toHaveText("悄悄话");
+  await whisper.click();
+  await expect(page.getByText("正在给 回归家人 发悄悄话")).toBeVisible();
+  const input = page.getByRole("textbox");
+  await input.fill("合成私聊");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  expect(app.messages.at(-1)?.recipient_member_id).toBe(otherMemberId);
+});
+
+test("all four empty personal sections remain visible with direct calendar access", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.goto("/me");
+  for (const name of ["今天我负责", "即将开始", "我创建的", "最近完成"]) {
+    await expect(page.getByRole("heading", { name })).toBeInViewport({ ratio: 1 });
+  }
+  await page.getByRole("link", { name: "查看日程" }).click();
+  await expect(page.getByRole("heading", { name: "家庭日程" })).toBeVisible();
+});
+
+test("clipboard rejection and missing clipboard never report success or reveal the code", async ({ context, page }) => {
+  await context.grantPermissions([], { origin: "http://127.0.0.1:3101" });
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "复制家庭代码" }).click();
+  await expect(page.getByText(/复制失败/)).toBeVisible();
+  await expect(page.getByText("家庭代码已复制")).toHaveCount(0);
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+  await page.getByRole("button", { name: "复制邀请文案" }).click();
+  await expect(page.getByText(/此浏览器不支持复制/)).toBeVisible();
+  await expect(page.getByText("邀请文案已复制")).toHaveCount(0);
+  await expect(page.getByText(session.family_code, { exact: false })).toHaveCount(0);
+});
+
+test("copy confirms only after a successful write and follows the selected language", async ({ page }) => {
+  await page.addInitScript(({ code, family }) => {
+    Object.defineProperty(navigator, "clipboard", { value: {
+      writeText: (text: string) => new Promise<void>((resolve, reject) => {
+        if (text !== code && !(text.includes(family) && text.includes(code))) return reject();
+        document.addEventListener("complete-test-write", () => resolve(), { once: true });
+      }),
+    } });
+  }, { code: session.family_code, family: session.family_name });
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "复制家庭代码" }).click();
+  await expect(page.getByText("家庭代码已复制")).toHaveCount(0);
+  await page.evaluate(() => document.dispatchEvent(new Event("complete-test-write")));
+  await expect(page.getByText("家庭代码已复制")).toBeVisible();
+  await page.getByRole("button", { name: "日本語" }).click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+  await expect(page.getByRole("button", { name: "招待文をコピー" })).toBeVisible();
+  await page.getByRole("button", { name: "English" }).click();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await page.getByRole("button", { name: "Copy invitation" }).click();
+  await page.evaluate(() => document.dispatchEvent(new Event("complete-test-write")));
+  await expect(page.getByText("Invite message copied")).toBeVisible();
+});
+
+test("non-admin does not get copy, unmask or remove actions", async ({ page, app }) => {
+  app.activeSession = { ...session, is_admin: false };
+  await page.goto("/settings");
+  await expect(page.getByText(/身份保存在此浏览器中/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /复制|显示家庭代码/ })).toHaveCount(0);
+  await page.goto("/members");
+  await expect(page.getByRole("link", { name: /悄悄话/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "移除" })).toHaveCount(0);
+});
+
+test("narrow settings keep the code masked, with a separate reveal and copy sequence", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 667 });
+  await page.goto("/settings");
+  const show = page.getByRole("button", { name: "显示家庭代码" });
+  const code = page.getByText(session.family_code, { exact: true });
+  await expect(show).toBeVisible();
+  await expect(code).toHaveCount(0);
+  await show.press("Enter");
+  await expect(code).toBeVisible();
+  expect(await code.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.getByRole("button", { name: "隐藏家庭代码" }).press("Enter");
+  await expect(code).toHaveCount(0);
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "复制家庭代码" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "复制邀请文案" })).toBeFocused();
+});
+
+test("family code re-masks on timeout and pagehide for administrators", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/settings?from=members");
+  const code = page.getByText(session.family_code, { exact: true });
+  const show = page.getByRole("button", { name: "显示家庭代码" });
+  await show.click();
+  await expect(code).toBeVisible();
+  await page.clock.fastForward(30_100);
+  await expect(code).toHaveCount(0);
+  await show.click();
+  await expect(code).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await expect(code).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "返回成员页" })).toHaveAttribute("href", "/members");
+});
+
+test("member search, sort and album return keep the intended member and restore reading position", async ({ page, app }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  for (let n = 10; n < 20; n++) {
+    const id = "20000000-0000-4000-8000-0000000000" + n;
+    app.members.push({ ...app.members[1], id, member_id: id, nickname: "Ｆａｍｉｌｙ" + n });
+  }
+  await page.goto("/members?from=me");
+  const query = page.getByRole("searchbox", { name: "查找家人" });
+  await query.fill("family18");
+  const match = page.getByRole("listitem").filter({ hasText: "Ｆａｍｉｌｙ18" });
+  await expect(match).toHaveCount(1);
+  const person = app.members.at(-2)!;
+  await expect(match.getByRole("link", { name: /悄悄话/ })).toHaveAttribute("href", "/chat?whisper=" + person.id);
+  await query.fill("unknown");
+  await expect(page.getByText(/没有找到家人/)).toBeVisible();
+  await query.clear();
+  const sort = page.getByRole("button", { name: "按昵称排序" });
+  await sort.click();
+  await expect(sort).toHaveAttribute("aria-pressed", "true");
+  await sort.click();
+  const album = match.getByRole("link", { name: /查看相册/ });
+  await album.scrollIntoViewIfNeeded();
+  const previous = await page.evaluate(() => window.scrollY);
+  expect(previous).toBeGreaterThan(100);
+  await album.click();
+  await expect(page).toHaveURL(/\/album\?/);
+  expect(new URL(page.url()).searchParams.get("member")).toBe(person.id);
+  await page.getByRole("link", { name: "返回成员页" }).click();
+  await expect(query).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(previous, 0);
+  await expect(album).toBeInViewport();
+});
+
+test("legacy wallpaper cannot sign a hidden whisper and reset only affects the active member", async ({ page, app }) => {
+  const shared = "family-chat:background:" + session.family_id;
+  const own = shared + ":" + session.member_id;
+  const other = shared + ":" + otherMemberId;
+  app.makeMessages(2);
+  const image = app.messages[1];
+  const mediaRef = "storage://chat-images/family/" + session.family_id + "/background.png";
+  Object.assign(image, { message_type: "image", image_url: mediaRef, content: null,
+    recipient_member_id: "20000000-0000-4000-8000-000000000099" });
+  const preference = JSON.stringify({ mediaRef, messageId: image.id });
+  await page.addInitScript(({ shared, other, preference }) => {
+    localStorage.setItem(shared, preference);
+    localStorage.setItem(other, preference);
+  }, { shared, other, preference });
+  const visibility = page.waitForResponse(r => r.url().endsWith("/get_message_for_member") && r.request().method() === "POST");
+  await page.goto("/chat");
+  await visibility;
+  await expect(page.getByRole("log").locator("[data-message-id]")).toHaveCount(1);
+  await expect(page.locator("[data-chat-scroll]")).not.toHaveAttribute("style", /background-image:/);
+  expect(app.count("/api/media/sign")).toBe(0);
+  await page.goto("/settings");
+  const reset = page.getByRole("button", { name: "恢复默认背景" });
+  await reset.click();
+  await page.getByRole("dialog").getByRole("button", { name: "取消" }).click();
+  expect(await page.evaluate(key => localStorage.getItem(key), own)).toBeNull();
+  await reset.click();
+  await page.getByRole("dialog").getByRole("button", { name: "确认" }).click();
+  await expect(reset).toHaveCount(0);
+  expect(await page.evaluate(keys => keys.map(k => localStorage.getItem(k)), [own, shared, other]))
+    .toEqual(["default", preference, preference]);
+});
+
+test("system health drops stale clipboard success, clears secret on pagehide and never queries production", async ({ page }) => {
+  let reads = 0;
+  await page.route("http://127.0.0.1:3101/api/admin/system-health", async route => {
+    reads++;
+    await route.fulfill({ json: { checkedAt: "2026-10-05T10:00:00Z", groups: [],
+      summary: { passed: 1, failed: 0, warnings: 0, info: 0 } } });
+  });
+  await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: {
+    writeText: (value: string) => new Promise<void>(resolve => {
+      if (value.includes("synthetic-key")) throw new Error("key in clipboard");
+      document.addEventListener("resolve-write", () => resolve(), { once: true });
+    }),
+  } }));
+  await page.goto("/admin/system-health");
+  const secret = page.getByPlaceholder("SYSTEM_HEALTH_SECRET");
+  const run = page.getByRole("button", { name: "重新检查" });
+  const copy = page.getByRole("button", { name: "复制诊断报告" });
+  await run.click();
+  await expect(secret).toBeFocused();
+  expect(reads).toBe(0);
+  await secret.fill("synthetic-key");
+  await run.click();
+  await expect(copy).toBeEnabled();
+  await copy.click();
+  await secret.fill("synthetic-replacement");
+  await page.evaluate(() => document.dispatchEvent(new Event("resolve-write")));
+  await expect(copy).toBeDisabled();
+  await expect(page.getByText("已复制", { exact: true })).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await expect(secret).toHaveValue("");
+  expect(reads).toBe(1);
+});
+
+test("album recovers from a read failure, navigates by keyboard and only removes an owned photo after confirmation", async ({ page, app }) => {
+  app.album = [1, 2, 3].map(n => ({
+    id: "60000000-0000-4000-8000-00000000000" + n,
+    image_ref: "storage://chat-images/family/" + session.family_id + "/photo" + n + ".png",
+    owner_member_id: n === 3 ? otherMemberId : session.member_id,
+    source_message_id: null, created_at: "2026-10-05T10:00:00Z",
+  }));
+  await page.setViewportSize({ width: 360, height: 568 });
+  await page.goto("/me");
+  app.hold("list_album_items", { status: 503, data: { message: "fixture-unavailable" } }).release();
+  await page.locator("a[href='/album?from=me']").click();
+  await page.getByRole("button", { name: "重试", exact: true }).click();
+  const thumb = page.getByRole("button", { name: /^第 1 张照片/ });
+  await thumb.press("Enter");
+  const panel = page.getByRole("dialog", { name: /^第 / });
+  await expect(panel.locator("img")).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(panel).toContainText("2 / 2");
+  const remove = panel.getByRole("button", { name: "移出相册" });
+  await remove.click();
+  const confirm = page.getByRole("dialog", { name: "移出相册" });
+  await confirm.getByRole("button", { name: "取消" }).click();
+  await expect(panel).toContainText("2 / 2");
+  expect(app.count("remove_album_item")).toBe(0);
+  await remove.click();
+  await confirm.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(panel).toContainText("1 / 1");
+  expect(app.count("remove_album_item")).toBe(1);
+  await expect.poll(() => panel.evaluate(el => el.contains(document.activeElement)), { timeout: 2000 }).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(thumb).toBeFocused();
+  await expect(page.getByRole("link", { name: "返回个人页" })).toHaveAttribute("href", "/me");
+  await page.goto("/album?from=members&member=" + otherMemberId);
+  await thumb.click();
+  await expect(panel.locator("img")).toBeVisible();
+  await expect(remove).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "返回成员页" })).toHaveAttribute("href", "/members");
+});
+
+test("profile shortcut opens a filtered week and returns to the profile at its previous offset", async ({ page, app }) => {
+  await page.setViewportSize({ width: 360, height: 490 });
+  await page.goto("/me");
+  const link = page.getByRole("link", { name: "我的日程", exact: true });
+  await expect(link).toBeVisible();
+  await link.evaluate(el => el.scrollIntoView({ block: "start" }));
+  const previous = await page.evaluate(() => window.scrollY);
+  expect(previous).toBeGreaterThan(50);
+  await link.click();
+  await expect(page.getByRole("button", { name: "我负责", exact: true })).toHaveAttribute("aria-pressed", "true");
+  const query = new URL(page.url()).searchParams;
+  expect(query.get("view")).toBe("week");
+  expect(query.get("assignee")).toBe(session.member_id);
+  await expect.poll(() => app.count("search_schedule_items_for_member")).toBeGreaterThan(0);
+  await page.getByRole("link", { name: "返回个人页" }).click();
+  await expect(link).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(previous, 0);
+});

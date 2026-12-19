@@ -5,6 +5,18 @@ const scheduleUrl = "/schedule?view=day&date=2026-10-05";
 const flushUpdates = (page: Page) => page.evaluate(() =>
   new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
+async function closeDraft(page: Page, discard: boolean) {
+  const panel = page.getByRole("dialog");
+  const prompt = page.waitForEvent("dialog");
+  const clicked = panel.getByRole("button", { name: "取消", exact: true }).click();
+  const dialog = await prompt;
+  await (discard ? dialog.accept() : dialog.dismiss());
+  await clicked;
+  expect(dialog.type()).toBe("confirm");
+  expect(dialog.message()).toBe("未保存的内容将丢失，确定放弃吗？");
+  await expect(panel).toHaveCount(discard ? 0 : 1);
+}
+
 test("realtime refresh preserves comment privacy, draft and an active edit", async ({ page, app }) => {
   await page.goto(`${scheduleUrl}&item=${itemA}`);
   const panel = page.locator('[role="dialog"][aria-modal="true"]');
@@ -47,7 +59,9 @@ test("initial detail response keeps new typing; a closed old detail cannot repla
   await held.finished;
   await flushUpdates(page);
   await expect(panel.getByPlaceholder("写一条记录")).toHaveValue("加载详情期间输入");
-  await panel.getByRole("button", { name: "取消", exact: true }).click();
+  await closeDraft(page, false);
+  await expect(panel.getByPlaceholder("写一条记录")).toHaveValue("加载详情期间输入");
+  await closeDraft(page, true);
 
   const old = app.hold("get_schedule_item_for_member");
   await page.getByText("回归日程 A", { exact: true }).click();
@@ -61,8 +75,7 @@ test("initial detail response keeps new typing; a closed old detail cannot repla
   await flushUpdates(page);
   await expect(panel.getByRole("heading", { name: "回归日程 B", exact: true, level: 2 })).toBeVisible();
   await expect(panel.getByPlaceholder("写一条记录")).toHaveValue("B 的草稿");
-  await panel.getByRole("button", { name: "取消", exact: true }).click();
-  await expect(panel).toHaveCount(0);
+  await closeDraft(page, true);
 });
 
 test("sending an older comment does not clear text typed while it is pending", async ({ page, app }) => {
@@ -89,7 +102,7 @@ test("a comment completed after switching details leaves the current draft untou
   const old = app.hold("create_schedule_context_event");
   await panel.getByRole("button", { name: "发送", exact: true }).click();
   await old.arrived;
-  await panel.getByRole("button", { name: "取消", exact: true }).click();
+  await closeDraft(page, true);
   await page.getByText("回归日程 B", { exact: true }).click();
   await panel.getByPlaceholder("写一条记录").fill("B 的新草稿");
   old.release();

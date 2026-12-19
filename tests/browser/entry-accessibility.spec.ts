@@ -1,0 +1,242 @@
+import type { Page } from "@playwright/test";
+import { expect, test, session } from "./fixtures";
+
+async function startAsGuest(page: Page) {
+  await page.addInitScript(() => {
+    localStorage.setItem("family-chat:browser-fixture-initialized", "1");
+    localStorage.removeItem("family-chat:session");
+  });
+}
+
+test.describe("guest entry", () => {
+  test.beforeEach(({ page }) => startAsGuest(page));
+
+  for (const width of [360, 390, 430]) {
+    test(`guest errors, keyboard choices and invited email guidance at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto("/");
+      for (const url of ["/login", "/forgot-password", "/join"]) {
+        const link = page.locator(`a[href="${url}"]`);
+        await expect(link).toBeVisible();
+        await expect.poll(() => link.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width >= 44 && r.height >= 44 &&
+            el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        })).toBe(true);
+      }
+      await page.goto("/register");
+      await expect(page.getByText(/受邀邮箱/)).toBeVisible();
+      await expect(page.locator('meta[name="viewport"]')).not.toHaveAttribute("content", /maximum-scale|user-scalable=no/);
+      await page.getByRole("link", { name: /已有家庭代码/ }).click();
+      const submit = page.getByRole("button", { name: "加入聊天" });
+      await submit.click();
+      const code = page.locator("#code");
+      await expect(code).toBeFocused();
+      await expect(code).toHaveAccessibleDescription("请填写家庭代码");
+      await code.fill("TESTONLY");
+      await submit.click();
+      const nickname = page.locator("#nickname");
+      await expect(nickname).toBeFocused();
+      await expect(nickname).toHaveAccessibleDescription("请填写昵称");
+      await nickname.fill("合成家人");
+      await submit.click();
+      const first = page.getByRole("radio", { name: "爸爸" });
+      await expect(first).toBeFocused();
+      await expect(page.getByRole("radiogroup")).toHaveAccessibleDescription("请选择正确的角色");
+      await page.keyboard.press("ArrowRight");
+      await expect(page.getByRole("radio", { name: "妈妈" })).toBeChecked();
+      await expect(page.locator("form").getByRole("alert")).toHaveCount(0);
+      await expect(page.getByRole("radiogroup")).toHaveAttribute("aria-invalid", "false");
+      await page.keyboard.press("Tab");
+      await expect(submit).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("ArrowLeft");
+      await expect(first).toBeChecked();
+      await page.getByRole("button", { name: /找回代码/ }).click();
+      await page.getByRole("button", { name: "发送代码" }).click();
+      await expect(page.locator("#recover-email")).toBeFocused();
+      await expect(page.locator("#recover-email")).toHaveAccessibleDescription(/请输入创建家庭/);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    });
+  }
+});
+
+test("reduced motion keeps the confirmation dialog visible and restores focus", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/members");
+  const remove = page.getByRole("button", { name: "移除", exact: true });
+  await remove.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveCSS("animation-name", "none");
+  await page.keyboard.press("Escape");
+  await expect(remove).toBeFocused();
+});
+
+test("guest keyboard flow respects IME and hides a revealed password on pagehide", async ({ page }) => {
+  await startAsGuest(page);
+  for (const path of ["/login", "/register"]) {
+    await page.goto(path);
+    const email = page.locator("#email");
+    const password = page.locator("#password");
+    await email.fill("synthetic@example.invalid");
+    await email.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+    await email.dispatchEvent("keydown", { key: "Enter", keyCode: 229 });
+    await expect(email).toBeFocused();
+    await email.press("Enter");
+    await expect(password).toBeFocused();
+    await password.fill("synthetic-input");
+    await page.locator('button[aria-controls="password"]').click();
+    await expect(password).toHaveAttribute("type", "text");
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await expect(password).toHaveAttribute("type", "password");
+    if (path === "/register") {
+      await password.press("Enter");
+      await expect(page.locator("#confirm-password")).toBeFocused();
+    }
+  }
+});
+
+test("pasting a family code normalizes full-width characters and rejects overlong text without truncation", async ({ page }) => {
+  await startAsGuest(page);
+  await page.goto("/join");
+  const code = page.locator("#code");
+  await code.focus();
+  const paste = (text: string) => code.evaluate((node, value) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", value);
+    node.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, text);
+  await paste("TESTONLY12345");
+  await expect(code).toHaveValue("");
+  await expect(code).toHaveAccessibleDescription(/最多 12 位/);
+  await paste("  ｔｅｓｔonly  ");
+  await expect(code).toHaveValue("TESTONLY");
+  expect(await code.evaluate((el: HTMLInputElement) => el.validity.valid)).toBe(true);
+  await code.press("Enter");
+  await expect(page.locator("#nickname")).toBeFocused();
+});
+
+test("duplicate registration offers recovery, invalid reset links recover and protected setup requires login", async ({ page }) => {
+  await startAsGuest(page);
+  let submissions = 0;
+  await page.route("http://127.0.0.1:3101/api/auth/register", async route => {
+    submissions++;
+    await route.fulfill({ status: 409, json: { error: "email_registered" } });
+  });
+  await page.goto("/register");
+  await page.locator("#email").fill("new@example.invalid");
+  await page.locator("#password").fill("Synthetic-2026");
+  await page.locator("#confirm-password").fill("different");
+  await page.locator("form button[type=submit]").click();
+  await expect(page.locator("#confirm-password")).toBeFocused();
+  await expect(page.getByRole("alert").filter({ hasText: "两次密码必须一致" })).toBeVisible();
+  expect(submissions).toBe(0);
+  await page.locator("#confirm-password").fill("Synthetic-2026");
+  await page.locator("form").evaluate((form: HTMLFormElement) => { form.requestSubmit(); form.requestSubmit(); });
+  await expect(page.locator("form").getByRole("alert")).toContainText("这个邮箱已经注册");
+  expect(submissions).toBe(1);
+  await expect(page.locator("form a[href='/login']")).toBeVisible();
+  await page.locator("form a[href='/forgot-password']").click();
+  await expect(page.locator("#email")).toBeEditable();
+  await page.goto("/reset-password");
+  await expect(page.locator("input[type=password]")).toHaveCount(0);
+  await page.locator("a[href='/forgot-password']").click();
+  await expect(page).toHaveURL(/\/forgot-password$/);
+  for (const path of ["/create-family", "/verify-family-code"]) {
+    await page.goto(path);
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.locator("#email")).toBeEditable();
+  }
+});
+
+test("invalid family code and duplicate identity recover before joining exactly once as a member", async ({ page, app }) => {
+  await startAsGuest(page);
+  app.activeSession = { ...session, is_admin: false };
+  await page.goto("/join");
+  const submit = page.getByRole("button", { name: "加入聊天", exact: true });
+  const nickname = page.locator("#nickname");
+  await page.locator("#code").fill("BADCODE");
+  await nickname.fill("合成重名");
+  await page.getByRole("radio", { name: "爸爸" }).check();
+  await submit.click();
+  await expect(page.getByText("家庭代码不正确", { exact: true })).toBeVisible();
+  expect(app.count("join_family")).toBe(0);
+  await page.locator("#code").fill(session.family_code);
+  app.hold("resolve_join_family_state", { data: [{ status: "rejoin_required" }] }).release();
+  await submit.click();
+  await expect(page.locator('a[href="/login?next=owner-rejoin"]')).toBeVisible();
+  await expect(page.getByRole("radiogroup")).toHaveCount(0);
+  expect(app.count("join_family")).toBe(0);
+  await page.getByRole("button", { name: "改用其他昵称" }).click();
+  await expect(nickname).toBeFocused();
+  await nickname.fill(session.nickname);
+  const joined = page.waitForRequest(r => r.url().endsWith("/join_family") && r.method() === "POST");
+  await submit.evaluate((el: HTMLButtonElement) => { el.click(); el.click(); });
+  expect((await joined).postDataJSON()).toMatchObject({
+    p_family_code: session.family_code, p_nickname: session.nickname, p_role: "father",
+  });
+  await expect(page.getByRole("log")).toBeVisible();
+  expect(app.count("join_family")).toBe(1);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("family-chat:session")!).is_admin)).toBe(false);
+});
+
+test("verified guest retries the eligibility read, then creates the household once with valid keyboard fields", async ({ page }) => {
+  await startAsGuest(page);
+  // Simulate only the guest's existing synthetic account. No real email or token is used.
+  await page.addInitScript(() => {
+    localStorage.setItem("family-chat:auth", JSON.stringify({
+      access_token: "synthetic-guest", refresh_token: "synthetic-refresh",
+      expires_at: Math.floor(Date.now() / 1000) + 3600,
+      user: { id: "80000000-0000-4000-8000-000000000001", email: "fixture@example.invalid" },
+    }));
+  });
+  let verified = false;
+  let unavailable = true;
+  let creations = 0;
+  const base = "http://127.0.0.1:3101/api/auth/";
+  await page.route(base + "family-code", async route => {
+    if (verified && unavailable) {
+      await route.fulfill({ status: 503, json: { error: "unavailable" } });
+    } else {
+      await route.fulfill({ json: { status: verified ? "verified" : "pending" } });
+    }
+  });
+  await page.route(base + "verify-family-code", async route => {
+    verified = route.request().postDataJSON().familyCode === session.family_code;
+    await route.fulfill({ status: verified ? 200 : 400, json: verified ? {} : { error: "invalid_family_code" } });
+  });
+  await page.route(base + "create-family", async route => {
+    creations++;
+    await route.fulfill({ json: { session } });
+  });
+  await page.goto("/verify-family-code");
+  const code = page.locator("#family-code");
+  await code.fill("badcode");
+  await code.press("Enter");
+  await expect(page.locator("form").getByRole("alert")).toContainText("家庭代码不正确");
+  await code.fill(session.family_code);
+  await code.press("Enter");
+  await expect(page).toHaveURL(/\/create-family$/);
+  const retry = page.getByRole("button", { name: "重试", exact: true });
+  await expect(retry).toBeVisible();
+  await expect(code).toBeHidden();
+  expect(creations).toBe(0);
+  unavailable = false;
+  await retry.click();
+  await code.fill(session.family_code);
+  await code.press("Enter");
+  await expect(page.locator("#family-name")).toBeFocused();
+  await page.locator("#family-name").fill(session.family_name);
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#nickname")).toBeFocused();
+  await page.locator("#nickname").fill(session.nickname);
+  await page.getByRole("radio", { name: "爸爸" }).check();
+  const created = page.waitForRequest(r => r.url() === base + "create-family");
+  await page.locator("form").evaluate((form: HTMLFormElement) => { form.requestSubmit(); form.requestSubmit(); });
+  expect((await created).postDataJSON()).toMatchObject({
+    familyName: session.family_name, nickname: session.nickname, role: session.role, familyCode: session.family_code,
+  });
+  await expect(page.getByRole("log")).toBeVisible();
+  expect(creations).toBe(1);
+});

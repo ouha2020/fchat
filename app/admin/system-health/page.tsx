@@ -1,6 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import Link from "next/link";
+import { createLatestRequestGate } from "@/lib/latestRequest";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLanguage } from "@/components/LanguageProvider";
 
 import type { HealthCheck, HealthReport, HealthStatus } from "@/lib/admin/systemHealth";
 
@@ -12,25 +15,55 @@ const STATUS_CLASS: Record<HealthStatus, string> = {
 };
 
 const STATUS_LABEL: Record<HealthStatus, string> = {
-  pass: "通过",
-  fail: "缺失",
-  warn: "警告",
-  info: "信息",
+  pass: "healthPass",
+  fail: "healthFail",
+  warn: "healthWarn",
+  info: "healthInfo",
 };
 
 export default function SystemHealthPage() {
+  const { language, t } = useLanguage();
+  const request = useRef<AbortController | null>(null);
+  const copyRequests = useRef(createLatestRequestGate());
+  const clipboardBusy = useRef(false);
+  const copiedTimer = useRef<number | null>(null);
+  const secretInput = useRef<HTMLInputElement>(null);
+  const [copyError, setCopyError] = useState(false);
   const [secret, setSecret] = useState("");
   const [report, setReport] = useState<HealthReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  useEffect(() => {
+    const copies = copyRequests.current;
+    const clearPage = () => {
+      request.current?.abort();
+      copies.invalidate();
+      request.current = null;
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+      setSecret("");
+      setReport(null);
+      setLoading(false);
+      setError(null);
+      setCopied(false);
+      setCopyError(false);
+    };
+    window.addEventListener("pagehide", clearPage);
+    return () => {
+      request.current?.abort();
+      copies.invalidate();
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+      window.removeEventListener("pagehide", clearPage);
+    };
+  }, []);
+
   const headline = useMemo(() => {
-    if (!report) return "等待检查";
-    if (report.summary.failed > 0) return "有关键缺失";
-    if (report.summary.warnings > 0) return "有警告";
-    return "数据库状态正常";
-  }, [report]);
+    if (!report) return t("healthWaiting");
+    if (report.summary.failed > 0) return t("healthFailure");
+    if (report.summary.warnings > 0) return t("healthWarning");
+    return t("healthOK");
+  }, [report, t]);
 
   const checkSections = useMemo(() => {
     if (!report) return [];
@@ -38,139 +71,178 @@ export default function SystemHealthPage() {
       group.checks.map((check) => ({ ...check, groupLabel: group.label })),
     );
     return [
-      { id: "fail", title: "关键缺失", checks: rows.filter((check) => check.status === "fail") },
-      { id: "warn", title: "警告", checks: rows.filter((check) => check.status === "warn") },
-      { id: "pass", title: "通过", checks: rows.filter((check) => check.status === "pass") },
-      { id: "info", title: "信息", checks: rows.filter((check) => check.status === "info") },
+      { id: "fail", title: t("healthMissing"), checks: rows.filter((check) => check.status === "fail") },
+      { id: "warn", title: t("healthWarn"), checks: rows.filter((check) => check.status === "warn") },
+      { id: "pass", title: t("healthPass"), checks: rows.filter((check) => check.status === "pass") },
+      { id: "info", title: t("healthInfo"), checks: rows.filter((check) => check.status === "info") },
     ].filter((section) => section.checks.length > 0);
-  }, [report]);
+  }, [report, t]);
 
   async function runCheck() {
+    if (request.current) return;
     const clean = secret.trim();
     if (!clean) {
-      setError("请输入平台维护密钥。");
+      setError(t("healthRequired"));
+      secretInput.current?.focus();
       return;
     }
+    const controller = new AbortController();
+    request.current = controller;
+    copyRequests.current.invalidate();
     setLoading(true);
+    setReport(null);
+    setCopyError(false);
     setError(null);
     setCopied(false);
     try {
       const res = await fetch("/api/admin/system-health", {
         headers: { Authorization: `Bearer ${clean}` },
         cache: "no-store",
+        signal: controller.signal,
       });
       const payload = (await res.json().catch(() => null)) as
         | HealthReport
         | { message?: string; error?: string }
         | null;
-      if (!res.ok) {
+      if (controller.signal.aborted) return;
+      if (!res.ok || !payload || !("groups" in payload) || !Array.isArray(payload.groups) || !payload.summary) {
         throw new Error(
           payload && "message" in payload && payload.message
             ? payload.message
-            : "健康检查失败",
+            : t("healthFailed"),
         );
       }
-      setReport(payload as HealthReport);
+      setReport(payload);
     } catch (err) {
+      if (controller.signal.aborted) return;
       setReport(null);
-      setError(err instanceof Error ? err.message : "健康检查失败");
+      setError(err instanceof Error ? err.message : t("healthFailed"));
     } finally {
-      setLoading(false);
+      if (request.current === controller) {
+        request.current = null;
+        setLoading(false);
+      }
     }
   }
 
   async function copyReport() {
-    if (!report) return;
-    const text = JSON.stringify(report, null, 2);
-    await navigator.clipboard.writeText(text);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1600);
+    if (!report || clipboardBusy.current) return;
+    clipboardBusy.current = true;
+    const current = copyRequests.current.begin();
+    setCopyError(false);
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+      if (!current()) return;
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+      setCopied(true);
+      copiedTimer.current = window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      if (current()) setCopyError(true);
+    } finally {
+      clipboardBusy.current = false;
+    }
   }
 
   return (
-    <main className="app-page">
+    <main className="app-page gap-3">
+      <Link className="back-link self-start" href="/">{t("authBackHome")}</Link>
       <header className="app-header">
         <div>
-          <p className="text-sm font-semibold text-brand-600">平台管理后台</p>
-          <h1 className="page-title">数据库健康检查</h1>
+          <p className="text-sm font-semibold text-brand-600">{t("healthAdmin")}</p>
+          <h1 className="page-title">{t("healthCheck")}</h1>
           <p className="page-subtitle">
-            对账代码库要求和 Supabase 生产库的表、字段、RPC、Realtime、Storage 与 migration。
+            {t("healthIntro")}
           </p>
         </div>
       </header>
 
-      <section className="section-card space-y-3">
+      <form className="section-card space-y-3" aria-busy={loading} onSubmit={(e) => { e.preventDefault(); void runCheck(); }}>
         <label>
-          <span className="label">平台维护密钥</span>
+          <span className="label">{t("healthSecret")}</span>
           <input
             className="field"
             type="password"
+            ref={secretInput}
+            disabled={loading}
+            aria-required="true"
+            aria-invalid={!!error && !secret.trim()}
+            aria-describedby={error ? "health-error" : undefined}
+            enterKeyHint="go"
+            spellCheck={false}
+            autoCapitalize="none"
             value={secret}
             placeholder="SYSTEM_HEALTH_SECRET"
             autoComplete="off"
             onChange={(event) => {
+              copyRequests.current.invalidate();
               setSecret(event.target.value);
+              setReport(null);
+              setCopied(false);
+              setCopyError(false);
               if (error) setError(null);
             }}
           />
         </label>
         <div className="flex flex-col gap-2 sm:flex-row">
-          <button className="btn-primary flex-1" disabled={loading} onClick={runCheck}>
-            {loading ? "检查中..." : "重新检查"}
+          <button className="btn-primary flex-1" disabled={loading} type="submit">
+            {loading ? t("healthRunning") : t("healthRun")}
           </button>
           <button
             className="btn-ghost flex-1"
             type="button"
-            disabled={!report}
+            disabled={loading || !report || copied}
             onClick={copyReport}
           >
-            {copied ? "已复制" : "复制诊断报告"}
+            {copied ? t("healthCopied") : t("healthCopy")}
           </button>
         </div>
-        {error ? <p className="error-note">{error}</p> : null}
-      </section>
+        {error && <p id="health-error" role="alert" className="error-note">{error}</p>}
+        {copyError && <p role="alert" className="error-note">{t("settingsCopyFailed")}</p>}
+      </form>
 
       {report ? (
         <>
           <section className="section-card">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <p className="text-sm text-slate-500">总体状态</p>
-                <h2 className="text-2xl font-bold text-slate-950">{headline}</h2>
+                <p className="text-sm text-slate-500">{t("healthOverall")}</p>
+                <h2 className="text-xl font-bold text-slate-950" role="status">{headline}</h2>
                 <p className="mt-1 text-sm text-slate-500">
-                  检查时间：{new Date(report.checkedAt).toLocaleString()}
+                  {t("healthTime")} {new Date(report.checkedAt).toLocaleString(language)}
                 </p>
               </div>
               <div className="grid grid-cols-4 gap-2 text-center text-sm">
-                <SummaryPill label="通过" value={report.summary.passed} tone="pass" />
-                <SummaryPill label="缺失" value={report.summary.failed} tone="fail" />
-                <SummaryPill label="警告" value={report.summary.warnings} tone="warn" />
-                <SummaryPill label="信息" value={report.summary.info} tone="info" />
+                <SummaryPill label={t("healthPass")} value={report.summary.passed} tone="pass" />
+                <SummaryPill label={t("healthFail")} value={report.summary.failed} tone="fail" />
+                <SummaryPill label={t("healthWarn")} value={report.summary.warnings} tone="warn" />
+                <SummaryPill label={t("healthInfo")} value={report.summary.info} tone="info" />
               </div>
             </div>
           </section>
 
           <div className="space-y-4">
             {checkSections.map((section) => (
-              <section key={section.id} className="section-card">
-                <div className="mb-3 flex items-center justify-between gap-3">
-                  <h2 className="text-lg font-bold text-slate-950">{section.title}</h2>
-                  <span className="text-sm text-slate-500">{section.checks.length} 项</span>
-                </div>
+              <details key={section.id} open={section.id === "fail" || section.id === "warn"} className="section-card">
+                <summary className="min-h-11 cursor-pointer py-2 text-base font-bold text-ink">
+                  {section.title}
+                  <span className="ml-2 text-sm font-medium tabular-nums text-slate-600">{section.checks.length}</span>
+                </summary>
                 <div className="divide-y divide-slate-100">
                   {section.checks.map((check) => (
                     <HealthCheckRow key={check.id} check={check} />
                   ))}
                 </div>
-              </section>
+              </details>
             ))}
           </div>
         </>
+      ) : loading ? (
+        <p role="status" className="status-note">{t("healthRunning")}</p>
       ) : (
         <section className="empty-state">
-          <h2 className="text-lg font-bold text-slate-900">还没有检查结果</h2>
+          <h2 className="text-lg font-bold text-slate-900">{t("healthEmpty")}</h2>
           <p className="mt-2 text-sm text-slate-500">
-            输入平台维护密钥后运行检查。页面不会显示消息正文、token、hash、家庭代码或 Push endpoint。
+            输入{t("healthSecret")} 后运行检查。页面不会显示消息正文、token、hash、家庭代码或 Push endpoint。
           </p>
         </section>
       )}
@@ -183,6 +255,7 @@ function HealthCheckRow({
 }: {
   check: HealthCheck & { groupLabel?: string };
 }) {
+  const { t } = useLanguage();
   return (
     <article className="py-3 first:pt-0 last:pb-0">
       <div className="flex items-start justify-between gap-3">
@@ -205,9 +278,9 @@ function HealthCheckRow({
       </div>
       {check.impact || check.suggestedFix ? (
         <div className="mt-2 rounded-2xl bg-slate-50 p-3 text-sm text-slate-600">
-          {check.impact ? <p className="break-words">影响：{check.impact}</p> : null}
+          {check.impact ? <p className="break-words">{t("healthImpact")} · {check.impact}</p> : null}
           {check.suggestedFix ? (
-            <p className="mt-1 break-words">建议：{check.suggestedFix}</p>
+            <p className="mt-1 break-words">{t("healthSuggestion")} · {check.suggestedFix}</p>
           ) : null}
           {check.migrationName ? (
             <p className="mt-1 break-all font-mono text-xs text-slate-400">
@@ -238,9 +311,10 @@ function SummaryPill({
 }
 
 function StatusBadge({ status }: { status: HealthStatus }) {
+  const { t } = useLanguage();
   return (
     <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${STATUS_CLASS[status]}`}>
-      {STATUS_LABEL[status]}
+      {t(STATUS_LABEL[status])}
     </span>
   );
 }

@@ -55,10 +55,10 @@ export default function ImportantNoticeBar({
   const latestPreview = latest ? buildPreview(latest.message, t).text : "";
 
   return (
-    <section className="border-b border-white/70 bg-[#fffaf0]/80 px-3 py-1.5 shadow-[0_8px_18px_rgba(120,80,20,0.05)] backdrop-blur-xl sm:px-5">
+    <section className="shrink-0 border-b border-amber-100 bg-amber-50 px-2 py-0.5 sm:px-5">
       <button
         type="button"
-        className="native-press flex min-h-10 w-full items-start justify-between gap-2 overflow-hidden rounded-2xl px-2 py-1 text-left text-[13px] leading-4 text-amber-800 transition hover:bg-white/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
+        className="native-press flex min-h-11 w-full items-center justify-between gap-2 overflow-hidden rounded-2xl px-2 py-1 text-left text-[13px] leading-4 text-amber-800 transition hover:bg-white/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
         aria-expanded={expanded}
         aria-controls={listId}
         aria-label={`${expanded ? t("importantCollapse") : t("importantExpand")} ${t(
@@ -87,7 +87,7 @@ export default function ImportantNoticeBar({
         <div
           id={listId}
           role="list"
-          className="native-scroll mt-2 max-h-[32dvh] space-y-1 overflow-y-auto pr-1"
+          className="native-scroll mt-1 max-h-[min(30dvh,calc(var(--chat-viewport-height,100dvh)*0.26))] space-y-1 overflow-y-auto pr-1"
         >
           {notifications.map((notification) => {
             const message = notification.message;
@@ -106,9 +106,12 @@ export default function ImportantNoticeBar({
               >
                 <button
                   type="button"
-                  className="native-press flex min-h-10 min-w-0 flex-1 items-start gap-2 rounded-xl px-1 py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
+                  className="native-press flex min-h-11 min-w-0 flex-1 items-start gap-2 rounded-xl px-1 py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
                   title={`${sender?.nickname ?? t("importantSystemSender")} / ${preview.text}`}
-                  onClick={() => onSelect(notification)}
+                  onClick={() => {
+                    setExpanded(false);
+                    onSelect(notification);
+                  }}
                 >
                   <PreviewIcon
                     session={session}
@@ -120,7 +123,7 @@ export default function ImportantNoticeBar({
                       <span className="truncate text-xs font-semibold text-slate-700">
                         {sender?.nickname ?? t("importantSystemSender")}
                       </span>
-                      <span className="shrink-0 text-[11px] text-slate-400">
+                      <span className="shrink-0 text-xs text-slate-600">
                         {formatTime(notification.created_at, language)}
                       </span>
                     </span>
@@ -132,7 +135,7 @@ export default function ImportantNoticeBar({
                 </button>
                 <button
                   type="button"
-                  className="native-press flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-rose-50 hover:text-rose-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
+                  className="native-press flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-400 transition hover:bg-rose-50 hover:text-rose-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-200"
                   aria-label={t("importantRemove")}
                   title={t("importantRemove")}
                   onClick={() => onRemove(notification)}

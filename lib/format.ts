@@ -37,3 +37,30 @@ export function formatRelative(iso: string, language: Language = "zh"): string {
   if (days < 7) return translate(language, "timeDaysAgo", { count: days });
   return formatTime(iso, language);
 }
+
+// Timeline cells share a small, bounded set of locale/format combinations.
+const calendarPatterns = {
+  time: { hour: "2-digit", minute: "2-digit" },
+  day: { month: "numeric", day: "numeric" },
+  shortDate: { month: "2-digit", day: "2-digit" },
+  dayTitle: { weekday: "short", month: "numeric", day: "numeric" },
+  weekday: { weekday: "short" },
+  month: { year: "numeric", month: "2-digit" },
+  fullDate: { year: "numeric", month: "2-digit", day: "2-digit" },
+  chatDay: { year: "numeric", month: "short", day: "numeric", weekday: "short" },
+} satisfies Record<string, Intl.DateTimeFormatOptions>;
+
+const calendarFormats = new Map<string, Intl.DateTimeFormat>();
+
+export function calendarLabel(value: string | Date, language: string, pattern: keyof typeof calendarPatterns) {
+  const date = typeof value === "string" ? new Date(value) : value;
+  if (!Number.isFinite(date.getTime())) return "—";
+  const locale = language === "ja" ? "ja-JP" : language === "en" ? "en-US" : "zh-CN";
+  const key = locale + "/" + pattern;
+  let formatter = calendarFormats.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, calendarPatterns[pattern]);
+    calendarFormats.set(key, formatter);
+  }
+  return formatter.format(date);
+}

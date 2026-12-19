@@ -1,7 +1,9 @@
 "use client";
 
 import { memo, useCallback, useMemo, type MutableRefObject } from "react";
+import { calendarLabel } from "@/lib/format";
 import ChatMessage, { type ChatMessageProps } from "@/components/ChatMessage";
+import { useLanguage } from "@/components/LanguageProvider";
 import ChatMessageViewport from "@/components/ChatMessageViewport";
 
 export type ChatMessageActions = Pick<ChatMessageProps,
@@ -14,13 +16,26 @@ type Props = Omit<ChatMessageProps, keyof ChatMessageActions | "mediaActive"> & 
   actionsRef: MutableRefObject<ChatMessageActions>;
   messageNodes: MutableRefObject<Map<string, HTMLDivElement>>;
   canOpenActions: boolean;
+  previous?: ChatMessageProps["message"];
 };
 
 /** Memoize a row's data while event handlers always use the latest committed page state. */
 const ChatMessageRow = memo(function ChatMessageRow({
-  actionsRef, messageNodes, canOpenActions, ...props
+  actionsRef, messageNodes, canOpenActions, previous, ...props
 }: Props) {
-  const id = props.message.id;
+  const { language } = useLanguage();
+  const { message } = props;
+  const { id } = message;
+  const date = new Date(message.created_at);
+  const priorDate = previous && new Date(previous.created_at);
+  const startsDay = date.toDateString() !== priorDate?.toDateString();
+  const interval = priorDate ? date.getTime() - priorDate.getTime() : Infinity;
+  // Never visually merge audiences or cross a recall, system event or day boundary.
+  const continuation = !startsDay && interval >= 0 && interval <= 5 * 60_000 &&
+    !!message.sender_member_id && previous?.sender_member_id === message.sender_member_id &&
+    message.message_type === "text" && previous.message_type === "text" &&
+    !message.recipient_member_id && !previous.recipient_member_id &&
+    !message.deleted_at && !previous.deleted_at && !message.effect_id && !previous.effect_id;
   const registerNode = useCallback((node: HTMLDivElement | null) => {
     if (node) messageNodes.current.set(id, node);
     else messageNodes.current.delete(id);
@@ -38,18 +53,30 @@ const ChatMessageRow = memo(function ChatMessageRow({
   }), [actionsRef]);
 
   return (
-    <ChatMessageViewport
-      registerNode={registerNode}
-      messageId={id}
-      forceActive={props.highlighted || Boolean(props.message.upload_status)}
-    >
-      {(mediaActive) => (
-        <ChatMessage {...props} {...actions}
-          mediaActive={mediaActive}
-          onRequestActions={canOpenActions ? actions.onRequestActions : undefined}
-        />
+    <>
+      {startsDay && (
+        <div className="flex items-center justify-center gap-3 py-0.5 text-xs font-medium text-slate-600">
+          <span className="h-px w-8 bg-stone-300" />
+          <time dateTime={message.created_at}>
+            {calendarLabel(date, language, "chatDay")}
+          </time>
+          <span className="h-px w-8 bg-stone-300" />
+        </div>
       )}
-    </ChatMessageViewport>
+      <ChatMessageViewport
+        registerNode={registerNode}
+        messageId={id}
+        forceActive={props.highlighted || Boolean(message.upload_status)}
+      >
+        {(mediaActive) => (
+          <ChatMessage {...props} {...actions}
+            continuation={continuation}
+            mediaActive={mediaActive}
+            onRequestActions={canOpenActions ? actions.onRequestActions : undefined}
+          />
+        )}
+      </ChatMessageViewport>
+    </>
   );
 });
 

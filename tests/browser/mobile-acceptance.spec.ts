@@ -36,12 +36,16 @@ test("settings returns to profile only for the known source and always offers ch
   await page.getByRole("link", { name: "设置", exact: true }).click();
   const header = page.locator("header");
   await expect(header.getByRole("link", { name: "聊天", exact: true })).toHaveAttribute("href", "/chat");
+  await expect(page.locator('a[href="/me"]')).toHaveCount(1);
+  await expect(page.locator('a[href="/members"]')).toHaveCount(1);
   await header.getByRole("link", { name: "返回个人页" }).click();
   await expect(page).toHaveURL(/\/me$/);
   for (const suffix of ["?from=other&from=me", "?from=%2Fadmin", ""]) {
     await page.goto("/settings" + suffix);
     await expect(header.getByRole("link", { name: /返回聊天/ })).toHaveAttribute("href", "/chat");
     await expect(header.getByRole("link")).toHaveCount(1);
+    await expect(page.locator('a[href="/me"]')).toHaveCount(1);
+    await expect(page.locator('a[href="/members"]')).toHaveCount(1);
   }
   await header.getByRole("link").click();
   await expect(page).toHaveURL(/\/chat$/);
@@ -145,7 +149,7 @@ for (const [width, language] of [[360, "ja"], [390, "en"], [430, "zh"]] as const
     await expect(page.locator("html")).toHaveAttribute("lang", language === "zh" ? "zh-CN" : language);
     await expect(page.getByRole("log").locator("[data-message-id]")).toHaveCount(8);
     await draft.fill("家庭草稿とEnglish\n".repeat(9));
-    const controls = page.locator("header a, header button, .native-input-bar button, .native-input-bar textarea");
+    const controls = page.locator("header button, .chat-dock > *, .native-input-bar button, .native-input-bar textarea");
     for (const size of [{ width, height: 780 }, { width, height: 490 }, { width: 844, height: width }]) {
       await page.setViewportSize(size);
       await expect.poll(() => controls.evaluateAll((nodes) => nodes.flatMap(el => {
@@ -159,7 +163,7 @@ for (const [width, language] of [[360, "ja"], [390, "en"], [430, "zh"]] as const
         expect(await element.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       }
     }
-    await page.locator("header button").first().click();
+    await page.locator(".chat-search-trigger").click();
     const search = page.getByRole("search");
     await expect(search.getByRole("searchbox")).toBeInViewport({ ratio: 1 });
     expect(await search.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);

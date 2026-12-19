@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LocalSession } from "@/lib/authLocal";
-import { checkPushSubscriptionHealth, fetchPushDiagnostics, unsubscribePush } from "@/lib/pushNotificationService";
+import { summarizePushEndpoint } from "@/lib/pushEndpointServer";
+import {
+  checkPushSubscriptionHealth, currentPushEndpoint, DEFAULT_PUSH_PREFERENCES,
+  fetchPushDiagnostics, isPushReady, savePushPreferences, subscribeToPush, unsubscribePush,
+} from "@/lib/pushNotificationService";
 import { installLocalSession } from "@/tests/helpers/localSession";
 
 const session: LocalSession = {
@@ -19,7 +23,36 @@ let local: ReturnType<typeof installLocalSession>;
 beforeEach(() => { local = installLocalSession(session); });
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
+
+function androidPush(expirationTime: number | null = null) {
+  const endpoint = "https://push.example.test/current";
+  const unsubscribe = vi.fn().mockResolvedValue(true);
+  const old = { endpoint, expirationTime, unsubscribe, toJSON: () => ({ endpoint }) };
+  const fresh = { endpoint: endpoint + "-renewed", expirationTime: null, toJSON: () => ({ endpoint: endpoint + "-renewed" }) };
+  const pushManager = {
+    getSubscription: vi.fn().mockResolvedValue(old),
+    subscribe: vi.fn().mockResolvedValue(fresh),
+  };
+  vi.stubEnv("NEXT_PUBLIC_VAPID_PUBLIC_KEY", "AQID");
+  vi.stubGlobal("Notification", { permission: "granted", requestPermission: async () => "granted" });
+  Object.assign(window, { matchMedia: () => ({ matches: false }), PushManager: class {}, atob });
+  vi.stubGlobal("navigator", {
+    userAgent: "Mozilla/5.0 (Linux; Android 15)",
+    serviceWorker: { getRegistration: async () => ({ pushManager }) },
+  });
+  const disabled = {
+    ...summarizePushEndpoint(endpoint), enabled: false, messages_enabled: true,
+    disabled_at: "2026-01-01T00:00:00Z", disabled_reason: "gone",
+  };
+  const fetcher = vi.fn<(url: string, options: RequestInit) => Promise<Response>>(async url =>
+    url === "/api/push/diagnostics"
+      ? Response.json({ ok: true, subscriptions: [disabled] })
+      : Response.json({ ok: true }));
+  vi.stubGlobal("fetch", fetcher);
+  return { old, fresh, pushManager, fetcher, disabled, unsubscribe };
+}
 
 describe("push subscription health", () => {
   it("keeps diagnostics credentials out of the URL and disables HTTP caching", async () => {
@@ -32,37 +65,113 @@ describe("push subscription health", () => {
       method: "POST", cache: "no-store", body: JSON.stringify({ memberId: session.member_id, memberToken: session.member_token }),
     }));
   });
-  it("retries immediately when saving the subscription fails", async () => {
-    const subscription = {
-      endpoint: "https://fcm.googleapis.com/fcm/send/current-endpoint",
-      expirationTime: null,
-      toJSON: () => ({
-        endpoint: "https://fcm.googleapis.com/fcm/send/current-endpoint",
-        keys: { p256dh: "p256dh-value", auth: "auth-value" },
-      }),
-    } as unknown as PushSubscription;
-    const registration = {
-      pushManager: {
-        getSubscription: vi.fn().mockResolvedValue(subscription),
-      },
-    } as unknown as ServiceWorkerRegistration;
-    const fetchMock = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("offline"))
-      .mockResolvedValueOnce({ ok: true });
+  it.each(["gone", "user_unsubscribed"])("does not reactivate a %s endpoint on resume", async reason => {
+    const { disabled, fetcher, pushManager, unsubscribe } = androidPush();
+    disabled.disabled_reason = reason;
+    savePushPreferences(session, DEFAULT_PUSH_PREFERENCES);
+    await checkPushSubscriptionHealth(session, { force: true });
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(["/api/push/diagnostics"]);
+    expect(pushManager.subscribe).not.toHaveBeenCalled();
+    expect(unsubscribe).not.toHaveBeenCalled();
+  });
 
-    vi.stubGlobal("navigator", {
-      userAgent: "Mozilla/5.0 (Linux; Android 15)",
-      maxTouchPoints: 5,
-      serviceWorker: {
-        getRegistration: vi.fn().mockResolvedValue(registration),
-      },
+  it.each([null, 1])("replaces a gone or expired subscription on explicit enable (%s)", async expiry => {
+    const { fresh, fetcher, pushManager, unsubscribe } = androidPush(expiry);
+    await subscribeToPush(session, DEFAULT_PUSH_PREFERENCES);
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(pushManager.subscribe).toHaveBeenCalledOnce();
+    const saves = fetcher.mock.calls.filter(([url]) => url === "/api/push/subscribe");
+    expect(saves).toHaveLength(1);
+    expect(JSON.parse(String(saves[0][1].body)).subscription.endpoint).toBe(fresh.endpoint);
+  });
+
+  it("reports failed diagnostics instead of pretending the server has no subscriptions", async () => {
+    const { fetcher } = androidPush();
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(fetchPushDiagnostics(session)).rejects.toThrow();
+  });
+
+  it("does not disable other devices when the local subscription disappears", async () => {
+    const { fetcher, pushManager } = androidPush();
+    pushManager.getSubscription.mockResolvedValueOnce(null);
+    await unsubscribePush(session);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("only reports a matching, enabled, unexpired subscription with permission as ready", async () => {
+    const { disabled, fetcher } = androidPush();
+    const active = { ...disabled, enabled: true, disabled_at: null, disabled_reason: null };
+    const other = { ...active, endpointFingerprint: "other", last_notified_at: "2026-01-02T00:00:00Z" };
+    fetcher.mockResolvedValueOnce(Response.json({ ok: true, subscriptions: [other, disabled] }));
+    const diagnostics = await fetchPushDiagnostics(session);
+    expect(currentPushEndpoint(diagnostics)).toEqual(disabled);
+    expect(isPushReady(diagnostics)).toBe(false);
+    const ready = { ...diagnostics, serverSubscriptions: [{ ...diagnostics.serverSubscriptions[1], ...active }] };
+    expect(isPushReady(ready)).toBe(true);
+    expect(isPushReady({ ...ready, permission: "denied" })).toBe(false);
+    expect(isPushReady({ ...ready, subscriptionExpiration: 1 })).toBe(false);
+    expect(isPushReady({ ...ready, serverSubscriptions: [{ ...ready.serverSubscriptions[0], messages_enabled: false }] })).toBe(false);
+  });
+
+  it("never reuses the rejected endpoint if the browser cannot replace it", async () => {
+    const { old, fetcher, pushManager } = androidPush();
+    pushManager.subscribe.mockResolvedValueOnce(old);
+    await expect(subscribeToPush(session, DEFAULT_PUSH_PREFERENCES)).rejects.toThrow("push_subscribe_failed");
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(["/api/push/diagnostics"]);
+  });
+
+  it("does not attach a shared browser subscription to another member by default", async () => {
+    const { fetcher } = androidPush();
+    fetcher.mockResolvedValueOnce(Response.json({ ok: true, subscriptions: [] }));
+    await expect(checkPushSubscriptionHealth(session)).resolves.toBe("disabled");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not request permission or auto-enable after a manual stop, even if the endpoint rotates", async () => {
+    const { fetcher, pushManager, fresh } = androidPush();
+    savePushPreferences(session, DEFAULT_PUSH_PREFERENCES);
+    await unsubscribePush(session);
+    pushManager.getSubscription.mockResolvedValueOnce(fresh);
+    await expect(checkPushSubscriptionHealth(session, { force: true })).resolves.toBe("disabled");
+    expect(fetcher.mock.calls.some(([url]) => url === "/api/push/subscribe")).toBe(false);
+    expect(pushManager.subscribe).not.toHaveBeenCalled();
+  });
+
+  it("leaves the existing browser subscription intact if diagnostics fail during renewal", async () => {
+    const { fetcher, unsubscribe, pushManager } = androidPush();
+    fetcher.mockRejectedValueOnce(new Error("offline"));
+    await expect(subscribeToPush(session, DEFAULT_PUSH_PREFERENCES)).rejects.toThrow("offline");
+    expect(unsubscribe).not.toHaveBeenCalled();
+    expect(pushManager.subscribe).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops before replacing a subscription if the identity changed during diagnostics", async () => {
+    const { fetcher, unsubscribe, disabled } = androidPush();
+    fetcher.mockImplementationOnce(async () => {
+      local.setSession({ ...session, member_id: "another-member" });
+      return Response.json({ ok: true, subscriptions: [disabled] });
     });
-    vi.stubGlobal("fetch", fetchMock);
+    await expect(subscribeToPush(session, DEFAULT_PUSH_PREFERENCES)).rejects.toThrow("message_operation_cancelled");
+    expect(unsubscribe).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries immediately when saving a rotated subscription fails and throttles after success", async () => {
+    const { fetcher } = androidPush();
+    savePushPreferences(session, DEFAULT_PUSH_PREFERENCES);
+    let writes = 0;
+    fetcher.mockImplementation(async url => {
+      if (url === "/api/push/diagnostics") return Response.json({ ok: true, subscriptions: [] });
+      if (++writes === 1) throw new Error("offline");
+      return Response.json({ ok: true });
+    });
 
     await expect(checkPushSubscriptionHealth(session)).rejects.toThrow("offline");
     await expect(checkPushSubscriptionHealth(session)).resolves.toBe("ok");
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await expect(checkPushSubscriptionHealth(session)).resolves.toBe("ok");
+    expect(writes).toBe(2);
+    expect(fetcher).toHaveBeenCalledTimes(4);
   });
 
   it("does not unsubscribe a new identity after a delayed old browser lookup", async () => {

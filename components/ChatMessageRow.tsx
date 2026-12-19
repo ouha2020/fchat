@@ -55,12 +55,10 @@ const ChatMessageRow = memo(function ChatMessageRow({
   return (
     <>
       {startsDay && (
-        <div className="flex items-center justify-center gap-3 py-0.5 text-xs font-medium text-slate-600">
-          <span className="h-px w-8 bg-stone-300" />
+        <div className="chat-day-label flex items-center justify-center py-0.5 text-xs font-medium text-slate-600">
           <time dateTime={message.created_at}>
             {calendarLabel(date, language, "chatDay")}
           </time>
-          <span className="h-px w-8 bg-stone-300" />
         </div>
       )}
       <ChatMessageViewport

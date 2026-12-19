@@ -54,6 +54,26 @@ async function holdVoice(page: Page, requestCount = 1) {
   await expect.poll(async () => (await microphone(page)).requests).toBe(requestCount);
 }
 
+test("Xiaoya greets but cannot change the recipient while microphone permission is pending", async ({ page, app }) => {
+  await installMicrophone(page);
+  await page.goto("/chat");
+  await page.getByRole("button", { name: "录制语音", exact: true }).press("Enter");
+  await expect.poll(async () => (await microphone(page)).requests).toBe(1);
+  const open = page.getByRole("button", { name: "和小芽说话" });
+  await open.click();
+  await expect(page.getByText("我在呀")).toBeVisible();
+  await expect(page.getByText("请先完成当前操作")).toBeVisible();
+  await expect(page.getByRole("button", { name: "退出家庭助理" })).toHaveCount(0);
+  await expect(page).not.toHaveURL(/keeper/);
+  await page.evaluate(() => (window as unknown as { __microphone: MicrophoneControl }).__microphone.deny(0));
+  await expect(page.getByText("无法使用麦克风，请在浏览器设置中允许麦克风权限。", { exact: true })).toBeVisible();
+  await open.click();
+  await expect(page.getByRole("button", { name: "退出家庭助理" })).toBeVisible();
+  await expect(page).not.toHaveURL(/keeper/);
+  expect((await microphone(page)).started).toBe(0);
+  expect(app.count("send_message")).toBe(0);
+});
+
 test("denied microphone permission leaves chat usable and can be retried", async ({ page, app }) => {
   await installMicrophone(page); await page.goto("/chat");
   await holdVoice(page);

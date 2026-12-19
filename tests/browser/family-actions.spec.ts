@@ -24,7 +24,7 @@ test("all four empty personal sections remain visible with direct calendar acces
   for (const name of ["今天我负责", "即将开始", "我创建的", "最近完成"]) {
     await expect(page.getByRole("heading", { name })).toBeInViewport({ ratio: 1 });
   }
-  await page.getByRole("link", { name: "查看日程" }).click();
+  await page.getByRole("link", { name: "查看家庭日程" }).click();
   await expect(page.getByRole("heading", { name: "家庭日程" })).toBeVisible();
 });
 
@@ -107,6 +107,8 @@ test("family code re-masks on timeout and pagehide for administrators", async ({
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
   await expect(code).toHaveCount(0);
   await expect(page.getByRole("link", { name: "返回成员页" })).toHaveAttribute("href", "/members");
+  await expect(page.locator('a[href="/members"]')).toHaveCount(1);
+  await expect(page.locator('a[href="/me"]')).toHaveCount(1);
 });
 
 test("member search, sort and album return keep the intended member and restore reading position", async ({ page, app }) => {
@@ -162,8 +164,10 @@ test("legacy wallpaper cannot sign a hidden whisper and reset only affects the a
   await expect(page.getByRole("log").locator("[data-message-id]")).toHaveCount(1);
   await expect(page.locator("[data-chat-scroll]")).not.toHaveAttribute("style", /background-image:/);
   expect(app.count("/api/media/sign")).toBe(0);
-  await page.goto("/settings");
+  await page.goto("/settings#chat-background");
   const reset = page.getByRole("button", { name: "恢复默认背景" });
+  await expect(reset).toBeFocused();
+  await expect(reset).toBeInViewport();
   await reset.click();
   await page.getByRole("dialog").getByRole("button", { name: "取消" }).click();
   expect(await page.evaluate(key => localStorage.getItem(key), own)).toBeNull();
@@ -205,6 +209,48 @@ test("system health drops stale clipboard success, clears secret on pagehide and
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
   await expect(secret).toHaveValue("");
   expect(reads).toBe(1);
+});
+
+test("album keeps a single back arrow beside the title and returns focus after the last photo is removed", async ({ page, app }) => {
+  app.album = [{
+    id: "60000000-0000-4000-8000-000000000009",
+    image_ref: "storage://chat-images/family/" + session.family_id + "/photo9.png",
+    owner_member_id: session.member_id, source_message_id: null, created_at: "2026-10-05T10:00:00Z",
+  }];
+  await page.goto("/chat");
+  await page.locator('.chat-dock a[href="/album"]').click();
+  const header = page.locator("header");
+  const back = header.getByRole("link", { name: "返回聊天", exact: true });
+  await expect(back).toHaveAttribute("href", "/chat");
+  await expect(header.getByRole("link")).toHaveCount(1);
+  await expect(back.locator("svg")).toBeVisible();
+  await expect(back).toHaveText("");
+  await expect(header).toContainText("1 张");
+  const title = header.getByRole("heading", { name: "我的相册" });
+  for (const width of [360, 390, 430]) {
+    await page.setViewportSize({ width, height: 720 });
+    const arrow = (await back.boundingBox())!;
+    const heading = (await title.boundingBox())!;
+    expect(arrow.width).toBeGreaterThanOrEqual(44);
+    expect(arrow.height).toBeGreaterThanOrEqual(44);
+    expect(arrow.x + arrow.width).toBeLessThan(heading.x);
+    expect(Math.abs(arrow.y + arrow.height / 2 - heading.y - heading.height / 2)).toBeLessThan(1);
+    expect(await header.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  }
+  const thumb = page.getByRole("button", { name: /^第 1 张照片/ });
+  await thumb.click();
+  const panel = page.getByRole("dialog", { name: /^第 / });
+  const close = panel.getByRole("button", { name: "返回相册" }).filter({ has: page.locator("svg") });
+  await expect(close).toBeFocused();
+  await close.click();
+  await expect(thumb).toBeFocused();
+  await thumb.press("Enter");
+  await panel.getByRole("button", { name: "移出相册" }).click();
+  await page.getByRole("dialog", { name: "移出相册" }).getByRole("button", { name: "确认", exact: true }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(back).toBeFocused();
+  await back.press("Enter");
+  await expect(page).toHaveURL(/\/chat$/);
 });
 
 test("album recovers from a read failure, navigates by keyboard and only removes an owned photo after confirmation", async ({ page, app }) => {

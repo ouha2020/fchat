@@ -28,18 +28,21 @@ export const DEFAULT_PUSH_PREFERENCES: PushPreferences = {
   importantEnabled: false,
 };
 
-export function getPushPreferences(session: LocalSession): PushPreferences {
-  if (typeof window === "undefined") return DEFAULT_PUSH_PREFERENCES;
+function storedPushPreferences(session: LocalSession): PushPreferences | null {
+  if (typeof window === "undefined") return null;
   try {
     const raw = window.localStorage.getItem(prefKey(session));
-    if (!raw) return DEFAULT_PUSH_PREFERENCES;
-    return {
-      ...DEFAULT_PUSH_PREFERENCES,
-      ...(JSON.parse(raw) as Partial<PushPreferences>),
-    };
+    if (!raw) return null;
+    const stored = JSON.parse(raw) as Partial<PushPreferences>;
+    if (typeof stored?.messagesEnabled !== "boolean") return null;
+    return { ...DEFAULT_PUSH_PREFERENCES, ...stored };
   } catch {
-    return DEFAULT_PUSH_PREFERENCES;
+    return null;
   }
+}
+
+export function getPushPreferences(session: LocalSession): PushPreferences {
+  return storedPushPreferences(session) ?? DEFAULT_PUSH_PREFERENCES;
 }
 
 export function savePushPreferences(
@@ -111,15 +114,30 @@ export async function subscribeToPush(
   assertMessageContext(context);
   const existing = await registration.pushManager.getSubscription();
   assertMessageContext(context);
-  const subscription =
-    existing ??
-    (await registration.pushManager.subscribe({
+  let subscription = existing;
+  if (existing) {
+    const replace = isPushSubscriptionExpired(existing.expirationTime) ||
+      (await lookupServerSubscription(session, existing.endpoint))?.disabled_reason === "gone";
+    assertMessageContext(context);
+    if (replace) {
+      // A provider 404/410 is permanent. Re-saving the same URL cannot repair it.
+      await existing.unsubscribe();
+      assertMessageContext(context);
+      subscription = null;
+    }
+  }
+  if (!subscription) {
+    subscription = await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToArrayBuffer(
         process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
       ),
-    }));
-  assertMessageContext(context);
+    });
+    assertMessageContext(context);
+    if (subscription.endpoint === existing?.endpoint || isPushSubscriptionExpired(subscription.expirationTime)) {
+      throw new Error("push_subscribe_failed");
+    }
+  }
 
   const nextPreferences = toNewMessagePushPreferences(preferences);
   await savePushSubscription(session, subscription, nextPreferences);
@@ -155,18 +173,24 @@ export async function unsubscribePush(session: LocalSession): Promise<void> {
   assertMessageContext(context);
   const subscription = await getCurrentPushSubscription();
   assertMessageContext(context);
+  // An omitted endpoint would opt out every device belonging to this member.
+  if (!subscription?.endpoint) {
+    savePushPreferences(session, { ...getPushPreferences(session), messagesEnabled: false });
+    return;
+  }
   const response = await fetch("/api/push/unsubscribe", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       memberId: session.member_id,
       memberToken: session.member_token,
-      endpoint: subscription?.endpoint ?? null,
+      endpoint: subscription.endpoint,
     }),
   });
   assertMessageContext(context);
   if (!response.ok) throw new Error("push_unsubscribe_failed");
-  await subscription?.unsubscribe().catch(() => undefined);
+  savePushPreferences(session, { ...getPushPreferences(session), messagesEnabled: false });
+  await subscription.unsubscribe().catch(() => undefined);
 }
 
 export function updatePushPresence(
@@ -233,6 +257,65 @@ export interface ServerSubscriptionInfo {
   updated_at: string;
 }
 
+export function isPushSubscriptionExpired(expiration: number | null): boolean {
+  return expiration != null && expiration <= Date.now();
+}
+
+function subscriptionForFingerprint(
+  subscriptions: ServerSubscriptionInfo[],
+  fingerprint: string | null,
+) {
+  if (!fingerprint) return undefined;
+  return subscriptions.find((entry) => entry.endpointFingerprint === fingerprint);
+}
+
+export function currentPushEndpoint(diagnostics: PushDiagnostics | null) {
+  if (!diagnostics) return undefined;
+  return subscriptionForFingerprint(
+    diagnostics.serverSubscriptions, diagnostics.subscriptionEndpointFingerprint,
+  );
+}
+
+function messagesEnabled(entry: ServerSubscriptionInfo): boolean {
+  return entry.enabled && entry.messages_enabled && !entry.disabled_at && !entry.disabled_reason;
+}
+
+export function isPushReady(diagnostics: PushDiagnostics | null): boolean {
+  const entry = currentPushEndpoint(diagnostics);
+  return Boolean(diagnostics?.permission === "granted" && diagnostics.swRegistered &&
+    diagnostics.subscriptionExists && !isPushSubscriptionExpired(diagnostics.subscriptionExpiration) &&
+    entry && messagesEnabled(entry));
+}
+
+async function fetchServerPushState(
+  session: LocalSession,
+): Promise<Pick<PushDiagnostics, "serverSubscriptions" | "presence">> {
+  const context = captureMessageCacheContext(session);
+  assertMessageContext(context);
+  const resp = await fetch("/api/push/diagnostics", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify({ memberId: session.member_id, memberToken: session.member_token }),
+  });
+  if (!resp.ok) throw new Error("push_diagnostics_failed");
+  const data = await resp.json();
+  assertMessageContext(context);
+  if (data?.ok !== true || !Array.isArray(data.subscriptions)) {
+    throw new Error("push_diagnostics_failed");
+  }
+  return { serverSubscriptions: data.subscriptions, presence: data.presence ?? null };
+}
+
+async function lookupServerSubscription(session: LocalSession, endpoint: string) {
+  const context = captureMessageCacheContext(session);
+  const fingerprint = await endpointFingerprint(endpoint);
+  assertMessageContext(context);
+  if (!fingerprint) throw new Error("push_diagnostics_failed");
+  const { serverSubscriptions } = await fetchServerPushState(session);
+  return subscriptionForFingerprint(serverSubscriptions, fingerprint);
+}
+
 export async function fetchPushDiagnostics(
   session: LocalSession,
 ): Promise<PushDiagnostics> {
@@ -240,62 +323,22 @@ export async function fetchPushDiagnostics(
   const permission =
     typeof Notification === "undefined" ? "unsupported" : Notification.permission;
 
-  let swRegistered = false;
-  let subscriptionExists = false;
-  let subscriptionEndpointHost: string | null = null;
-  let subscriptionEndpointFingerprint: string | null = null;
-  let subscriptionExpiration: number | null = null;
-
-  if ("serviceWorker" in navigator) {
-    try {
-      const reg = await navigator.serviceWorker.getRegistration("/");
-      swRegistered = Boolean(reg);
-      if (reg) {
-        const sub = await reg.pushManager.getSubscription();
-        subscriptionExists = Boolean(sub);
-        if (sub) {
-          subscriptionEndpointHost = endpointHost(sub.endpoint);
-          subscriptionEndpointFingerprint = await endpointFingerprint(sub.endpoint);
-          subscriptionExpiration = sub.expirationTime ?? null;
-        }
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  let serverSubscriptions: ServerSubscriptionInfo[] = [];
-  let presence: PushDiagnostics["presence"] = null;
-
-  try {
-    assertMessageContext(context);
-    const resp = await fetch("/api/push/diagnostics", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      cache: "no-store",
-      body: JSON.stringify({ memberId: session.member_id, memberToken: session.member_token }),
-    });
-    if (resp.ok) {
-      const data = (await resp.json()) as {
-        ok: boolean;
-        subscriptions: ServerSubscriptionInfo[];
-        presence: PushDiagnostics["presence"];
-      };
-      assertMessageContext(context);
-      serverSubscriptions = data.subscriptions ?? [];
-      presence = data.presence ?? null;
-    }
-  } catch {
-    // ignore
-  }
+  const registration = "serviceWorker" in navigator
+    ? await navigator.serviceWorker.getRegistration("/")
+    : undefined;
+  const subscription = await registration?.pushManager.getSubscription();
+  const fingerprint = subscription ? await endpointFingerprint(subscription.endpoint) : null;
+  assertMessageContext(context);
+  const { serverSubscriptions, presence } = await fetchServerPushState(session);
+  assertMessageContext(context);
 
   return {
     permission,
-    swRegistered,
-    subscriptionExists,
-    subscriptionEndpointHost,
-    subscriptionEndpointFingerprint,
-    subscriptionExpiration,
+    swRegistered: Boolean(registration),
+    subscriptionExists: Boolean(subscription),
+    subscriptionEndpointHost: subscription ? endpointHost(subscription.endpoint) : null,
+    subscriptionEndpointFingerprint: fingerprint,
+    subscriptionExpiration: subscription?.expirationTime ?? null,
     platform: detectPlatform(),
     isStandalone: isStandalonePwa(),
     serverSubscriptions,
@@ -357,42 +400,52 @@ async function ensureServiceWorker(): Promise<ServiceWorkerRegistration> {
   return navigator.serviceWorker.ready;
 }
 
-const HEALTH_CHECK_DEBOUNCE_MS = 300_000; // 5 minutes between re-saves
-const lastHealthSaveAt = new Map<string, number>();
+const HEALTH_CHECK_DEBOUNCE_MS = 300_000;
+const lastHealthCheckAt = new Map<string, number>();
 
 export async function checkPushSubscriptionHealth(
   session: LocalSession,
   options: { force?: boolean } = {},
-): Promise<"ok" | "resubscribed" | "expired" | "no_subscription"> {
+): Promise<"ok" | "resubscribed" | "expired" | "no_subscription" | "disabled"> {
   const context = captureMessageCacheContext(session);
   assertMessageContext(context);
-  if (!("serviceWorker" in navigator)) return "no_subscription";
+  if (typeof Notification === "undefined" || Notification.permission !== "granted") {
+    return "disabled";
+  }
 
-  const registration = await navigator.serviceWorker.getRegistration("/");
-  assertMessageContext(context);
-  if (!registration) return "no_subscription";
-
-  const subscription = await registration.pushManager.getSubscription();
+  const subscription = await getCurrentPushSubscription();
   assertMessageContext(context);
   if (!subscription) return "no_subscription";
 
-  if (subscription.expirationTime && subscription.expirationTime < Date.now()) {
+  if (isPushSubscriptionExpired(subscription.expirationTime)) {
     await savePushSubscriptionStatus(session, subscription.endpoint, false);
     return "expired";
   }
 
   const healthKey = `${session.family_id}:${session.member_id}:${context.version}:${subscription.endpoint}`;
-  const now = Date.now();
-  const previousSaveAt = lastHealthSaveAt.get(healthKey) ?? 0;
-  if (!options.force && now - previousSaveAt < HEALTH_CHECK_DEBOUNCE_MS) {
+  const previous = lastHealthCheckAt.get(healthKey);
+  if (!options.force && previous && Date.now() - previous < HEALTH_CHECK_DEBOUNCE_MS) {
     return "ok";
   }
 
-  const prefs = getPushPreferences(session);
-  await savePushSubscription(session, subscription, prefs);
+  // The subscribe API is an upsert that clears disabled_at and disabled_reason.
+  // Never resurrect a provider rejection or a user's opt-out on focus.
+  const current = await lookupServerSubscription(session, subscription.endpoint);
   assertMessageContext(context);
-  lastHealthSaveAt.set(healthKey, Date.now());
-  if (lastHealthSaveAt.size > 256) lastHealthSaveAt.delete(lastHealthSaveAt.keys().next().value!);
+  if (current && !messagesEnabled(current)) {
+    lastHealthCheckAt.delete(healthKey);
+    return "disabled";
+  }
+  if (!current || options.force) {
+    // A browser subscription is shared by the origin, not by a member.
+    // Only sync a rotated endpoint for a member who previously opted in here.
+    const prefs = storedPushPreferences(session);
+    if (!prefs?.messagesEnabled || Notification.permission !== "granted") return "disabled";
+    await savePushSubscription(session, subscription, prefs);
+    assertMessageContext(context);
+  }
+  lastHealthCheckAt.set(healthKey, Date.now());
+  if (lastHealthCheckAt.size > 256) lastHealthCheckAt.delete(lastHealthCheckAt.keys().next().value!);
   return options.force ? "resubscribed" : "ok";
 }
 

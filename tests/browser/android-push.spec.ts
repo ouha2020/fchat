@@ -1,0 +1,90 @@
+import { summarizePushEndpoint } from "../../lib/pushEndpointServer";
+import { expect, test } from "./fixtures";
+
+// Synthetic browser state only. This does not exercise Android Doze or a real push service.
+test.use({ userAgent: "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/135 Mobile" });
+
+for (const width of [360, 390, 430]) {
+  test(`Android push settings renew only this device's rejected endpoint at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 740 });
+    const old = "https://push.example.test/old";
+    const fresh = "https://push.example.test/fresh";
+    await page.addInitScript(({ old, fresh }) => {
+      let endpoint: string | null = old;
+      const makeSubscription = (url: string) => ({
+        endpoint: url, expirationTime: null, toJSON: () => ({ endpoint: url }),
+        unsubscribe: async () => { endpoint = null; return true; },
+      });
+      const pushManager = {
+        getSubscription: async () => endpoint && makeSubscription(endpoint),
+        subscribe: async () => makeSubscription(endpoint ??= fresh),
+      };
+      Object.defineProperty(window, "Notification", {
+        value: { permission: "granted", requestPermission: async () => "granted" },
+      });
+      Object.defineProperty(navigator, "serviceWorker", {
+        value: Object.assign(new EventTarget(), { getRegistration: async () => ({ pushManager }) }),
+      });
+    }, { old, fresh });
+
+    const saves: string[] = [];
+    const stops: string[] = [];
+    await page.route("**/api/push/subscribe", async route => {
+      saves.push(route.request().postDataJSON().subscription.endpoint);
+      await route.fulfill({ json: { ok: true } });
+    });
+    await page.route("**/api/push/unsubscribe", async route => {
+      stops.push(route.request().postDataJSON().endpoint);
+      await route.fulfill({ json: { ok: true } });
+    });
+    await page.route("**/api/push/diagnostics", async route => {
+      const active = { enabled: true, messages_enabled: true, disabled_at: null, disabled_reason: null };
+      const subscriptions = [
+        { ...active, ...summarizePushEndpoint("https://push.example.test/other"), last_notified_at: "2026-02-01T00:00:00Z" },
+        { ...active, ...summarizePushEndpoint(old), enabled: false, disabled_reason: "gone", disabled_at: "2026-01-01T00:00:00Z" },
+        ...(saves.includes(fresh) && !stops.length ? [{ ...active, ...summarizePushEndpoint(fresh) }] : []),
+      ];
+      await route.fulfill({ json: { ok: true, subscriptions, presence: null } });
+    });
+
+    await page.goto("/settings");
+    await page.getByText("通知诊断", { exact: true }).click();
+    const enable = page.getByRole("button", { name: "开启通知", exact: true });
+    const stop = page.getByRole("button", { name: "停止通知", exact: true });
+    await expect(page.getByText(/本机的通知订阅已失效/)).toBeVisible();
+    await expect(page.getByText("当前不可用")).toBeVisible();
+    await expect(page.getByText("无记录", { exact: true })).toBeVisible();
+    await expect(page.getByText(/本机测试只检查通知显示/)).toBeVisible();
+    await expect(enable).toBeEnabled();
+    expect(saves).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    for (const button of [enable, stop, page.getByRole("button", { name: "测试本机通知" })]) {
+      expect(await button.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().height >= 44)).toBe(true);
+    }
+    await enable.click();
+    await expect(page.getByText("已保存到服务器")).toBeVisible();
+    await expect(page.getByText(/本机的通知订阅已失效/)).toHaveCount(0);
+    await expect(enable).toBeDisabled();
+    expect(saves).toEqual([fresh]);
+    await stop.click();
+    await expect(page.getByText("无订阅", { exact: true })).toBeVisible();
+    await expect(stop).toBeDisabled();
+    expect(stops).toEqual([fresh]);
+    expect(saves).toEqual([fresh]);
+  });
+}
+
+test("Android push diagnostics can recover from a temporary server failure", async ({ page }) => {
+  let failed = true;
+  await page.route("**/api/push/diagnostics", route => failed
+    ? route.fulfill({ status: 503, json: { error: "offline" } })
+    : route.fulfill({ json: { ok: true, subscriptions: [], presence: null } }));
+  await page.goto("/settings");
+  await expect(page.getByText("状态待确认")).toBeVisible();
+  const failure = page.getByRole("status").filter({ hasText: "暂时无法获取通知状态" });
+  await expect(failure).toBeVisible();
+  failed = false;
+  await failure.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(page.getByText("通知诊断", { exact: true })).toBeVisible();
+  await expect(page.getByText("状态待确认")).toHaveCount(0);
+});

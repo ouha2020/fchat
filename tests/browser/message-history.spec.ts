@@ -47,7 +47,9 @@ test("sending, recalling and duplicate realtime updates retain 1000 loaded messa
   app.messageEvent(sent.id); app.messageEvent(sent.id);
   await expect.poll(() => app.count("get_messages_by_ids_for_member")).toBeGreaterThan(reads);
   await expect(rows).toHaveCount(1001);
-  await target.click({ button: "right" }); await page.getByRole("menuitem", { name: "撤回消息", exact: true }).click();
+  // A short outgoing bubble may not cover the center of the full-width history row.
+  await target.locator('[data-chat-text="mine"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "撤回消息", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
   await expect(target).toContainText("你撤回了一条消息"); await expect(rows).toHaveCount(1001);
   app.messageEvent(sent.id); await expect(rows).toHaveCount(1001);

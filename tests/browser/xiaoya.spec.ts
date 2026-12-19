@@ -1,0 +1,610 @@
+import type { Page } from "@playwright/test";
+import { test, expect, otherMemberId, session } from "./fixtures";
+
+const greet = "和小芽说话";
+const chatTools = ["图片", "位置", "悄悄话", "家庭助理"];
+
+async function addressXiaoya(page: Page) {
+  await page.getByRole("button", { name: greet }).click();
+}
+
+async function checkChatColors(page: Page) {
+  await expect(page.getByRole("log")).toHaveCSS("background-color", "rgb(248, 247, 243)");
+  await expect(page.locator("header")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(page.locator(".chat-search-trigger")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(page.locator(".chat-compose-pill")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(page.locator('[data-chat-text="family"]').first()).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(page.locator('[data-chat-text="mine"]').first()).toHaveCSS("background-color", "rgb(216, 237, 179)");
+}
+
+test("floating chat controls keep the draft, recipient guard and all five destinations", async ({ page, app }) => {
+  app.makeMessages(2);
+  await page.goto("/chat");
+  const field = page.getByRole("textbox");
+  const family = page.getByRole("button", { name: /家庭菜单/ });
+  const header = page.locator("header");
+  const search = header.getByRole("button", { name: "查找聊天记录" });
+  const dock = page.getByRole("navigation", { name: "家庭导航" });
+  await expect(dock.getByRole("button", { name: "聊天", exact: true })).toHaveAttribute("aria-current", "page");
+  expect(await dock.locator("a").evaluateAll(links => links.map(link => link.getAttribute("href"))))
+    .toEqual(["/album", "/members", "/schedule", "/me"]);
+  const plus = page.getByRole("button", { name: "更多操作" });
+  const mic = page.getByRole("button", { name: "录制语音" });
+  const send = page.getByRole("button", { name: "发送", exact: true });
+  await expect(plus).toBeEnabled();
+  await plus.click();
+  const tools = page.getByRole("menuitem");
+  await expect(tools).toHaveText(chatTools);
+  await expect(tools.first()).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(tools.nth(1)).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(tools.last()).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(tools.nth(2)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "选择悄悄话对象" })).toBeVisible();
+  await expect(tools).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(plus).toBeFocused();
+  await expect(header).not.toContainText("悄悄话");
+  await expect(header.getByRole("button", { name: /悄悄话/ })).toHaveCount(0);
+  await expect(mic).toBeEnabled();
+  await expect(send).toHaveCount(0);
+  expect((await plus.boundingBox())!.x).toBeLessThan((await field.boundingBox())!.x);
+  expect((await field.boundingBox())!.x).toBeLessThan((await mic.boundingBox())!.x);
+  await family.press("Enter");
+  const menu = page.getByRole("dialog");
+  await expect(menu.getByRole("heading")).toHaveText(session.family_name);
+  await expect(menu.getByRole("link", { name: /家庭设置.*邀请家人/ })).toHaveAttribute("href", "/settings");
+  await expect(menu.getByRole("link")).toHaveCount(1);
+  await expect(menu).not.toContainText(session.family_code);
+  await expect(menu).not.toContainText(/聊天背景|设为背景/);
+  await page.keyboard.press("Escape");
+  await expect(family).toBeFocused();
+  await search.press("Enter");
+  await page.getByRole("searchbox").press("Escape");
+  await expect(search).toBeFocused();
+  await plus.click();
+  await page.getByRole("menuitem", { name: "悄悄话" }).click();
+  await page.getByRole("button", { name: "回归家人" }).click();
+  await expect(header.getByText("悄悄话", { exact: true })).toBeVisible();
+  await expect(header.getByRole("button", { name: /悄悄话/ })).toHaveCount(0);
+  await expect(field).toHaveAccessibleName(/回归家人/);
+  await field.fill("私密草稿");
+  await expect(send).toBeEnabled();
+  page.once("dialog", dialog => dialog.dismiss());
+  await dock.locator('a[href="/members"]').click();
+  await expect(field).toHaveValue("私密草稿");
+  await expect(page).toHaveURL(/whisper=/);
+  await send.click();
+  await expect(field).toHaveValue("");
+  expect(app.messages.at(-1)).toMatchObject({ recipient_member_id: otherMemberId, content: "私密草稿" });
+  expect(app.count("send_message")).toBe(1);
+});
+
+test("plus shortcuts share Xiaoya drafts and the private picker without sending or changing audiences", async ({ page, app }) => {
+  await page.goto("/chat");
+  const input = page.getByRole("textbox");
+  const plus = page.getByRole("button", { name: "更多操作" });
+  const exitAssistant = page.getByRole("button", { name: "退出家庭助理" });
+  const assistant = page.getByRole("menuitem", { name: "和家庭助理说话" });
+  const whisper = page.getByRole("menuitem", { name: "悄悄话" });
+  await input.fill("家庭草稿");
+  await plus.click();
+  await assistant.click();
+  await expect(exitAssistant).toContainText("@小芽");
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("");
+  await expect(plus).toBeDisabled();
+  await expect(whisper).toHaveCount(0);
+  await input.fill("小芽草稿");
+  await exitAssistant.click();
+  await expect(input).toHaveValue("家庭草稿");
+  await addressXiaoya(page);
+  await expect(input).toHaveValue("小芽草稿");
+  await exitAssistant.click();
+  await input.clear();
+  await plus.click();
+  await whisper.click();
+  await expect(page.getByRole("dialog", { name: "选择悄悄话对象" })).toHaveCount(1);
+  await page.getByRole("button", { name: "回归家人" }).click();
+  await expect(page.getByRole("textbox", { name: /回归家人/ })).toBeFocused();
+  const text = "@小芽 明天8点提醒我带伞";
+  await input.fill(text);
+  await plus.click();
+  await expect(assistant).toBeDisabled();
+  await whisper.click();
+  await page.getByRole("dialog").getByRole("button", { name: "取消" }).click();
+  await expect(plus).toBeFocused();
+  await expect(input).toHaveValue(text);
+  expect(app.count("send_message")).toBe(0);
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  expect(app.messages.at(-1)).toMatchObject({ recipient_member_id: otherMemberId, content: text });
+  expect(app.count("send_message")).toBe(1);
+  expect(app.count("create_assistant_action_cards_batch")).toBe(0);
+  await page.getByRole("button", { name: "退出", exact: true }).click();
+  await plus.click();
+  await assistant.click();
+  await expect(input).toHaveValue("小芽草稿");
+});
+
+test("plus menu keeps long labels and touch targets inside a narrow chat at larger font sizes", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("family-chat:language", "en"));
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/chat");
+  await page.getByRole("button", { name: "More actions" }).click();
+  const tools = page.getByRole("menuitem");
+  await expect(tools).toHaveText(["Photo", "Location", "Whisper", "Assistant"]);
+  for (const [scale, rows] of [[125, 1], [150, 2]]) {
+    await page.evaluate(size => { document.documentElement.style.fontSize = size + "%"; }, scale);
+    await expect.poll(() => tools.evaluateAll(items => {
+      const tops = new Set<number>();
+      for (const item of items) {
+        const box = item.getBoundingClientRect();
+        if (item.scrollWidth > item.clientWidth + 1 || box.left < 0 || box.right > innerWidth ||
+            box.width < 44 || box.height < 44 || !item.contains(document.elementFromPoint(
+              box.left + box.width / 2, box.top + box.height / 2))) return 0;
+        tops.add(box.top);
+      }
+      return tops.size;
+    })).toBe(rows);
+  }
+});
+
+test("a member gets settings without invitation, hidden refresh or admin actions", async ({ page, app }) => {
+  app.activeSession = { ...session, is_admin: false };
+  await page.goto("/chat");
+  const family = page.getByRole("button", { name: /家庭菜单/ });
+  await expect(family).toBeVisible();
+  const initial = app.count("list_family_members_for_member");
+  await page.locator("header").dispatchEvent("dblclick");
+  await family.click();
+  const menu = page.getByRole("dialog");
+  await expect(menu.getByRole("link", { name: "家庭设置", exact: true })).toBeVisible();
+  await expect(menu).not.toContainText("邀请家人");
+  expect(app.count("list_family_members_for_member")).toBe(initial);
+  await menu.getByRole("button", { name: /刷新/ }).click();
+  await expect.poll(() => app.count("list_family_members_for_member")).toBe(initial + 1);
+  await family.click();
+  await menu.getByRole("link", { name: "家庭设置" }).click();
+  await expect(page.getByRole("heading", { name: "家庭设置" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /显示家庭代码|复制邀请文案/ })).toHaveCount(0);
+});
+
+test("a reduced visual viewport leaves the chat draft visible and restores the dock", async ({ page, app }) => {
+  app.makeMessages(2);
+  await page.goto("/chat");
+  const field = page.getByRole("textbox");
+  const dock = page.locator(".chat-dock");
+  const hello = page.getByRole("button", { name: greet });
+  const resize = (height: number | null) => page.evaluate(value => {
+    const viewport = window.visualViewport!;
+    if (value === null) Reflect.deleteProperty(viewport, "height");
+    else Object.defineProperty(viewport, "height", { configurable: true, value });
+    viewport.dispatchEvent(new Event("resize"));
+  }, height);
+  await field.fill("保留输入中的文字");
+  await expect(dock).toBeVisible();
+  await resize(390);
+  await expect(dock).toBeHidden();
+  expect((await hello.boundingBox())!.height).toBeLessThanOrEqual(48);
+  const box = (await field.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(390);
+  await resize(null);
+  await expect(dock).toBeVisible();
+  await expect(field).toHaveValue("保留输入中的文字");
+  expect(app.count("send_message")).toBe(0);
+});
+
+test("jump to latest appears once, including when the keyboard hides navigation", async ({ page, app }) => {
+  app.makeMessages(80);
+  await page.goto("/chat");
+  const history = page.getByRole("log");
+  const last = history.locator("[data-message-id]").last();
+  await expect(last).toBeInViewport();
+  const latest = page.getByRole("button", { name: "回到最新消息" });
+  await history.evaluate(node => {
+    node.dispatchEvent(new WheelEvent("wheel"));
+    node.scrollTop = node.scrollHeight / 2;
+  });
+  await expect(latest).toHaveCount(1);
+  await expect(page.locator(".chat-dock").getByRole("button", { name: "回到最新消息" })).toBeVisible();
+  await page.evaluate(() => {
+    Object.defineProperty(window.visualViewport!, "height", { configurable: true, value: 390 });
+    window.visualViewport!.dispatchEvent(new Event("resize"));
+  });
+  await expect(page.locator(".chat-dock")).toBeHidden();
+  await expect(latest).toHaveCount(1);
+  await latest.click();
+  await expect(last).toBeInViewport();
+  await expect(history).toBeFocused();
+  await expect(latest).toHaveCount(0);
+  expect(app.count("send_message")).toBe(0);
+});
+
+test("Xiaoya enters, greets without sending, and keeps assistant and family drafts separate", async ({ page, app }) => {
+  app.makeMessages(5);
+  await page.goto("/chat");
+  const input = page.getByRole("textbox");
+  const hello = page.getByRole("button", { name: greet });
+  const more = page.getByRole("button", { name: "更多操作" });
+  const voice = page.getByRole("button", { name: "录制语音" });
+  await checkChatColors(page);
+  await input.fill("家庭草稿");
+  await expect(hello.locator("img")).toHaveJSProperty("naturalWidth", 864);
+  expect(await hello.locator("img").evaluate(img =>
+    img.clientWidth / img.closest("[data-pose]")!.clientWidth)).toBeCloseTo(3, 1);
+  await expect.poll(() => hello.evaluate(el => el.getAnimations({ subtree: true })
+    .some(animation => animation.effect?.getTiming().duration === 1450))).toBe(true);
+  const log = page.getByRole("log");
+  const before = await hello.boundingBox();
+  await hello.click();
+  await expect(hello.locator('[data-pose="smile"]')).toBeVisible();
+  await expect(hello).toHaveText("我在呀");
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("");
+  await expect(more).toBeDisabled();
+  await expect(voice).toBeDisabled();
+  await expect(page.getByRole("button", { name: "退出家庭助理" })).toContainText("@小芽");
+  await expect(page.locator("header")).not.toContainText("悄悄话");
+  expect(app.count("send_message")).toBe(0);
+  expect(app.count("create_assistant_action_cards_batch")).toBe(0);
+  await expect(page).not.toHaveURL(/keeper/);
+  await expect(hello).toHaveText("小芽");
+  expect(await hello.boundingBox()).toEqual(before);
+  await page.getByRole("button", { name: "查找聊天记录" }).click();
+  await expect(hello).toHaveCount(0);
+  await page.getByRole("searchbox").press("Escape");
+  await expect(hello).toBeVisible();
+  await expect(hello.locator('[data-enter="true"]')).toHaveCount(0);
+  const navBefore = await hello.boundingBox();
+  await addressXiaoya(page);
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("");
+  await expect(page.getByRole("button", { name: "退出家庭助理" })).toContainText("@小芽");
+  await expect(page).not.toHaveURL(/keeper/);
+  await checkChatColors(page);
+  expect(await hello.boundingBox()).toEqual(navBefore);
+  const example = page.getByRole("button", { name: "填入提醒示例" });
+  await example.click();
+  await expect(input).toHaveValue("明天 8 点提醒我带伞");
+  await expect(example).toBeDisabled();
+  await expect(voice).toBeDisabled();
+  await expect(more).toBeDisabled();
+  await input.press("Escape");
+  await expect(input).toHaveValue("家庭草稿");
+  await expect(voice).toBeEnabled();
+  await expect(more).toBeEnabled();
+  await expect(page).not.toHaveURL(/keeper/);
+  await addressXiaoya(page);
+  await expect(input).toHaveValue("明天 8 点提醒我带伞");
+  expect(app.count("create_assistant_action_cards_batch")).toBe(0);
+  await input.press("Enter");
+  await expect(log.locator("[data-message-id]").filter({ hasText: "带伞" })).toContainText("待确认");
+  await expect(input).toHaveValue("家庭草稿");
+  expect(app.count("send_message")).toBe(0);
+  expect(app.count("create_assistant_action_cards_batch")).toBe(1);
+  expect(app.count("confirm_assistant_action_card")).toBe(0);
+});
+
+test("Xiaoya preserves the member's wallpaper and original light overlay", async ({ page, app }) => {
+  app.makeMessages(4);
+  const image = app.messages[1];
+  const mediaRef = `storage://chat-images/family/${session.family_id}/fixture.png`;
+  Object.assign(image, { message_type: "image", image_url: mediaRef, content: null });
+  await page.addInitScript(({ key, preference }) => localStorage.setItem(key, preference), {
+    key: `family-chat:background:${session.family_id}:${session.member_id}`,
+    preference: JSON.stringify({ mediaRef, messageId: image.id }),
+  });
+  await page.goto("/chat");
+  const log = page.getByRole("log");
+  await expect(log).toHaveCSS("background-image", /linear-gradient\(rgba\(247, 246, 242, 0\.78\).*url\(/);
+  const background = await log.evaluate(el => getComputedStyle(el).backgroundImage);
+  await addressXiaoya(page);
+  await expect(page.getByRole("button", { name: "退出家庭助理" })).toBeVisible();
+  await expect(log).toHaveCSS("background-image", background);
+  await page.getByRole("textbox").press("Escape");
+  await expect(page.getByRole("button", { name: "录制语音" })).toBeEnabled();
+  await expect(log).toHaveCSS("background-image", background);
+  await page.getByRole("button", { name: /家庭菜单/ }).click();
+  const menu = page.getByRole("dialog");
+  await expect(menu).not.toContainText(/聊天背景|设为背景/);
+  await menu.getByRole("link", { name: /家庭设置/ }).click();
+  await expect(page.getByRole("button", { name: "恢复默认背景" })).toBeVisible();
+});
+
+test("typed Xiaoya addresses cannot send text to family, even on retry or a late response", async ({ page, app }) => {
+  const card = app.hold("create_assistant_action_cards_batch");
+  await page.goto("/chat");
+  const input = page.getByRole("textbox");
+  const exit = page.getByRole("button", { name: "退出家庭助理" });
+  await input.fill("@小芽");
+  await expect(exit).toBeVisible();
+  await expect(page.getByRole("button", { name: "更多操作" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "录制语音" })).toBeDisabled();
+  await input.press("Enter");
+  await expect(page.getByText(/家庭助理需要明确时间/)).toBeVisible();
+  await expect(input).toHaveValue("@小芽");
+  await input.fill("明天 8 点提醒我带伞");
+  await input.press("Enter");
+  await card.arrived;
+  await input.fill("第二条草稿");
+  card.release();
+  await expect(page.getByRole("log")).toContainText("带伞");
+  await expect(exit).toBeEnabled();
+  await expect(input).toHaveValue("第二条草稿");
+  await exit.click();
+  await expect(input).toHaveValue("");
+  await addressXiaoya(page);
+  await expect(input).toHaveValue("第二条草稿");
+  expect(app.count("create_assistant_action_cards_batch")).toBe(1);
+  expect(app.count("confirm_assistant_action_card")).toBe(0);
+  expect(app.count("send_message")).toBe(0);
+  expect(app.count("/api/push/send-message-notification")).toBe(0);
+});
+
+test("typed Xiaoya keeps edited text separate from a parked draft and private replies", async ({ page, app }) => {
+  app.makeMessages(2);
+  await page.goto("/chat");
+  const input = page.getByRole("textbox");
+  const exit = page.getByRole("button", { name: "退出家庭助理" });
+  await addressXiaoya(page);
+  await input.fill("先前的草稿");
+  await exit.click();
+  await input.fill("@Sprout: 新的请求");
+  await input.fill("改过的请求");
+  await expect(exit).toBeVisible();
+  await expect(page.getByRole("button", { name: "更多操作" })).toBeDisabled();
+  await page.getByRole("log").focus();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await page.getByRole("menuitem", { name: "私下回复 回归家人" }).click();
+  await expect(page.getByText(/请先点 × 退出小芽/)).toBeVisible();
+  await expect(page).not.toHaveURL(/whisper/);
+  for (const action of ["取消", "放弃草稿"]) {
+    await exit.click();
+    await page.getByRole("dialog").getByRole("button", { name: action }).click();
+    if (action === "取消") await expect(input).toHaveValue("改过的请求");
+  }
+  await expect(input).toHaveValue("");
+  await addressXiaoya(page);
+  await expect(input).toHaveValue("先前的草稿");
+  expect(app.count("send_message")).toBe(0);
+  expect(app.count("create_assistant_action_cards_batch")).toBe(0);
+});
+
+test("typed Xiaoya creates a confirmation card, the same text in a whisper stays literal", async ({ page, app }) => {
+  await page.goto("/chat");
+  const input = page.getByRole("textbox");
+  const command = "＠小芽：明天 8 点提醒我带伞";
+  await input.fill(command);
+  await input.press("Enter");
+  await expect(page.getByRole("log")).toContainText("待确认");
+  await expect(input).toHaveValue("");
+  expect(app.count("send_message")).toBe(0);
+  await page.goto("/chat?whisper=" + otherMemberId);
+  await input.fill(command);
+  await expect(page.getByRole("button", { name: "退出家庭助理" })).toHaveCount(0);
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  expect(app.messages.at(-1)).toMatchObject({ recipient_member_id: otherMemberId, content: command });
+  expect(app.count("send_message")).toBe(1);
+  expect(app.count("create_assistant_action_cards_batch")).toBe(1);
+  expect(app.count("confirm_assistant_action_card")).toBe(0);
+});
+
+test("Xiaoya never returns a newer sentence to family chat when a slow card arrives", async ({ page, app }) => {
+  const card = app.hold("create_assistant_action_cards_batch");
+  await page.goto("/chat?keeper=1");
+  const input = page.getByRole("textbox");
+  await page.getByRole("button", { name: "填入提醒示例" }).click();
+  await input.press("Enter");
+  await card.arrived;
+  await input.fill("还有另一件事");
+  await input.press("Enter");
+  card.release();
+  await expect(page.getByRole("log").locator("[data-message-id]").filter({ hasText: "带伞" })).toContainText("待确认");
+  await expect(page.getByRole("button", { name: "发送", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "退出家庭助理" })).toBeVisible();
+  await expect(page).not.toHaveURL(/keeper=1/);
+  await expect(input).toHaveValue("还有另一件事");
+  await input.press("Escape");
+  await expect(input).toHaveValue("");
+  await addressXiaoya(page);
+  await expect(input).toHaveValue("还有另一件事");
+  expect(app.count("create_assistant_action_cards_batch")).toBe(1);
+  expect(app.count("send_message")).toBe(0);
+});
+
+test("Xiaoya lets the user retry a rejected card without publishing a chat message", async ({ page, app }) => {
+  // Reject before the fixture mutates its message list. The service retries
+  // once with the same batch id before exposing an error to the composer.
+  const rejected: string[] = [];
+  await page.route("http://127.0.0.1:4319/rest/v1/rpc/create_assistant_action_cards_batch", route => {
+    if (route.request().method() !== "POST" || rejected.length === 2) return route.fallback();
+    rejected.push(route.request().postDataJSON().p_batch_request_id);
+    return route.fulfill({ status: 400, json: { message: "fixture-rejected" },
+      headers: { "access-control-allow-origin": "*" } });
+  });
+  await page.goto("/chat?keeper=1");
+  const input = page.getByRole("textbox");
+  await page.getByRole("button", { name: "填入提醒示例" }).click();
+  await input.press("Enter");
+  await expect(page.getByText(/家庭助理卡片创建失败/)).toBeVisible();
+  expect(rejected).toHaveLength(2);
+  expect(rejected[0]).toBeTruthy();
+  expect(rejected[1]).toBe(rejected[0]);
+  expect(app.messages).toHaveLength(0);
+  await expect(input).toHaveValue("明天 8 点提醒我带伞");
+  await expect(page.getByRole("button", { name: "退出家庭助理" })).toBeVisible();
+  await expect(page).not.toHaveURL(/keeper=1/);
+  await input.press("Enter");
+  await expect(page.getByRole("log").locator("[data-message-id]").filter({ hasText: "带伞" })).toContainText("待确认");
+  await expect(input).toHaveValue("");
+  expect(app.count("create_assistant_action_cards_batch")).toBe(1);
+  expect(app.count("confirm_assistant_action_card")).toBe(0);
+  expect(app.count("send_message")).toBe(0);
+});
+
+test("Xiaoya cannot take over a whisper or copy its draft from a mixed link", async ({ page, app }) => {
+  await page.goto("/chat?keeper=1&whisper=" + otherMemberId);
+  await expect(page.getByText("正在给 回归家人 发悄悄话")).toBeVisible();
+  await expect(page.getByRole("button", { name: "退出家庭助理" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: greet })).toHaveCount(0);
+  const input = page.getByRole("textbox");
+  await input.fill("只给家人看");
+  await page.getByRole("button", { name: "更多操作" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(chatTools);
+  await expect(page.getByRole("menuitem", { name: "和家庭助理说话" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "退出", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "取消" }).click();
+  await expect(input).toHaveValue("只给家人看");
+  await expect(page).toHaveURL(/whisper=/);
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  expect(app.messages.at(-1)).toMatchObject({ recipient_member_id: otherMemberId, content: "只给家人看" });
+  await page.getByRole("button", { name: "退出", exact: true }).click();
+  await expect(page).not.toHaveURL(/keeper|whisper/);
+  await expect(page.getByRole("button", { name: greet })).toBeVisible();
+  expect(app.count("create_assistant_action_cards_batch")).toBe(0);
+});
+
+test("Xiaoya keeps its draft when privately replying with an explicitly confirmed family draft", async ({ page, app }) => {
+  app.makeMessages(2);
+  await page.goto("/chat");
+  const input = page.getByRole("textbox");
+  await input.fill("家庭草稿");
+  await addressXiaoya(page);
+  await input.fill("小芽草稿");
+  for (const action of ["取消", "更换对象"]) {
+    await page.getByRole("log").focus();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await page.getByRole("menuitem", { name: "私下回复 回归家人" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("家庭聊天里还有一段草稿");
+    await expect(dialog).toContainText("给小芽的草稿会单独保留");
+    await dialog.getByRole("button", { name: action, exact: true }).click();
+    if (action === "取消") await expect(input).toHaveValue("小芽草稿");
+  }
+  await expect(page.getByRole("textbox", { name: /回归家人/ })).toHaveValue("家庭草稿");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  expect(app.messages.at(-1)).toMatchObject({ recipient_member_id: otherMemberId, content: "家庭草稿" });
+  await page.getByRole("button", { name: "退出", exact: true }).click();
+  await addressXiaoya(page);
+  await expect(input).toHaveValue("小芽草稿");
+  expect(app.count("send_message")).toBe(1);
+  expect(app.count("create_assistant_action_cards_batch")).toBe(0);
+});
+
+test("Xiaoya keeps the assistant draft separate when opening a notification target", async ({ page, app }) => {
+  app.makeMessages(200);
+  const target = app.messages[20].id;
+  await page.goto("/chat?keeper=1");
+  const input = page.getByRole("textbox");
+  await expect(page.getByRole("button", { name: greet })).toBeVisible();
+  await input.fill("小芽草稿");
+  await page.evaluate(({ familyId, messageId }) => {
+    navigator.serviceWorker.dispatchEvent(new MessageEvent("message", {
+      data: { type: "family-chat:push-received", familyId, messageId, openedFromNotification: true },
+    }));
+  }, { familyId: session.family_id, messageId: target });
+  await expect(page.locator(`[data-message-id="${target}"]`)).toBeInViewport();
+  await expect(page.getByRole("button", { name: greet })).toBeVisible();
+  await expect(input).toHaveValue("小芽草稿");
+  await input.press("Escape");
+  await expect(input).toHaveValue("");
+  expect(app.count("send_message")).toBe(0);
+  expect(app.count("create_assistant_action_cards_batch")).toBe(0);
+});
+
+test("Xiaoya respects reduced motion, keyboard activation and composition", async ({ page, app }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/members");
+  await page.getByRole("link", { name: "和家庭助理说话" }).press("Enter");
+  const hello = page.getByRole("button", { name: greet });
+  await expect(hello.locator('[data-enter="true"]')).toBeVisible();
+  expect(await hello.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
+  await hello.press("Enter");
+  await expect(hello.locator('[data-pose="smile"]')).toBeVisible();
+  const input = page.getByRole("textbox");
+  await input.fill("明天八点");
+  await input.dispatchEvent("compositionstart");
+  await input.dispatchEvent("keydown", { key: "Escape", isComposing: true });
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: false });
+  await input.dispatchEvent("compositionend");
+  await expect(page.getByRole("button", { name: "退出家庭助理" })).toBeVisible();
+  await expect(page).not.toHaveURL(/keeper=1/);
+  await expect(input).toHaveValue("明天八点");
+  await page.getByRole("button", { name: "查找聊天记录" }).click();
+  await page.getByRole("searchbox").press("Escape");
+  await expect(page.getByRole("button", { name: "查找聊天记录" })).toBeFocused();
+  await expect(input).toHaveValue("明天八点");
+  await page.getByRole("button", { name: "退出家庭助理" }).press("Enter");
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("");
+  expect(app.count("send_message")).toBe(0);
+  expect(app.count("create_assistant_action_cards_batch")).toBe(0);
+});
+
+for (const [width, language] of [[360, "ja"], [390, "en"], [430, "zh"]] as const) {
+  test(`Xiaoya stays centered without covering chat or controls at ${width}px and in landscape`, async ({ page, app }) => {
+    app.activeSession = { ...session, family_name: "家族とFamily".repeat(10) };
+    app.makeMessages(6);
+    await page.addInitScript(lang => localStorage.setItem("family-chat:language", lang), language);
+    await page.setViewportSize({ width, height: 810 });
+    await page.goto("/chat");
+    const header = page.locator("header");
+    const input = page.getByRole("textbox");
+    const hello = header.locator("[data-hello]");
+    await expect(hello).toBeVisible();
+    await checkChatColors(page);
+    expect((await input.boundingBox())!.height).toBeLessThanOrEqual(48);
+    const before = await header.boundingBox();
+    expect(before!.height).toBeLessThanOrEqual(124);
+    expect((await hello.boundingBox())!.width).toBeGreaterThanOrEqual(84);
+    expect(await header.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await page.locator('[aria-haspopup="menu"].chat-compose-tool').click();
+    const tools = page.getByRole("menuitem");
+    await expect(tools).toHaveCount(4);
+    expect(await tools.evaluateAll(items => items.every(item => {
+      const box = item.getBoundingClientRect();
+      return box.top === items[0].getBoundingClientRect().top && box.width >= 44 && box.height >= 44 &&
+        box.left >= 0 && box.right <= innerWidth && item.scrollWidth <= item.clientWidth + 1 &&
+        item.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }))).toBe(true);
+    await page.keyboard.press("Escape");
+    await hello.click();
+    expect(await header.boundingBox()).toEqual(before);
+    expect(await hello.locator("[aria-live]").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await expect(page.locator(".chat-dock > *")).toHaveCount(5);
+    await input.fill("明日の予定 tomorrow 8:00\n".repeat(6));
+    for (const size of [{ width, height: 810 }, { width, height: 480 }, { width: 844, height: width }]) {
+      await page.setViewportSize(size);
+      await expect.poll(() => page.evaluate(() => {
+        const stage = document.querySelector("header [data-hello]")!.getBoundingClientRect();
+        const log = document.querySelector("[data-chat-scroll]")!.getBoundingClientRect();
+        const controls = document.querySelectorAll("header button, .native-input-bar button, textarea, .chat-dock > *");
+        const family = document.querySelector(".chat-family-trigger")!.getBoundingClientRect();
+        const search = document.querySelector(".chat-search-trigger")!;
+        const dock = document.querySelector(".chat-dock")!.getBoundingClientRect();
+        const pill = document.querySelector(".chat-compose-pill")!.getBoundingClientRect();
+        return Math.abs(stage.x + stage.width / 2 - innerWidth / 2) < 2 &&
+          family.right <= stage.left && stage.right <= search.getBoundingClientRect().left &&
+          search.scrollWidth <= search.clientWidth + 1 &&
+          pill.bottom <= dock.top && log.bottom <= pill.top &&
+          document.documentElement.scrollWidth <= innerWidth && log.top >= stage.bottom && log.height >= 80 &&
+          Array.from(controls).every(el => {
+            const r = el.getBoundingClientRect();
+            return r.width >= 43 && r.height >= 43 && r.left >= 0 && r.right <= innerWidth &&
+              r.top >= 0 && r.bottom <= innerHeight && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          });
+      })).toBe(true);
+    }
+  });
+}

@@ -45,9 +45,7 @@ export interface ResetAdminPasswordResult {
   newPassword: string;
 }
 
-export interface AccountPasswordResult {
-  newPassword: string;
-}
+type SaveAccountPassword = (password: string) => Promise<void>;
 
 interface DialogContextValue {
   confirm: (opts: ConfirmOptions) => Promise<boolean>;
@@ -55,7 +53,7 @@ interface DialogContextValue {
   prompt: (opts: PromptOptions) => Promise<string | null>;
   adminPassword: () => Promise<AdminPasswordResult | null>;
   resetAdminPassword: () => Promise<ResetAdminPasswordResult | null>;
-  accountPassword: () => Promise<AccountPasswordResult | null>;
+  accountPassword: (save: SaveAccountPassword) => Promise<boolean>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -83,13 +81,15 @@ type ModalState =
     }
   | {
       type: "accountPassword";
-      resolve: (v: AccountPasswordResult | null) => void;
+      save: SaveAccountPassword;
+      resolve: (saved: boolean) => void;
     };
 
 export default function DialogProvider({ children }: { children: ReactNode }) {
   const { t } = useLanguage();
   const [modal, setModal] = useState<ModalState>({ type: "none" });
   const modalRef = useRef<ModalState>({ type: "none" });
+  const savingPassword = useRef<ModalState | null>(null);
   const modalKeyRef = useRef(0);
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
@@ -105,7 +105,10 @@ export default function DialogProvider({ children }: { children: ReactNode }) {
     setModal(next);
   }, []);
 
-  useEffect(() => () => cancelModal(modalRef.current), []);
+  useEffect(() => () => {
+    cancelModal(modalRef.current);
+    modalRef.current = { type: "none" };
+  }, []);
 
   const confirm = useCallback(
     (opts: ConfirmOptions) =>
@@ -153,9 +156,9 @@ export default function DialogProvider({ children }: { children: ReactNode }) {
   );
 
   const accountPassword = useCallback(
-    () =>
-      new Promise<AccountPasswordResult | null>((resolve) =>
-        showModal({ type: "accountPassword", resolve }),
+    (save: SaveAccountPassword) =>
+      new Promise<boolean>((resolve) =>
+        showModal({ type: "accountPassword", save, resolve }),
       ),
     [showModal],
   );
@@ -165,9 +168,25 @@ export default function DialogProvider({ children }: { children: ReactNode }) {
     setModal({ type: "none" });
   }, []);
   const dismiss = useCallback(() => {
+    if (savingPassword.current === modalRef.current) return;
     cancelModal(modalRef.current);
     close();
   }, [close]);
+
+  async function submitPassword(password: string) {
+    const active = modalRef.current;
+    if (active.type !== "accountPassword" || savingPassword.current === active) return;
+    // Lock dismissal and repeated submits until the non-cancellable update settles.
+    savingPassword.current = active;
+    try {
+      await active.save(password);
+      if (modalRef.current !== active) return;
+      active.resolve(true);
+      close();
+    } finally {
+      if (savingPassword.current === active) savingPassword.current = null;
+    }
+  }
 
   const value: DialogContextValue = {
     confirm,
@@ -228,12 +247,7 @@ export default function DialogProvider({ children }: { children: ReactNode }) {
             />
           )}
           {modal.type === "accountPassword" && (
-            <PasswordDialogBody mode="accountPassword"
-              onResolve={(v) => {
-                modal.resolve(v);
-                close();
-              }}
-            />
+            <PasswordDialogBody mode="accountPassword" onSave={submitPassword} onResolve={dismiss} />
           )}
         </Backdrop>
       )}
@@ -246,6 +260,7 @@ function cancelModal(modal: ModalState): void {
     case "none":
       return;
     case "confirm":
+    case "accountPassword":
       modal.resolve(false);
       return;
     case "alert":
@@ -558,7 +573,8 @@ function PromptDialogBody({
 
 type PasswordDialogProps =
   | { mode: "adminPassword"; onResolve: (value: AdminPasswordResult | null) => void }
-  | { mode: "resetAdminPassword" | "accountPassword"; onResolve: (value: AccountPasswordResult | null) => void };
+  | { mode: "resetAdminPassword"; onResolve: (value: ResetAdminPasswordResult | null) => void }
+  | { mode: "accountPassword"; onSave: SaveAccountPassword; onResolve: (value: null) => void };
 
 function PasswordDialogBody(props: PasswordDialogProps) {
   const { t } = useLanguage();
@@ -566,6 +582,8 @@ function PasswordDialogBody(props: PasswordDialogProps) {
   const [newPw, setNewPw] = useState("");
   const [confirm, setConfirm] = useState("");
   const [touched, setTouched] = useState(false);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "error_password_requirement" | "errorFallback">("idle");
+  const saving = saveState === "saving";
   const changingAdmin = props.mode === "adminPassword";
   const account = props.mode === "accountPassword";
   const minimum = account ? 8 : 6;
@@ -574,15 +592,33 @@ function PasswordDialogBody(props: PasswordDialogProps) {
   const newError = newPw.length < minimum ? t("dialogMinLength", { count: minimum }) : null;
   const confirmError = newPw !== confirm ? t("authPasswordMismatch") : null;
 
-  function submit(event: FormEvent) {
+  useEffect(() => {
+    // Wait until the input is enabled again before returning focus to it.
+    if (saveState === "error_password_requirement" || saveState === "errorFallback") {
+      document.getElementById("dialog-new")?.focus();
+    }
+  }, [saveState]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving) return;
     setTouched(true);
     if (currentError || newError || confirmError) {
       const id = currentError ? "dialog-current" : newError ? "dialog-new" : "dialog-confirm";
       document.getElementById(id)?.focus();
       return;
     }
-    if (props.mode === "adminPassword") {
+    if (props.mode === "accountPassword") {
+      const form = event.currentTarget;
+      setSaveState("saving");
+      try {
+        await props.onSave(newPw);
+      } catch (err) {
+        if (!form.isConnected) return;
+        setSaveState(err instanceof Error && err.message === "password_requirement"
+          ? "error_password_requirement" : "errorFallback");
+      }
+    } else if (props.mode === "adminPassword") {
       props.onResolve({ currentPassword: current, newPassword: newPw });
     } else {
       props.onResolve({ newPassword: newPw });
@@ -590,7 +626,7 @@ function PasswordDialogBody(props: PasswordDialogProps) {
   }
 
   return (
-    <form className="dialog-panel flex flex-col gap-3" onSubmit={submit} onKeyDown={advanceEntryField}>
+    <form className="dialog-panel flex flex-col gap-3" onSubmit={submit} onKeyDown={advanceEntryField} aria-busy={saving}>
       <h2 className="text-lg font-bold text-ink">{t(passwordTitles[props.mode])}</h2>
       {!changingAdmin && (
         <p className="text-sm leading-relaxed text-slate-600">{t(account ? "accountPasswordNote" : "dialogAdminNote")}</p>
@@ -600,15 +636,18 @@ function PasswordDialogBody(props: PasswordDialogProps) {
           onChange={setCurrent} error={touched ? currentError : null} enterKeyHint="next" />
       )}
       <PasswordField autoFocus={!changingAdmin} id="dialog-new" label={t("authNewPasswordLabel")}
-        value={newPw} onChange={setNewPw} error={touched ? newError : null} enterKeyHint="next" showHint={account} />
+        value={newPw} disabled={saving} onChange={(value) => { setNewPw(value); setSaveState("idle"); }}
+        error={saveState === "error_password_requirement" ? t(saveState) : touched ? newError : null}
+        enterKeyHint="next" showHint={account} />
       <PasswordField id="dialog-confirm" label={t("authConfirmNewPasswordLabel")} value={confirm}
-        onChange={setConfirm} error={touched ? confirmError : null} enterKeyHint="go" />
+        disabled={saving} onChange={setConfirm} error={touched ? confirmError : null} enterKeyHint="go" />
+      {saveState === "errorFallback" && <p role="alert" className="field-error-text">{t(saveState)}</p>}
       <div className="dialog-actions mt-2">
-        <button type="button" className="btn-secondary flex-1" onClick={() => props.onResolve(null)}>
+        <button type="button" className="btn-secondary flex-1" disabled={saving} onClick={() => props.onResolve(null)}>
           {t("commonCancel")}
         </button>
-        <button type="submit" className="btn-primary flex-1">
-          {t(props.mode === "resetAdminPassword" ? "dialogConfirmReset" : "authUpdatePasswordButton")}
+        <button type="submit" className="btn-primary flex-1" disabled={saving}>
+          {t(saving ? "authUpdatePasswordBusy" : props.mode === "resetAdminPassword" ? "dialogConfirmReset" : "authUpdatePasswordButton")}
         </button>
       </div>
     </form>

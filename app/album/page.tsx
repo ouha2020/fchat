@@ -1,11 +1,12 @@
 "use client";
 
-import Link from "next/link";
+import { ArrowLeftIcon } from "@heroicons/react/24/outline";
 import { pageOrigin } from "@/lib/pageOrigin";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import { PhotoIcon } from "@/components/ui/FamilyIcons";
+import PageHeader from "@/components/ui/PageHeader";
 import { calendarLabel } from "@/lib/format";
 import AppLoading from "@/components/AppLoading";
 import { useDialog } from "@/components/Dialog";
@@ -155,28 +156,25 @@ function AlbumContent() {
 
   return (
     <div className="app-page">
-      <header className="app-header">
-        <div className="min-w-0">
-          <Link href={origin.href} className="back-link">
-            {t(origin.label)}
-          </Link>
-          <div className="mt-2 flex items-center gap-3">
-            {owner ? (
-              <MemberAvatarCircle
-                session={session}
-                avatarRef={owner.avatar_url ?? null}
-                name={owner.nickname}
-                className="h-10 w-10 rounded-full bg-white text-base font-semibold text-slate-700 shadow-[0_8px_18px_rgba(71,64,49,0.08)] ring-1 ring-white/80"
-                ariaHidden
-              />
-            ) : null}
-            <h1 className="page-title min-w-0 [overflow-wrap:anywhere]">{title}</h1>
-            {items.length > 0 && <span className="shrink-0 text-sm tabular-nums text-slate-600">
-              {t("albumSize", { count: items.length })}
-            </span>}
-          </div>
-        </div>
-      </header>
+      <PageHeader
+        title={title}
+        backHref={origin.href}
+        backLabel={t(origin.label)}
+        avatar={owner && (
+          <MemberAvatarCircle
+            session={session}
+            avatarRef={owner.avatar_url ?? null}
+            name={owner.nickname}
+            className="h-10 w-10 shrink-0 rounded-full bg-white text-base font-semibold text-slate-700 shadow-[0_8px_18px_rgba(71,64,49,0.08)] ring-1 ring-white/80"
+            ariaHidden
+          />
+        )}
+        action={items.length > 0 && (
+          <span className="shrink-0 text-sm tabular-nums text-slate-600">
+            {t("albumSize", { count: items.length })}
+          </span>
+        )}
+      />
 
       {loadError ? (
         <div className="section-card text-center">
@@ -302,7 +300,7 @@ function AlbumLightbox({
     return () => {
       document.body.style.overflow = overflow;
       if (opener?.isConnected && opener !== document.body) opener.focus({ preventScroll: true });
-      else if (album?.isConnected) album.querySelector<HTMLElement>(".back-link")?.focus();
+      else if (album?.isConnected) album.querySelector<HTMLElement>("[data-page-back]")?.focus();
     };
   }, []);
   // Removing a photo or reaching the last arrow can detach the focused button.
@@ -376,9 +374,10 @@ function AlbumLightbox({
           ref={closeButton}
           type="button"
           onClick={onClose}
-          className="min-h-11 rounded-full bg-white/15 px-4 py-2 text-sm font-medium text-white backdrop-blur transition hover:bg-white/20 active:bg-white/25"
+          aria-label={closeLabel}
+          className="tool-icon-button !bg-white/15 !text-white backdrop-blur hover:!bg-white/20 active:!bg-white/25"
         >
-          {closeLabel}
+          <ArrowLeftIcon className="tool-icon" aria-hidden="true" />
         </button>
         <span className="text-sm font-medium tabular-nums text-white/90" role="status">
           {index + 1} / {items.length}

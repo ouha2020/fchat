@@ -1,5 +1,81 @@
 # UI Iteration Latest
 
+## 2026-12-19 · R30 统一相册返回按钮
+
+- **audit / select**　Codex，TASKS_UI.md P2。相册的文字返回链接独占一行，大图关闭按钮误称返回聊天。
+- **implement**　app/album/page.tsx 复用 components/ui/PageHeader.tsx，箭头与头像、标题、数量同行。大图箭头回到相册，原缩略图消失时聚焦页头返回。同步 i18n、DESIGN_SYSTEM 与 family-actions.spec。
+- **validate**　与 R29 合并执行隔离 lint、typecheck、250 项单测、生产构建、git diff --check 和 24 项合成 Chromium 专项回归，均通过。个人预览复核三条返回路径、直接访问和重复来源参数，360、390、430px 下中日英 125% 字号无横向溢出。
+- **review / record**　保留 pageOrigin、移除确认和媒体权限。未改数据库、API、RPC。可单独回退相册页头、大图、共享组件、文案及测试。仅更新个人预览，真机触控待复核。
+
+## 2026-12-19 · R29 精简聊天右上角
+
+- **audit / select**　Codex，TASKS_UI.md P2。移除右上重复的悄悄话按钮，保留加号四项与私聊提示。
+- **implement**　app/chat/page.tsx 与 globals.css 改用独立搜索按钮。ChatInput 去掉只服务于顶部选人的状态同步和方法。同步 i18n、DESIGN_SYSTEM、xiaoya、composer-privacy 和 mobile-acceptance 测试。
+- **validate**　结果见 R30 联合回归。覆盖搜索焦点、加号选人和取消、草稿、收件人失效、输入法、小芽防误发、三宽和横屏。
+- **review / record**　私聊仍显示锁、收件人和退出操作，保留成员与消息内的私下回复。未改发送与授权逻辑。回退时仅还原顶部入口、关联状态、文案、样式和对应测试。
+
+## 2026-12-19 · R28 精简聊天页家庭菜单
+
+- **audit / select**　Codex，TASKS_UI.md P2。按用户截图移除家庭菜单里的「聊天背景」，保留壁纸操作。
+- **implement**　app/chat/page.tsx 移除默认背景下的折叠说明和自定义背景下的快捷链接。保留图片设背景、家庭设置恢复默认。同步 DESIGN_SYSTEM.md、xiaoya.spec 和 family-actions.spec。
+- **validate**　隔离 typecheck、lint、250 项单测、构建、diff 检查与 8 项合成 Chromium 回归通过。个人预览 3100 复核 360、390、430px 常规和短屏菜单、四个快捷入口、助理防误发和私聊收件人保护。未测真机。
+- **review / record**　壁纸存储、媒体权限、数据库、API、RPC 未改。仅更新个人预览。回滚可恢复家庭菜单原条件分支、图标导入和对应测试与说明。
+
+## 2026-12-19 · R27 聊天加号恢复四项快捷入口
+
+- **audit / select**　Codex，TASKS_UI.md P1。按用户要求恢复底部单手操作，保留顶部小芽和悄悄话。核对输入框、助理目标、选人、草稿和录音保护。
+- **implement**　ChatInput、globals.css、i18n、DESIGN_SYSTEM 与 xiaoya.spec。图片、位置、悄悄话、家庭助理共用原图标和入口处理函数。取消选人回到加号。私聊时禁用助理，明确退出后才可使用。
+- **validate**　隔离 lint、typecheck、250 项测试、生产构建及 diff 检查通过。合成 Chromium 31/31。另发现 320px、125% 字号英文标签越界，按文字分配列宽并为窄屏大字号增加两行布局，复测 12/12，三语 36 组布局检查通过，覆盖 360、390、430px 和横屏。未生成截图。
+- **review / record**　未改消息发送、助理解析、权限、接口和动画。个人预览用合成家庭核对顶部与加号、确认卡和私聊原文。真机软键盘仍待 iOS 与 Android 实测。回滚只需撤销本轮快捷入口、菜单布局、文案与对应测试。
+
+## 2026-12-19 · R26 入口整合与小芽收件人保护
+
+- **audit / select**　Codex，TASKS_UI.md R26a–c。核对聊天、设置、个人页、成员快捷方式、助理意图与卡片、原壁纸和返回来源。此前手输 @小芽 未命中旧称呼，附件菜单重复提供两种收件人入口。
+- **implement**　app/chat、ChatInput、lib/chatInputDraft 统一文字目标与草稿保护，悄悄话优先，收件人失效继续拦截。Xiaoya、globals.css 与 i18n 整合顶部入口和底部工具。保留进场和回应，点按只选中助理。家庭菜单按身份展示设置与邀请，按壁纸状态展开用法或定位现有设置。合并回到最新，保留首条未读、下拉、手动刷新与错误重试。app/settings 按来源精简快捷链接。同步 DESIGN_SYSTEM 和相关测试。
+- **validate**　隔离 typecheck、lint、250 项测试与生产构建通过。合成 Chromium 分步 7/7、27/27，合并后 46/46。覆盖私聊、助理、录音、输入法、通知、长历史、壁纸、角色和返回。另以 125% 字号检查 320、360、390、430、780px 和横屏，三语复核按钮可达性。个人预览 3100 用合成家庭复核助理确认卡、私聊原文与设置，未截图。无 test:lhci 脚本。
+- **review / record**　原配色、动画和身份权限保留。未改数据库、API、RPC、Push 或 SW。手输“明天九点”保留草稿并提示，改为“明天9点”生成待确认卡。真机键盘和触控留待 iOS、Android 复核。仅更新个人预览。回滚时按 R26c、b、a 依次还原导航、组件与收件人逻辑和对应测试，保留 R25 及此前改动。
+
+## 2026-12-19 · R25 聊天页顶部与底部重排
+
+- **audit / select**　Codex，TASKS_UI.md P1。对照用户提供的 Muse 与 R24 截图，保留家庭聊天配色、壁纸、相册、身份与权限。核对顶部操作、消息列表、输入和可视视口逻辑。
+- **implement**　app/chat、globals.css、ChatInput、ChatMessage、ChatMessageRow、Xiaoya、lib/i18n 与 DESIGN_SYSTEM。小芽居中进场，两侧提供家庭菜单、搜索和悄悄话。短对话靠近底部，点发件信息仍可去相册。胶囊输入栏下方仅在聊天页提供五个入口，软键盘占用视口时收起。
+- **validate**　隔离 lint、typecheck、231 项测试、构建和 diff 检查通过。Chromium 首轮 87/88，撤回测试点到整行中部空白。改为点实际气泡，复跑 27/27，覆盖千条历史、输入法、录音、私聊、通知定位、导航、壁纸与助理。另修复 320px 放大字号时按钮相交，125% 字号下复测 320、360、390、430、780、844px 的溢出和点击位置。无 test:lhci 脚本，未生成截图。
+- **review / record**　使用合成数据复核个人预览，未改其他页面、服务端和权限。正式站未发布。iOS 与 Android 真机键盘、安全区和触控仍需实测。回滚仅撤销本轮聊天组件、样式、文案与对应测试变更。
+
+## 2026-12-19 · R24 聊天页统一布局
+
+- **audit / select**　Codex，TASKS_UI.md P1。按两张参考图仅重排聊天页。核对 ChatSearch、成员入口、消息气泡及个人壁纸授权，保留原色、原功能与隐私边界。
+- **implement**　app/chat、ChatInput、globals.css、Xiaoya.module.css、lib/i18n 及 DESIGN_SYSTEM。搜索与家庭名居左，小芽居中，右侧保留带文字的三个入口。点按仅打招呼。从加号或成员入口指定助理时显示可移除标签，保留分开的草稿并限制媒体发送。移除深色覆盖和独立布局。
+- **validate**　隔离 lint、typecheck、231 项测试、生产构建和 diff 检查通过。Chromium 合成数据首轮 28/28，调整断行、短提示和增加壁纸断言后复测 9/9。覆盖 360、390、430px、短屏、横屏、输入法、录音、悄悄话、消息回流与确认卡。个人预览复核发送、招呼和确认提醒。无截图、无 test:lhci 脚本，未做真机手测。
+- **review / record**　顶部常规高度 65px，回应期间控件位置稳定。保留键盘与减少动态效果支持，无新增网络请求或持久化。未改其他页面、服务端与权限。后续真机复核键盘与安全区。回滚仅还原 R24 的页面、样式、输入栏、文案和关联测试，保留 R23 小芽素材。
+
+## 2026-12-19 · R23b 聊天页小芽进场与互动
+
+- **audit / select**　Codex，TASKS_UI.md P1。核对 ChatInput、聊天头部、成员入口、ChatSearch 和助理卡片。助理只处理文字，原输入栏的媒体会发到家庭聊天。私聊、确认卡、录音和通知定位需保持各自的对象与操作。
+- **implement**　app/chat、ChatInput、ChatMessage、ChatMessageRow、Xiaoya、globals.css、lib/i18n 和 DESIGN_SYSTEM。家庭入口挥手，助理模式居中探头、点按捧脸。搜索不重播，减少动态效果时只换表情。分开保留两份内存草稿，助理模式只收文字，处理迟到响应和私下回复。示例需要手动发送和确认。
+- **validate**　隔离环境下 lint、typecheck、231 项单元及路由测试、生产构建与 diff 检查通过。Chromium 相关回归 66 项通过。完善首次挥手和迟到响应后复测 19/20，失败用例原先在模拟写入后才拦截首个响应。改为写入前拒绝两次请求，复跑小芽专项 11/11 通过。合成数据覆盖 360、390、430px、短屏、横屏，使用控件位置断言，未生成截图。无 test:lhci 脚本。
+- **review / record**　复核键盘焦点与深色对比度。未新增业务请求或持久化，服务端契约和权限不变。无真机连接，后续在 iOS 与 Android 打开聊天，切换小芽、搜索和输入法，检查弹出键盘、触控、语音恢复及减少动态效果。回滚先还原本轮聊天页、输入栏、样式和文案，保留 R23a 头像。
+
+## 2026-12-19 · R23a 小芽角色统一
+
+- **audit / select**　Codex，TASKS_UI.md P2。成员页、菜单、助理消息和等待提示分别使用房子与文字头像。核对现有家庭图标、Next 本地图片指南和助理权限。
+- **implement**　新增透明三帧 public/xiaoya-poses.webp 与 components/ui/Xiaoya，复用到成员、ChatInput、ChatMessage 和聊天等待状态。仅展示角色，不替换家人头像或调整确认卡逻辑。
+- **validate / review / record**　隔离 typecheck、成员入口和助理取消与私聊两项 Chromium 测试及 diff 检查通过。三宽交互和工程回归与 R23b 合并核验。回滚时移除引用后再移除资源。
+
+## 2026-12-19 · R22 Android 锁屏消息与通知订阅
+
+- **audit / select**　Codex，TASKS_UI.md P1。按用户反馈排查聊天和悄悄话。隔离复现 Edge 补发使用普通优先级、停用端点被重新登记及过期订阅复用。未确定用户设备的实际漏收原因。
+- **implement**　Next 和 Supabase message-push 共用高优先级与一小时 TTL。设置按本机指纹、权限和有效状态展示，区分本机测试与远程推送。失效后手动重新开启，保留停用意愿和身份校验。未改消息内容、收件人、API、RPC、数据库或 SW。
+- **validate**　隔离副本 lint、typecheck、231 项单元及路由测试、构建与 diff 检查通过。相关 Chromium 回归首跑 69/70，修正测试对两个重试按钮的歧义后，Android 模拟的 4 项复跑通过，含 360、390、430px。模拟 Edge 发送对比 8 种新旧摘要一致，核对高优先级请求头和失败分类。
+- **review / record**　未提交或部署。需分别发布网页和 message-push，核对补发及重试任务执行情况，再用隔离家庭进行 Android 长时间锁屏实测。服务器发送时间不代表手机已显示。可分别回滚订阅逻辑与投递参数，两个发送端均撤销引用后再移除共享文件。
+
+## 2026-12-19 · R21 修改密码失败后原窗重试
+
+- **audit / select**　Codex，TASKS_UI.md P1。按用户反馈在 390px 复现旧版通过本地校验即关窗的问题。核对治理规范、Next 表单指南、PasswordField 和 accountClient。
+- **implement**　app/settings/page.tsx 与 components/Dialog.tsx 等待更新成功再关闭。失败保留两次输入并在窗内提示，提交中防重复和误关。保留身份校验和成功后重新登录。新增 tests/browser/settings-password.spec.ts。
+- **validate**　按锁文件在隔离副本安装。lint、typecheck、219 项单元与路由测试、19 项相关 Chromium 回归、生产构建及 git diff --check 通过。360、390、430px 宽和 520px 高下检查校验、焦点、重试、取消及跳转，使用合成账号和模拟响应。
+- **review / record**　密码只在当前表单中暂存，取消后重开为空。沿用既有字段和翻译，不回显服务端原始错误，不改认证、API、RPC 或数据库。未连真机，待在 iOS、Android 核对键盘弹出后纠错和重试。回滚时一并撤销本轮设置页、弹窗及测试改动。
+
 ## 2026-12-19 · R12 至 R20 · 本地自动化回归通过，待真机验证
 
 - **audit / select**　Codex 依据 TASKS_UI.md 在 R1–R11 工作区继续。已读治理文件与本地 Next 指南，沿用新芽绿和现有路由。设计使用 Stitch 官方本地流程及 product-design 的交互与层级方法。

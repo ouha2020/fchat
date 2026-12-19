@@ -1,19 +1,21 @@
 "use client";
 
 
-import { HomeIcon, CalendarDaysIcon, UsersIcon } from "@/components/ui/FamilyIcons";
-
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import AppLoading from "@/components/AppLoading";
+import { ChatBubbleOvalLeftIcon } from "@heroicons/react/24/solid";
 import {
   ArrowDownIcon, ArrowDownTrayIcon, ArrowPathIcon, ArrowUturnLeftIcon, BellAlertIcon, BellSlashIcon,
+  Bars2Icon, CalendarDaysIcon, Cog6ToothIcon, UserCircleIcon, UsersIcon,
   ClipboardDocumentIcon, InformationCircleIcon, LockClosedIcon, MagnifyingGlassIcon, PhotoIcon, RectangleStackIcon, TrashIcon, XMarkIcon,
 } from "@heroicons/react/24/outline";
 import ChatSearch from "@/components/ChatSearch";
+import Xiaoya, { XiaoyaGreeting } from "@/components/ui/Xiaoya";
 import ChatInput, { type ChatComposerHandle } from "@/components/ChatInput";
+import type { ChatTextDraft } from "@/lib/chatInputDraft";
 import ChatMessageRow, { type ChatMessageActions } from "@/components/ChatMessageRow";
 import MemberAvatarCircle from "@/components/MemberAvatarCircle";
 import type { AssistantCardEdit } from "@/components/AssistantActionCard";
@@ -150,8 +152,6 @@ const MESSAGE_ACTION_MENU_MARGIN = 8;
 const MESSAGE_ACTION_MENU_FALLBACK_WIDTH = 176;
 const MESSAGE_ACTION_MENU_FALLBACK_HEIGHT = 220;
 const MESSAGE_ACTION_MENU_MIN_VISIBLE_HEIGHT = 112;
-const chatHeaderIconClass =
-  "native-press flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-xs font-medium text-slate-600 hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600";
 const chatActionMenuButtonClass =
   "flex min-h-11 w-full items-center gap-2.5 whitespace-normal break-words px-3 py-2.5 text-left text-sm font-medium leading-5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:opacity-50";
 
@@ -429,58 +429,9 @@ function setWhisperParamInUrl(memberId: string): void {
 function removeKeeperParamFromUrl(): void {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
+  if (!url.searchParams.has("keeper")) return;
   url.searchParams.delete("keeper");
   window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
-}
-
-function setKeeperParamInUrl(): void {
-  if (typeof window === "undefined") return;
-  const url = new URL(window.location.href);
-  url.searchParams.set("keeper", "1");
-  url.searchParams.delete("whisper");
-  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
-}
-
-function keeperDraftFromText(text: string): string | null {
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-  const triggers = [
-    "@家庭助理",
-    "家庭助理",
-    "@おうちアシスタント",
-    "おうちアシスタント",
-    "@Home Assistant",
-    "Home Assistant",
-    "@おうち係",
-    "おうち係",
-    "小管家",
-    "家庭管家",
-  ];
-  const trigger = triggers.find((item) => trimmed.startsWith(item));
-  if (!trigger) return null;
-  return trimmed.slice(trigger.length).replace(/^[\s,，、:：]+/, "").trim();
-}
-
-function assistantDraftFromText(text: string): string | null {
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-  const triggers = [
-    "@家庭助理",
-    "家庭助理",
-    "@家庭管家",
-    "家庭管家",
-    "@小管家",
-    "小管家",
-    "@おうちアシスタント",
-    "おうちアシスタント",
-    "@ホームアシスタント",
-    "ホームアシスタント",
-    "@Home Assistant",
-    "Home Assistant",
-  ];
-  const trigger = triggers.find((item) => trimmed.startsWith(item));
-  if (!trigger) return null;
-  return trimmed.slice(trigger.length).replace(/^[\s,，、。:：]+/, "").trim();
 }
 
 function buildScheduleChangeCardInput(
@@ -608,32 +559,17 @@ async function notifyAssistantScheduleConfirmed(
 function AssistantReplyPendingBubble() {
   const { t } = useLanguage();
   return (
-    <div className="flex w-full gap-2 py-1" aria-live="polite">
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-100 text-sm font-semibold text-brand-700 shadow-sm ring-1 ring-white/80 sm:h-9 sm:w-9 sm:text-base">
-        家
-      </div>
-      <div className="flex min-w-0 max-w-[78%] flex-col items-start gap-1 sm:max-w-md">
-        <div className="flex max-w-full min-w-0 flex-wrap items-center gap-1.5 text-[11px] leading-4 text-slate-500">
-          <span className="truncate font-medium text-slate-700">
-            {t("assistantName")}
-          </span>
-        </div>
-        <div className="min-h-[112px] min-w-[11rem] rounded-[22px] bg-white/95 px-3.5 py-2.5 text-sm text-slate-700 shadow-[0_10px_26px_rgba(47,83,67,0.08)] ring-1 ring-white/80">
-          <div className="flex items-center gap-2">
-            <span className="font-medium">{t("assistantThinking")}</span>
-            <span className="flex items-center gap-1" aria-hidden>
-              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-brand-400 [animation-delay:-0.2s]" />
-              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-brand-400 [animation-delay:-0.1s]" />
-              <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-brand-400" />
-            </span>
-          </div>
-          <div className="mt-4 space-y-2" aria-hidden>
-            <span className="block h-2 w-28 animate-pulse rounded-full bg-brand-100" />
-            <span className="block h-2 w-20 animate-pulse rounded-full bg-slate-100" />
-            <span className="block h-8 w-32 animate-pulse rounded-full bg-slate-50 ring-1 ring-slate-100" />
-          </div>
-        </div>
-      </div>
+    <div className="flex w-full items-center gap-2 py-1" role="status">
+      <Xiaoya className="h-9 w-9 bg-brand-50" />
+      <span className="inline-flex min-h-11 items-center gap-2 rounded-[18px] rounded-tl-md bg-white px-3.5 py-2 text-sm text-slate-700">
+        <span className="sr-only">{t("xiaoyaName")} </span>
+        {t("assistantThinking")}
+        <span className="flex items-center gap-1" aria-hidden>
+          <span className="h-1.5 w-1.5 rounded-full bg-brand-400 motion-safe:animate-bounce [animation-delay:-0.2s]" />
+          <span className="h-1.5 w-1.5 rounded-full bg-brand-400 motion-safe:animate-bounce [animation-delay:-0.1s]" />
+          <span className="h-1.5 w-1.5 rounded-full bg-brand-400 motion-safe:animate-bounce" />
+        </span>
+      </span>
     </div>
   );
 }
@@ -743,7 +679,8 @@ export default function ChatPage() {
     // Empty or ambiguous links express private intent but identify no valid member.
     return targets.length === 1 && targets[0] ? targets[0] : "invalid-whisper";
   });
-  const [keeperMode, setKeeperMode] = useState(false);
+  const [keeperMode, setKeeperMode] = useState(() => typeof window !== "undefined" &&
+    whisperTargetId === null && new URLSearchParams(window.location.search).get("keeper") === "1");
   const [keeperDraftText, setKeeperDraftText] = useState<string | null>(null);
   const [keeperSubmitting, setKeeperSubmitting] = useState(false);
   const [importantNotifications, setImportantNotifications] = useState<
@@ -781,6 +718,8 @@ export default function ChatPage() {
     };
   }, []);
   const findButtonRef = useRef<HTMLButtonElement>(null);
+  const familyMenuRef = useRef<HTMLDialogElement>(null);
+  const [keyboardRaised, setKeyboardRaised] = useState(false);
   const [historyEnded, setHistoryEnded] = useState(false);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const [firstNewId, setFirstNewId] = useState<string | null>(null);
@@ -803,14 +742,13 @@ export default function ChatPage() {
   const messageActionMenuPanelRef = useRef<HTMLDivElement>(null);
   const messageActionMenuStateRef = useRef<MessageActionMenuState | null>(null);
   const messageActionMenuReturnFocusRef = useRef<HTMLElement | null>(null);
-  const privateReplyRef = useRef<ChatComposerHandle>(null);
+  const composerRef = useRef<ChatComposerHandle>(null);
   const chatComposerRef = useRef<HTMLDivElement>(null);
   const messageRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const historyAnchorRef = useRef<string | null>(null);
   function releaseHistoryAnchor() {
     historyAnchorRef.current = null;
   }
-  const lastHeaderTapRef = useRef(0);
   const pullStartYRef = useRef<number | null>(null);
   const didInitialScrollRef = useRef(false);
   const forceImmediateBottomScrollRef = useRef(false);
@@ -938,6 +876,9 @@ export default function ChatPage() {
       viewportFrame = 0;
       const rawHeight = visualViewport?.height ?? window.innerHeight;
       const height = Math.max(320, Math.round(rawHeight));
+      // Only collapse the shortcuts when the on-screen keyboard occupies the
+      // viewport. A hardware keyboard, landscape or zoom keeps them available.
+      setKeyboardRaised(visualViewport?.scale === 1 && window.innerHeight - rawHeight > 100);
       if (height === lastViewportHeight) return;
       lastViewportHeight = height;
       html.style.setProperty("--chat-viewport-height", `${height}px`);
@@ -1831,27 +1772,6 @@ export default function ChatPage() {
     }
   }, [t, toast]);
 
-  function isHeaderActionTarget(target: EventTarget | null): boolean {
-    return target instanceof Element && !!target.closest("a,button,input,[role=search]");
-  }
-
-  function handleHeaderDoubleClick(e: React.MouseEvent<HTMLElement>) {
-    if (isHeaderActionTarget(e.target)) return;
-    void refreshChatData(true);
-  }
-
-  function handleHeaderTouchEnd(e: React.TouchEvent<HTMLElement>) {
-    if (isHeaderActionTarget(e.target)) return;
-    const now = Date.now();
-    if (now - lastHeaderTapRef.current < 320) {
-      e.preventDefault();
-      lastHeaderTapRef.current = 0;
-      void refreshChatData(true);
-      return;
-    }
-    lastHeaderTapRef.current = now;
-  }
-
   // Title badge for unread count.
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -2154,6 +2074,13 @@ export default function ChatPage() {
     });
   }, []);
 
+  function jumpToLatest() {
+    suppressBottomScrollUntilRef.current = 0;
+    preserveScrollRef.current = null;
+    scrollToBottom("auto");
+    scrollRef.current?.focus({ preventScroll: true });
+  }
+
   // Track how close the user is to the newest message. All auto-scroll
   // decisions below consult this so reading history is never interrupted.
   useEffect(() => {
@@ -2348,12 +2275,15 @@ export default function ChatPage() {
 
   const whisperUnavailable = whisperTargetId !== null && !whisperTarget;
 
+  // The members link can pre-address one request. The chat itself has one URL
+  // and one layout. Never restore a recipient when the session refreshes.
   useEffect(() => {
-    if (!session || whisperTargetId) return;
-    setKeeperMode(new URL(window.location.href).searchParams.get("keeper") === "1");
-  }, [session, whisperTargetId]);
+    removeKeeperParamFromUrl();
+  }, []);
 
   function exitWhisperMode() {
+    // A mixed deep link must not switch to the assistant when a whisper ends.
+    removeKeeperParamFromUrl();
     setWhisperTargetId(null);
     removeWhisperParamFromUrl();
   }
@@ -2379,10 +2309,8 @@ export default function ChatPage() {
   }
 
   function enterKeeperMode(initialText = "") {
-    setWhisperTargetId(null);
-    removeWhisperParamFromUrl();
+    if (whisperTargetId !== null) return;
     setKeeperMode(true);
-    setKeeperParamInUrl();
     if (initialText.trim()) {
       setKeeperDraftText(initialText.trim());
     }
@@ -2852,7 +2780,7 @@ export default function ChatPage() {
     sourceMessageId: string | null,
     lookup: ScheduleLookupIntent,
   ) {
-    if (!session) return;
+    if (!session) return false;
     const matches = await searchScheduleItems(session, {
       rangeStart: new Date(lookup.rangeStart),
       rangeEnd: new Date(lookup.rangeEnd),
@@ -2862,11 +2790,11 @@ export default function ChatPage() {
     const activeMatches = matches.filter((item) => item.status === "active");
     if (activeMatches.length === 0) {
       toast.info(t("assistantScheduleMatchMissing"));
-      return;
+      return false;
     }
     if (activeMatches.length > 1) {
       toast.info(t("assistantScheduleMatchMultiple"));
-      return;
+      return false;
     }
 
     const item = activeMatches[0];
@@ -2884,6 +2812,7 @@ export default function ChatPage() {
         );
       }
     }
+    return true;
   }
 
   function handleOpenAssistantSchedule(card: AssistantActionCard) {
@@ -3126,38 +3055,33 @@ export default function ChatPage() {
       member.id === recipientId && member.id !== session?.member_id && member.status === "active");
   }
 
-  async function handleSendText(text: string): Promise<boolean> {
+  async function handleSendText(draft: ChatTextDraft, draftUnchanged: () => boolean): Promise<boolean> {
     if (!session || whisperUnavailable || !activeAudience(whisperTargetId)) return false;
+    if ((draft.to === "whisper" ? draft.memberId : null) !== whisperTargetId ||
+        (keeperMode && draft.to !== "assistant")) return false;
     const context = captureMessageCacheContext(session);
     if (!isMessageContextCurrent(context)) return false;
-    const explicitAssistantText = assistantDraftFromText(text) ?? keeperDraftFromText(text);
-    const isAssistantAddressed = !whisperTarget && (keeperMode || explicitAssistantText !== null);
-    const assistantText = keeperMode ? text.trim() : explicitAssistantText ?? text;
-    const latestTarget = latestOrdinaryVisibleMessage(messagesRef.current);
-    const assistantDrafts =
-      isAssistantAddressed && assistantText.trim()
-        ? parseAssistantIntents(assistantText, {
-            members: membersRef.current,
-            currentMemberId: session.member_id,
-            latestVisibleMessage: latestTarget,
-          })
-        : [];
-    const assistantDraft = assistantDrafts[0] ?? null;
 
     setSending(true);
     try {
-      if (isAssistantAddressed) {
-        if (!assistantText.trim()) {
+      if (draft.to === "assistant") {
+        if (!draft.text) {
           toast.info(t("assistantNeedTimeExample"));
           return false;
         }
 
+        const assistantDrafts = parseAssistantIntents(draft.text, {
+          members: membersRef.current,
+          currentMemberId: session.member_id,
+          latestVisibleMessage: latestOrdinaryVisibleMessage(messagesRef.current),
+        });
+        const assistantDraft = assistantDrafts[0];
         const pendingKey = `assistant-${Date.now()}`;
         if (assistantDraft?.reason === "schedule_lookup") {
-          let created = true;
+          let created = false;
           await runAssistantReplyAfterPause(pendingKey, async () => {
             try {
-              await createScheduleChangeAssistantCard(null, assistantDraft.scheduleLookup);
+              created = await createScheduleChangeAssistantCard(null, assistantDraft.scheduleLookup);
             } catch (assistantErr) {
               created = false;
               toast.error(
@@ -3193,10 +3117,8 @@ export default function ChatPage() {
               );
             }
           });
-          if (created && keeperMode) {
-            setKeeperMode(false);
-            removeKeeperParamFromUrl();
-          }
+          // A late card must not change the audience under the user's next sentence.
+          if (created && keeperMode && draftUnchanged()) exitKeeperMode();
           return created;
         } else {
           toast.info(t("assistantNeedTimeExample"));
@@ -3204,7 +3126,7 @@ export default function ChatPage() {
         }
       }
 
-      const { content, effect: eff } = transformForSending(text);
+      const { content, effect: eff } = transformForSending(draft.text);
       const id = await sendMessage(session, {
         type: "text",
         content,
@@ -3537,7 +3459,7 @@ export default function ChatPage() {
   function mayLeaveChat() {
     const warnings = [
       pendingImageFilesRef.current.size ? t("chatLeaveMedia") : "",
-      privateReplyRef.current?.hasUnsent() ? t("chatLeaveDraft") : "",
+      composerRef.current?.hasUnsent() ? t("chatLeaveDraft") : "",
     ].filter(Boolean);
     return !warnings.length || window.confirm(warnings.join("\n"));
   }
@@ -3672,9 +3594,11 @@ export default function ChatPage() {
     return null;
   }
 
+  const assistantActive = keeperMode && whisperTargetId === null;
+
   return (
     <div
-      className="chat-paper-bg flex overflow-hidden flex-col"
+      className="chat-scene chat-paper-bg flex overflow-hidden flex-col"
       onClickCapture={guardChatNavigation}
       style={{ height: "var(--chat-viewport-height, 100dvh)" }}
     >
@@ -3738,7 +3662,7 @@ export default function ChatPage() {
                 onClick={() => {
                   setMessageActionMenu(null);
                   setFinding(false);
-                  privateReplyRef.current?.replyPrivately(replyMember.id);
+                  composerRef.current?.replyPrivately(replyMember.id);
                 }}>
                 <LockClosedIcon className="h-5 w-5 shrink-0" aria-hidden />{t("chatPrivateReply", { name: replyMember.nickname })}
               </button>
@@ -3849,9 +3773,8 @@ export default function ChatPage() {
         onSubmit={handleCreateKeeperRequest}
       />
       <header
-        className="chat-topbar relative z-20 flex min-h-14 shrink-0 items-center justify-between gap-1 border-b border-stone-100 bg-white px-2 py-1 sm:px-5"
-        onDoubleClick={handleHeaderDoubleClick}
-        onTouchEnd={handleHeaderTouchEnd}
+        className="chat-topbar relative z-20 shrink-0"
+        data-searching={finding}
       >
         {finding ? (
           <ChatSearch messages={messages} members={memberMap} onJump={scrollToMessage}
@@ -3861,65 +3784,64 @@ export default function ChatPage() {
               requestAnimationFrame(() => findButtonRef.current?.focus({ preventScroll: true }));
             }} />
         ) : (
-          <>
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <HomeIcon className="hidden h-8 w-8 rounded-full bg-brand-50 p-1 min-[390px]:block" aria-hidden="true" />
-          <h1 className="min-w-0 truncate pl-1 text-lg font-bold leading-7 text-ink" title={session.family_name}>
-            {session.family_name}
-          </h1>
-        </div>
-        <div className="flex shrink-0 items-center gap-0.5 sm:gap-2">
-          <button type="button" ref={findButtonRef} className={chatHeaderIconClass}
-            aria-label={t("chatFind")} title={t("chatFind")} onClick={() => setFinding(true)}>
-            <MagnifyingGlassIcon className="h-6 w-6" aria-hidden />
-            {t("scheduleSearchShort")}
+          <button type="button" className="chat-family-trigger native-press"
+            aria-label={t("chatFamilyMenu") + " · " + session.family_name}
+            aria-haspopup="dialog" title={session.family_name}
+            onClick={() => familyMenuRef.current?.showModal()}>
+            <Bars2Icon className="h-6 w-6" aria-hidden />
           </button>
-          <Link
-            href="/schedule"
-            className={`${chatHeaderIconClass} relative`}
-
-            aria-label={scheduleAttentionDot ? t("scheduleTitle") + " · " + t("chatNewSchedule") : t("scheduleTitle")}
-            title={t("scheduleTitle")}
-            onClick={clearScheduleAttention}
-          >
-            <CalendarDaysIcon className="h-7 w-7" aria-hidden="true" />
-            {t("chatNavSchedule")}
-            {scheduleAttentionDot ? (
-              <span
-                aria-hidden="true"
-                className="absolute right-1 top-1 h-2.5 w-2.5 rounded-full bg-rose-500 shadow-sm ring-2 ring-white"
-              />
-            ) : null}
-          </Link>
-          <Link
-            href="/members"
-            className={chatHeaderIconClass}
-
-            aria-label={t("chatMembers")}
-            title={t("chatMembers")}
-          >
-            <UsersIcon className="h-7 w-7" aria-hidden="true" />
-            {t("chatMembers")}
-          </Link>
-          <Link
-            href="/me"
-            className={chatHeaderIconClass}
-            aria-label={t("meTitle")}
-            title={t("meTitle")}
-          >
-            <MemberAvatarCircle
-              session={session}
-              avatarRef={currentMember?.avatar_url ?? null}
-              name={currentMember?.nickname ?? "?"}
-              className="h-7 w-7 rounded-full bg-brand-50 text-sm font-semibold text-brand-950"
-              ariaHidden
-            />
-            {t("chatNavMe")}
-          </Link>
-        </div>
-          </>
+        )}
+        {whisperTargetId === null ? (
+          <XiaoyaGreeting onSpeak={() => composerRef.current?.addressAssistant()} />
+        ) : !finding && (
+          <div className="flex min-w-0 flex-col items-center justify-self-center text-violet-800">
+            <LockClosedIcon className="h-7 w-7" aria-hidden />
+            <span className="max-w-full truncate text-xs font-semibold">{t("inputWhisper")}</span>
+          </div>
+        )}
+        {!finding && (
+          <button type="button" ref={findButtonRef} className="chat-search-trigger native-press"
+            aria-label={t("chatFind")} title={t("chatFind")} onClick={() => setFinding(true)}>
+            <MagnifyingGlassIcon className="h-5 w-5" aria-hidden />
+            <span>{t("chatSearchShort")}</span>
+          </button>
         )}
       </header>
+      <dialog ref={familyMenuRef} aria-labelledby="chat-family-name" className="chat-family-menu"
+        onClick={event => {
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}>
+        <div className="p-3">
+          <div className="flex items-center gap-2 border-b border-stone-100 pb-2 pl-2">
+            <MemberAvatarCircle session={session} avatarRef={currentMember?.avatar_url ?? null}
+              name={currentMember?.nickname ?? "?"} ariaHidden
+              className="h-10 w-10 shrink-0 rounded-full bg-brand-50 text-base font-semibold text-brand-950" />
+            <div className="min-w-0 flex-1">
+              <h1 id="chat-family-name" className="font-bold text-ink [overflow-wrap:anywhere]">{session.family_name}</h1>
+              <p className="flex flex-wrap gap-x-2 text-sm text-slate-600">
+                <span className="truncate">{currentMember?.nickname ?? session.nickname}</span>
+                <span>{t("membersCount", { count: members.filter(m => m.status === "active").length })}</span>
+              </p>
+            </div>
+            <button type="button" className="btn-icon inline-flex shrink-0 items-center justify-center rounded-full" aria-label={t("commonCancel")}
+              onClick={() => familyMenuRef.current?.close()}>
+              <XMarkIcon className="h-5 w-5" aria-hidden />
+            </button>
+          </div>
+          <Link className="chat-family-action native-press" href="/settings"
+            onClick={() => familyMenuRef.current?.close()}>
+            <Cog6ToothIcon className="h-5 w-5 shrink-0" aria-hidden />
+            <span>{t("settingsTitle")}</span>
+            {session.is_admin && <span className="ml-auto text-sm text-brand-700">{t("membersInvite")}</span>}
+          </Link>
+          <button type="button" className="chat-family-action native-press" onClick={() => {
+            familyMenuRef.current?.close();
+            void refreshChatData(true);
+          }}>
+            <ArrowPathIcon className="h-5 w-5" aria-hidden />{t("meRefresh")}
+          </button>
+        </div>
+      </dialog>
 
       {offline ? (
         <div role="status" className="bg-amber-50 px-4 py-1.5 text-sm text-amber-900">
@@ -3952,7 +3874,7 @@ export default function ChatPage() {
         onKeyDownCapture={releaseHistoryAnchor}
         onTouchStart={handleMessagesTouchStart}
         onTouchEnd={handleMessagesTouchEnd}
-        className="native-scroll chat-paper-bg peer/history min-h-0 flex-1 overflow-y-auto bg-cover bg-center bg-no-repeat px-3 pt-3 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600 sm:px-5"
+        className="native-scroll chat-paper-bg peer/history min-h-0 flex-1 overflow-y-auto bg-cover bg-center bg-no-repeat pt-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600"
         role="log"
         tabIndex={0}
         aria-describedby="chat-keyboard-help"
@@ -3976,7 +3898,7 @@ export default function ChatPage() {
           className={
             messages.length === 0 && !assistantReplyPending
               ? "flex min-h-full flex-col justify-center pb-4"
-              : "space-y-2.5 pb-3"
+              : "chat-thread space-y-3"
           }
         >
           {loadingOlderMessages ? (
@@ -3988,7 +3910,7 @@ export default function ChatPage() {
             messageRows
           )}
           {assistantReplyPending ? <AssistantReplyPendingBubble /> : null}
-          <div ref={messagesEndRef} aria-hidden className="h-4" />
+          <div ref={messagesEndRef} aria-hidden className="h-1" />
         </div>
       </div>
 
@@ -3999,8 +3921,8 @@ export default function ChatPage() {
         {t("chatKeyboardHint")}
       </p>
 
-      <div ref={chatComposerRef} className="relative z-40 shrink-0">
-        {awayFromLatest && !finding ? (
+      <div ref={chatComposerRef} data-keyboard={keyboardRaised} className="chat-compose-stack relative z-40 shrink-0">
+        {awayFromLatest && !finding && (firstNewId || keyboardRaised) ? (
           <div className="absolute bottom-full right-3 mb-2 flex max-w-[calc(100%-1.5rem)] items-center gap-2">
             {firstNewId && (
               <button type="button" className="native-press min-h-11 min-w-0 rounded-full bg-brand-900 px-3 py-1.5 text-sm font-semibold text-white shadow-sm"
@@ -4017,53 +3939,55 @@ export default function ChatPage() {
                 {t("chatNewBelow")}
               </button>
             )}
-            <button type="button" className="native-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-brand-800 shadow-sm ring-1 ring-stone-200"
-              aria-label={t("chatLatest")} title={t("chatLatest")} onClick={() => {
-                suppressBottomScrollUntilRef.current = 0;
-                preserveScrollRef.current = null;
-                scrollToBottom("auto");
-                scrollRef.current?.focus({ preventScroll: true });
-              }}>
-              <ArrowDownIcon className="h-5 w-5" aria-hidden />
-            </button>
+            {keyboardRaised && (
+              <button type="button" className="native-press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-brand-800 shadow-sm ring-1 ring-stone-200"
+                aria-label={t("chatLatest")} title={t("chatLatest")} onClick={jumpToLatest}>
+                <ArrowDownIcon className="h-5 w-5" aria-hidden />
+              </button>
+            )}
           </div>
         ) : null}
-      {keeperMode && !whisperTargetId ? (
-        <div
-          className="mx-auto flex min-h-11 w-full max-w-3xl items-center justify-between gap-2 border-t border-brand-100/70 bg-brand-50/90 px-3 text-sm text-brand-950 shadow-none backdrop-blur-xl sm:px-4"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white text-xs font-black text-brand-700 ring-1 ring-brand-100">
-              <HomeIcon className="h-4 w-4" aria-hidden="true" />
-            </span>
-            <span className="truncate font-semibold">{t("keeperModeLabel")}</span>
-          </div>
-          <button
-            type="button"
-            className="native-press min-h-11 shrink-0 rounded-full px-2.5 py-1 text-sm font-semibold text-brand-700 hover:bg-brand-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
-            onClick={exitKeeperMode}
-          >
-            {t("whisperExit")}
+        <ChatInput
+          replyRef={composerRef}
+          key={session.family_id + ":" + session.member_id}
+          onExitWhisper={exitWhisperMode}
+          sending={sending}
+          onSendText={handleSendText}
+          onPickImage={handlePickImage}
+          onSendLocation={handleSendLocation}
+          onSendAudio={handleSendAudio}
+          members={members}
+          currentMemberId={session.member_id}
+          whisperTargetId={whisperTargetId}
+          onSelectWhisper={enterWhisperMode}
+          keeperMode={assistantActive}
+          onOpenKeeper={() => enterKeeperMode()}
+          onExitKeeper={exitKeeperMode}
+        />
+        <nav className="chat-dock" aria-label={t("chatNavigation")}>
+          <button type="button" className="native-press" aria-current="page"
+            title={t("chatLatest")} aria-label={t(awayFromLatest ? "chatLatest" : "settingsChatLink")}
+            onClick={jumpToLatest}>
+            {awayFromLatest ? <ArrowDownIcon aria-hidden /> : <ChatBubbleOvalLeftIcon aria-hidden />}
           </button>
-        </div>
-      ) : null}
-
-      <ChatInput
-        replyRef={privateReplyRef}
-        key={session.family_id + ":" + session.member_id}
-        onExitWhisper={exitWhisperMode}
-        sending={sending}
-        onSendText={handleSendText}
-        onPickImage={handlePickImage}
-        onSendLocation={handleSendLocation}
-        onSendAudio={handleSendAudio}
-        members={members}
-        currentMemberId={session.member_id}
-        whisperTargetId={whisperTargetId}
-        onSelectWhisper={enterWhisperMode}
-        keeperMode={keeperMode}
-        onOpenKeeper={() => enterKeeperMode()}
-      />
+          <Link href="/album" className="native-press" aria-label={t("albumMineTitle")} title={t("albumMineTitle")}>
+            <PhotoIcon aria-hidden />
+          </Link>
+          <Link href="/members" className="native-press" aria-label={t("chatMembers")} title={t("chatMembers")}>
+            <UsersIcon aria-hidden />
+          </Link>
+          <Link href="/schedule" className="native-press relative"
+            aria-label={scheduleAttentionDot ? t("scheduleTitle") + " · " + t("chatNewSchedule") : t("scheduleTitle")}
+            title={t("scheduleTitle")} onClick={clearScheduleAttention}>
+            <CalendarDaysIcon aria-hidden />
+            {scheduleAttentionDot && (
+              <span aria-hidden className="absolute left-1/2 top-1 ml-1.5 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white" />
+            )}
+          </Link>
+          <Link href="/me" className="native-press" aria-label={t("meTitle")} title={t("meTitle")}>
+            <UserCircleIcon aria-hidden />
+          </Link>
+        </nav>
       </div>
     </div>
   );

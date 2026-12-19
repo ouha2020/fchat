@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { LocalSession } from "@/lib/authLocal";
+import { createLatestRequestGate } from "@/lib/latestRequest";
+import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
 import {
   checkPushSubscriptionHealth,
   DEFAULT_PUSH_PREFERENCES,
@@ -16,7 +18,11 @@ import {
   type PushSupportState,
 } from "@/lib/pushNotificationService";
 
-export function usePushNotificationControls(session: LocalSession | null) {
+export function usePushNotificationControls(
+  session: LocalSession | null,
+  { syncOnResume = true } = {},
+) {
+  const refreshRequests = useRef(createLatestRequestGate());
   const [support, setSupport] = useState<PushSupportState | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [preferences, setPreferences] = useState<PushPreferences>(
@@ -25,6 +31,7 @@ export function usePushNotificationControls(session: LocalSession | null) {
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
+    const latest = refreshRequests.current.begin();
     if (!session) {
       setSupport(null);
       setEnabled(false);
@@ -32,51 +39,52 @@ export function usePushNotificationControls(session: LocalSession | null) {
       return;
     }
 
-    setSupport(getPushSupportState());
+    const context = captureMessageCacheContext(session);
+    const current = () => latest() && isMessageContextCurrent(context);
+    const nextSupport = getPushSupportState();
+    setSupport(nextSupport);
     setPreferences(getPushPreferences(session));
     try {
-      const hasSubscription = Boolean(await getCurrentPushSubscription());
-      setEnabled(hasSubscription);
-      if (hasSubscription) {
-        void checkPushSubscriptionHealth(session).catch(() => undefined);
+      const subscription = await getCurrentPushSubscription();
+      if (!current()) return;
+      setEnabled(Boolean(subscription));
+      if (subscription && syncOnResume) {
+        const status = await checkPushSubscriptionHealth(session).catch(() => null);
+        if (current() && status && status !== "ok" && status !== "resubscribed") {
+          setEnabled(false);
+        }
       }
     } catch {
-      setEnabled(false);
+      if (current()) setEnabled(false);
     }
-  }, [session]);
+  }, [session, syncOnResume]);
 
   useEffect(() => {
-    let cancelled = false;
-
-    async function run() {
-      if (cancelled) return;
-      await refresh();
-    }
-
-    void run();
-
+    const requests = refreshRequests.current;
     const handleFocus = () => {
-      void run();
+      if (!document.hidden) void refresh();
     };
 
+    if (busy) return;
+    void refresh();
     window.addEventListener("focus", handleFocus);
+    window.addEventListener("online", handleFocus);
     document.addEventListener("visibilitychange", handleFocus);
     return () => {
-      cancelled = true;
+      requests.invalidate();
       window.removeEventListener("focus", handleFocus);
+      window.removeEventListener("online", handleFocus);
       document.removeEventListener("visibilitychange", handleFocus);
     };
-  }, [refresh]);
+  }, [refresh, busy]);
 
   const enable = useCallback(async () => {
     if (!session) return;
     setBusy(true);
     try {
-      setSupport(getPushSupportState());
-      await subscribeToPush(session, preferences);
+      await subscribeToPush(session, { ...preferences, messagesEnabled: true });
       setPreferences(getPushPreferences(session));
       setEnabled(true);
-      setSupport(getPushSupportState());
     } finally {
       setBusy(false);
     }
@@ -88,7 +96,6 @@ export function usePushNotificationControls(session: LocalSession | null) {
     try {
       await unsubscribePush(session);
       setEnabled(false);
-      setSupport(getPushSupportState());
     } finally {
       setBusy(false);
     }

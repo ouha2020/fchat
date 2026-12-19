@@ -27,9 +27,12 @@ import {
   validateMember,
 } from "@/lib/familyService";
 import LanguagePicker from "@/components/ui/LanguagePicker";
-import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
+import { assertMessageContext, captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
 import {
+  currentPushEndpoint,
   fetchPushDiagnostics,
+  isPushReady,
+  isPushSubscriptionExpired,
   pushNotificationErrorMessage,
   type PushDiagnostics,
 } from "@/lib/pushNotificationService";
@@ -56,7 +59,8 @@ export default function SettingsPage() {
   const copyPending = useRef(false);
   const diagnosticsRequests = useRef(createLatestRequestGate());
   const [diagFailed, setDiagFailed] = useState(false);
-  const push = usePushNotificationControls(session);
+  // Settings reads the server state below. Never re-save an endpoint while diagnosing it.
+  const push = usePushNotificationControls(session, { syncOnResume: false });
 
   useEffect(() => {
     if (!showFamilyCode) return;
@@ -76,9 +80,10 @@ export default function SettingsPage() {
   const [reminderHealth, setReminderHealth] =
     useState<ScheduleReminderHealth | null>(null);
   const [reminderHealthLoading, setReminderHealthLoading] = useState(false);
-  const pushReady =
-    push.enabled &&
-    (diagnostics ? isCurrentEndpointSaved(diagnostics) : true);
+  const endpoint = currentPushEndpoint(diagnostics);
+  const pushReady = !diagFailed && isPushReady(diagnostics);
+  const needsRenewal = !diagFailed && diagnostics?.subscriptionExists &&
+    (endpoint?.disabled_reason === "gone" || isPushSubscriptionExpired(diagnostics.subscriptionExpiration));
 
   const loadDiagnostics = useCallback(async () => {
     if (!session) return;
@@ -197,13 +202,21 @@ export default function SettingsPage() {
     };
   }, [language, retryNonce, router, t]);
 
+  // The background section appears only after the member has been validated.
+  useEffect(() => {
+    if (loading || !hasWallpaper || window.location.hash !== "#chat-background") return;
+    const section = document.getElementById("chat-background");
+    section?.scrollIntoView({ block: "center" });
+    section?.querySelector("button")?.focus({ preventScroll: true });
+  }, [loading, hasWallpaper]);
+
   useEffect(() => {
     const requests = diagnosticsRequests.current;
     if (session && push.support?.supported) {
       void loadDiagnostics();
     }
     return () => requests.invalidate();
-  }, [session, loadDiagnostics, push.enabled, push.support?.supported]);
+  }, [session, loadDiagnostics, push.support]);
 
   async function withOwnerAccount(action: string, fn: () => Promise<void>) {
     if (!session?.is_admin) {
@@ -253,13 +266,14 @@ export default function SettingsPage() {
     }
     const context = captureMessageCacheContext(session);
     await withOwnerAccount("changeAccountPassword", async () => {
-      const result = await dialog.accountPassword();
-      if (!result || !isMessageContextCurrent(context)) return;
-      await updateAccountPassword(result.newPassword);
-      if (!isMessageContextCurrent(context)) return;
+      const saved = await dialog.accountPassword((password) => {
+        assertMessageContext(context);
+        return updateAccountPassword(password);
+      });
+      if (!saved || !isMessageContextCurrent(context)) return;
       toast.success(t("settingsAccountPasswordChanged"));
       await getSupabaseAuth().auth.signOut();
-      router.replace("/login?reset=1");
+      if (isMessageContextCurrent(context)) router.replace("/login?reset=1");
     });
   }
 
@@ -364,8 +378,6 @@ export default function SettingsPage() {
     setBusy("push");
     try {
       await push.enable();
-      // A change in enabled state already triggers the diagnostics effect.
-      if (push.enabled) await loadDiagnostics();
       toast.success(t("settingsPushEnabledAlert"));
     } catch (err) {
       toast.error(pushNotificationErrorMessage(err, t));
@@ -512,14 +524,11 @@ export default function SettingsPage() {
               value={session.is_admin ? t("commonYes") : t("commonNo")}
             />
           </SettingsGroup>
-          <nav className="settings-action-grid" aria-label={t("settingsMyProfile")}>
-            <Link href="/me" className="btn-secondary">{t("meTitle")}</Link>
-            <Link href="/members" className="btn-secondary">{t("chatMembers")}</Link>
-          </nav>
+          <SettingsProfileLinks />
         </SettingsSection>
 
         {hasWallpaper && (
-          <SettingsSection title={t("wallpaperTitle")}>
+          <SettingsSection id="chat-background" title={t("wallpaperTitle")} description={t("wallpaperHowTo")}>
             <SettingsGroup>
               <ActionRow label={t("wallpaperReset")} disabled={!!busy} onClick={async () => {
                 const context = captureMessageCacheContext(session);
@@ -565,7 +574,7 @@ export default function SettingsPage() {
                 <SettingsRow
                   label={t("settingsPushNewMessages")}
                   value={
-                    push.enabled && (diagFailed || (diagLoading && !diagnostics)) ? (
+                    diagFailed || !diagnostics ? (
                       <span role="status" className="text-sm text-slate-600">
                         {t(diagLoading ? "commonLoading" : "settingsUnknownPush")}
                       </span>
@@ -580,10 +589,10 @@ export default function SettingsPage() {
               <div className="settings-action-grid mt-3">
                 <SoftButton
                   variant="primary"
-                  disabled={!!busy || push.busy || pushReady || (push.enabled && diagLoading)}
+                  disabled={!!busy || push.busy || pushReady || diagLoading}
                   onClick={handleEnablePush}
                 >
-                  {busy === "push" && !push.enabled ? t("commonLoading") : t("settingsPushEnable")}
+                  {busy === "push" && !pushReady ? t("commonLoading") : t("settingsPushEnable")}
                 </SoftButton>
                 <SoftButton
                   disabled={!!busy || push.busy || !push.enabled}
@@ -595,6 +604,10 @@ export default function SettingsPage() {
               {push.support.permission === "denied" ? (
                 <InfoPanel tone="danger" className="mt-3">
                   {t("settingsPushDenied")}
+                </InfoPanel>
+              ) : needsRenewal ? (
+                <InfoPanel className="mt-3">
+                  {t("settingsPushNeedsRenewal")}
                 </InfoPanel>
               ) : null}
               <InfoPanel className="mt-3">
@@ -654,13 +667,15 @@ export default function SettingsPage() {
               <DiagRow
                 label={t("settingsPushDiagnosticsEndpoint")}
                 value={
-                  isCurrentEndpointSaved(diagnostics)
+                  pushReady
                     ? t("settingsPushDiagnosticsEndpointSaved")
-                    : diagnostics.subscriptionEndpointFingerprint
-                      ? t("settingsPushDiagnosticsEndpointNotSaved")
-                      : "-"
+                    : endpoint
+                      ? t("settingsPushDiagnosticsEndpointInactive")
+                      : diagnostics.subscriptionEndpointFingerprint
+                        ? t("settingsPushDiagnosticsEndpointNotSaved")
+                        : "-"
                 }
-                ok={isCurrentEndpointSaved(diagnostics)}
+                ok={pushReady}
               />
               <DiagRow
                 label={t("settingsPushDiagnosticsPlatform")}
@@ -670,10 +685,8 @@ export default function SettingsPage() {
               <DiagRow
                 label={t("settingsPushDiagnosticsLastNotified")}
                 value={
-                  diagnostics.serverSubscriptions[0]?.last_notified_at
-                    ? new Date(
-                        diagnostics.serverSubscriptions[0].last_notified_at,
-                      ).toLocaleString()
+                  endpoint?.last_notified_at
+                    ? new Date(endpoint.last_notified_at).toLocaleString()
                     : t("settingsPushDiagnosticsNever")
                 }
                 ok={true}
@@ -791,6 +804,17 @@ export default function SettingsPage() {
   );
 }
 
+function SettingsProfileLinks() {
+  const { t } = useLanguage();
+  const { source } = pageOrigin(useSearchParams().getAll("from"));
+  return (
+    <nav className="settings-action-grid [&>:only-child]:col-span-full" aria-label={t("settingsMyProfile")}>
+      {source !== "me" && <Link href="/me" className="btn-secondary">{t("meTitle")}</Link>}
+      {source !== "members" && <Link href="/members" className="btn-secondary">{t("chatMembers")}</Link>}
+    </nav>
+  );
+}
+
 function SettingsHeader({ session }: { session: LocalSession }) {
   const { t } = useLanguage();
   const origin = pageOrigin(useSearchParams().getAll("from"));
@@ -897,16 +921,18 @@ function maskFamilyCode(code: string): string {
 }
 
 function SettingsSection({
+  id,
   title,
   description,
   children,
 }: {
+  id?: string;
   title?: string;
   description?: string;
   children: ReactNode;
 }) {
   return (
-    <section className="section-card mt-3">
+    <section id={id} className="section-card mt-3">
       {title ? (
         <div className="mb-3">
           <h2 className="text-base font-semibold text-ink">
@@ -1140,14 +1166,5 @@ function DiagRow({
         <span className="min-w-0 [overflow-wrap:anywhere]">{value}</span>
       </span>
     </div>
-  );
-}
-
-function isCurrentEndpointSaved(diagnostics: PushDiagnostics): boolean {
-  return Boolean(
-    diagnostics.subscriptionEndpointFingerprint &&
-      diagnostics.serverSubscriptions.some(
-        (sub) => sub.endpointFingerprint === diagnostics.subscriptionEndpointFingerprint,
-      ),
   );
 }

@@ -1,0 +1,114 @@
+.portrait {
+  display: inline-block;
+  flex-shrink: 0;
+  position: relative;
+  overflow: hidden;
+  border-radius: 50%;
+  vertical-align: middle;
+  pointer-events: none;
+  user-select: none;
+}
+
+.actor {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 92%;
+}
+
+.strip {
+  display: block;
+  width: 300%;
+  height: 100%;
+  max-width: none;
+}
+
+.portrait[data-pose="wave"] .strip { transform: translateX(-33.333333%); }
+.portrait[data-pose="smile"] .strip { transform: translateX(-66.666667%); }
+
+.greeting {
+  display: flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  justify-self: center;
+  width: clamp(84px, min(24cqw, 16cqh), 144px);
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 36px;
+}
+
+.greeting:focus-visible {
+  outline: 2px solid theme("colors.brand.600");
+  outline-offset: 2px;
+}
+
+/* Search briefly occupies the header. Keep the actor mounted so the
+   entrance doesn't restart when returning to the conversation. */
+[data-searching="true"] .greeting {
+  position: absolute;
+  visibility: hidden;
+}
+
+.hero {
+  width: 100%;
+  aspect-ratio: 1;
+}
+
+.name {
+  @apply bg-brand-100 text-brand-950;
+  position: relative;
+  margin-top: -13px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 2px 11px;
+  border-radius: 999px;
+  white-space: nowrap;
+  font-size: .875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+}
+
+.greeting[data-hello="true"] .name {
+  @apply bg-brand-500 text-brand-950;
+}
+
+@container chat (max-height: 560px) {
+  .greeting, .hero { width: 44px; }
+  .name { @apply sr-only; }
+  .greeting[data-hello="true"] .hero { @apply bg-brand-100; }
+}
+
+/* Move the entire figure, then change frames in discrete steps, never tween the strip. */
+@media (prefers-reduced-motion: no-preference) {
+  .greeting .portrait[data-loading="true"] .actor { opacity: 0; }
+  .greeting .portrait[data-enter="true"] .actor {
+    animation: peek 680ms cubic-bezier(.22,.8,.29,1) both;
+  }
+  .greeting .portrait[data-enter="true"] .strip {
+    animation: hello 1450ms steps(1, end) both;
+  }
+  .greeting[data-hello="true"] .actor {
+    animation: nod 450ms ease-out;
+  }
+}
+
+@keyframes peek {
+  from { transform: translateY(90%) rotate(-8deg); opacity: 0; }
+  46% { transform: translateY(-2%) rotate(3deg); opacity: 1; }
+  72% { transform: translateY(3%) rotate(-2deg); }
+  to { transform: none; opacity: 1; }
+}
+
+@keyframes hello {
+  0%, 100% { transform: translateX(0); }
+  19%, 55% { transform: translateX(-33.333333%); }
+  45% { transform: translateX(0); }
+}
+
+@keyframes nod {
+  0%, 100% { transform: none; }
+  35% { transform: translateY(5%) rotate(-5deg); }
+  68% { transform: translateY(0) rotate(3deg); }
+}

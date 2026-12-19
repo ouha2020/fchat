@@ -31,6 +31,7 @@ export default defineConfig({
       NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:4319",
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_browser_regression_fixture",
       NEXT_PUBLIC_SUPABASE_ANON_KEY: "browser-regression-fixture",
+      NEXT_PUBLIC_VAPID_PUBLIC_KEY: "AQID", // Synthetic value for the mocked PushManager only.
       NEXT_TELEMETRY_DISABLED: "1",
     },
   },

@@ -5,7 +5,8 @@ import MemberSearch, { matchesMember } from "@/components/ui/MemberSearch";
 import { useListReturn } from "@/components/ui/useListReturn";
 import PageHeader from "@/components/ui/PageHeader";
 
-import { HomeIcon, LockClosedIcon } from "@/components/ui/FamilyIcons";
+import { LockClosedIcon } from "@/components/ui/FamilyIcons";
+import Xiaoya from "@/components/ui/Xiaoya";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -225,16 +226,14 @@ export default function MembersPage() {
             href="/chat?keeper=1"
             className="native-press flex min-w-0 items-center gap-3 rounded-[18px] bg-brand-100 px-4 py-3 text-brand-950 transition hover:bg-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
             aria-label={t("keeperTalk")}
-            aria-describedby="keeper-description"
+            aria-describedby="keeper-name keeper-description"
           >
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white">
-              <HomeIcon className="h-9 w-9" aria-hidden="true" />
-            </span>
+            <Xiaoya className="h-14 w-14 bg-white/75" pose="wave" />
             <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
               <span className="flex flex-wrap items-center gap-1.5 text-base font-bold">
-                {t("keeperName")}
+                <span id="keeper-name">{t("xiaoyaName")}</span>
                 <span className="rounded-full bg-white/80 px-2 py-1 text-xs font-medium text-brand-800">
-                  {t("membersKeeperRole")}
+                  {t("keeperName")}
                 </span>
               </span>
               <span id="keeper-description" className="mt-1 block text-sm leading-5 text-brand-800">

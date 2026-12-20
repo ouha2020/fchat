@@ -78,7 +78,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       url: data.signedUrl,
       expiresIn: SIGNED_URL_EXPIRES_SECONDS,
-    });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err) {
     return badRequest(err, "media_sign_failed");
   }

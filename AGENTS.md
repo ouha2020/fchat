@@ -102,6 +102,15 @@ git diff --check
   3. 用 `/admin/system-health` 或 SQL 对账
   4. 再合并/发布前端
 
+## 正式发布前的安全检查
+
+每次正式发布、合并到自动部署分支或重新发布旧版本前均须完成下列检查。计费与发布确认规则仍然有效。
+
+1. 按 [SECURITY.md](SECURITY.md) 核对候选版本相对上次正式版的变更、依赖和权限边界。记录候选提交与合并基线，修复后复测，候选代码或合并结果变化须重检。
+2. 在无真实凭据的隔离副本执行 `npm ci --ignore-scripts --no-audit`、安装 Chromium 后执行 `npm run security:release`。使用合成数据，禁止将权限用例连到生产库。运行边界见 [浏览器回归](docs/browser-regression.md#正式发布检查)。
+3. 核实邀请制 Auth、管理员权限、私有 Storage、部署密钥与系统健康状态。按 [实网验收步骤](docs/commercial-acceptance-runbook.md) 在获授权的隔离环境复核相关业务与真机行为。只记录脱敏结论，缺少证据须标明。
+4. 合并前确认候选变更的 GitHub Actions `CI / check` 成功。检查失败、关键用例跳过、关键环境证据缺失或仍有 P0/P1 安全问题时停止发布，修复并复核后再继续。不得用 main 推送后的检查替代合并前检查。
+
 ## 身份模型
 
 本项目是混合身份模型。

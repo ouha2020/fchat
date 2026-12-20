@@ -32,7 +32,7 @@ export function isAssistantScheduleActionDoneMessage(message: Message): boolean 
 
 export function isMessageVisibleToSession(
   message: Message,
-  activeSession: LocalSession,
+  activeSession: Pick<LocalSession, "family_id" | "member_id">,
 ): boolean {
   if (message.family_id !== activeSession.family_id) return false;
   if (isAssistantCardSystemMessage(message)) {

@@ -1,7 +1,23 @@
 import type { Message } from "@/types/message";
 
+const recalledFields = {
+  content: null, image_url: null, audio_url: null, audio_duration_ms: null,
+  latitude: null, longitude: null, address: null, map_url: null,
+  effect_id: null, effect_caption: null, system_event_payload: null,
+} satisfies Partial<Message>;
+const recalledKeys = Object.keys(recalledFields) as (keyof typeof recalledFields)[];
+
+// Keep ordering, audience and recall metadata. Never retain a second copy of
+// the original content in a recalled row, even for old snapshots on disk.
+export function redactRecalledMessage(message: Message): Message {
+  if (!message.deleted_at || (!message.local_preview_url && !message.upload_status &&
+      message.upload_progress == null && recalledKeys.every(key => message[key] == null))) return message;
+  const { local_preview_url: _url, upload_status: _status, upload_progress: _progress, ...row } = message;
+  return { ...row, ...recalledFields };
+}
+
 export function normalizeMessage(message: Message): Message {
-  return {
+  return redactRecalledMessage({
     ...message,
     family_seq: normalizeFamilySeq(message.family_seq),
     recipient_member_id: message.recipient_member_id ?? null,
@@ -12,7 +28,7 @@ export function normalizeMessage(message: Message): Message {
       message.deleted_at ??
       message.created_at ??
       new Date(0).toISOString(),
-  };
+  });
 }
 
 function normalizeFamilySeq(value: Message["family_seq"] | string | undefined): number | null {

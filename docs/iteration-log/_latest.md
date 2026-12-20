@@ -1,5 +1,24 @@
 # UI Iteration Latest
 
+## 2026-12-20 · R48 正式发布前安全检查
+
+- **audit / select**　Codex，TASKS_UI.md P1。将隐私和权限回归纳入正式发布条件，补齐响应头与开发依赖检查。
+- **implement**　next.config.mjs、app/api/media/sign/route.ts 设置来源、类型与缓存策略，补充媒体签名和响应头测试。package-lock.json 在既有范围内更新依赖。package.json、scripts/check-local-permissions.mjs、.github/workflows/ci.yml、AGENTS.md、SECURITY.md 和 docs/browser-regression.md 分别落实本地权限、CI、发布与核实要求。
+- **validate / review**　基于 df3c207 工作区，隔离安装后分项执行，全依赖 npm audit 为 0，267 项单测、193 项 Chromium、lint、typecheck、build、git diff --check 通过。另核对本机生产构建的聊天页和三个 API 响应头、5 种本地环境异常、错误目标时发布命令停止。本地目录 261 项无失败或警告，18 项权限用例通过并回滚。未改数据库、接口契约、RPC、Push 或 Service Worker。
+- **发布限制**　托管扫描、远端 CI 与强制合并限制未核实。S38 保持阻断，生产 Auth、Storage、部署配置、真实投递与真机待验。回滚时单独处理响应策略、锁文件或检查脚本，仍须完成等效检查。
+
+## 2026-12-20 · R47 撤回内容与消息缓存隔离
+
+- **audit / select**　Codex，TASKS_UI.md P0。合成数据复现撤回后重要通知仍显示旧预览，以及缓存层保留已撤回内容、接收非本身份记录。
+- **implement**　app/chat/page.tsx 优先显示撤回状态。lib/messageNormalization.ts 清除撤回记录的正文、媒体引用、位置与附加内容。lib/messageCache.ts、lib/messageCacheLifecycle.ts、lib/messageList.ts 在读写时核对身份和可见性，下次写入时清理旧记录。保留接收人、顺序、撤回标记和通知管理入口。
+- **validate / review**　消息缓存与通知用例修复后通过，补充旧记录断言后复跑 9 项 Chromium 存储测试通过。覆盖相同成员换凭据、跨家庭、跨标签页、过时快照和 1000 条历史。未改服务端可见性或签名有效期。若缓存流程异常，优先停用受影响的缓存读取，保留私密过滤。
+
+## 2026-12-20 · R46 平台管理员授权
+
+- **audit / select**　Codex，TASKS_UI.md P0。初始邮箱名单重复写入已有管理员档案，可能恢复已停用或已降权的账号。
+- **implement**　lib/admin/server.ts 仅读取已有档案，首次建档需已验证的名单邮箱，遇到并发创建时保留先写入的角色。更新最近访问时复核角色和状态。该文件与 app/api/admin/system-health/route.ts 不再透出服务商原始异常。
+- **validate / review**　tests/adminAccess.test.ts 先复现原行为，修复后 10 项合成授权与错误处理测试通过，覆盖新建、降权、停用、并发、来源和日志。未改 Auth、数据表、RPC 或接口契约。生产档案与真实 Auth 会话需另验，异常时暂停管理操作，避免恢复覆盖既有档案的逻辑。
+
 ## 2026-12-20 · R45 补齐通知与最近消息之间的历史
 
 - **audit / select**　Codex，TASKS_UI.md P1。128 条记录只加载最近 100 条后，跳到第 1 条使搜索误报已到最早，第 2 至 28 条无法加载。

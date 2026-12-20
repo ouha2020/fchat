@@ -3,6 +3,7 @@ import { captureMessageCacheContext, invalidateMessageCacheContext, isMessageCon
   messageVersionKey, watchMessageContext } from "@/lib/messageCacheLifecycle";
 import { installLocalSession } from "@/tests/helpers/localSession";
 import { makeSession } from "@/tests/helpers/messages";
+import { getSyncState, loadCachedMessages, registerCacheOpen, upsertMessagesAndSyncState } from "@/lib/messageCache";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -30,6 +31,20 @@ describe("message operations keep their original identity and version", () => {
     local.setSession(makeSession({ nickname: "New name", family_name: "New family label" }));
     expect(isMessageContextCurrent(context)).toBe(true);
   });
+
+  it.each([{ member_id: "bob" }, { family_id: "other" }, { member_token: "replacement" }])(
+    "rejects a valid context paired with a different cache owner: %j", async (change) => {
+      const session = makeSession();
+      installLocalSession(session);
+      const context = captureMessageCacheContext(session);
+      const other = makeSession(change);
+      expect(isMessageContextCurrent(context)).toBe(true);
+      await expect(loadCachedMessages(other, 10, context)).rejects.toThrow("message_operation_cancelled");
+      await expect(getSyncState(other, context)).rejects.toThrow("message_operation_cancelled");
+      await expect(registerCacheOpen(other, context)).rejects.toThrow("message_operation_cancelled");
+      await expect(upsertMessagesAndSyncState(other, [], {}, context)).rejects.toThrow("message_operation_cancelled");
+    },
+  );
 
   it("checks shared versions before the other tab's storage event arrives", () => {
     const session = makeSession(); const local = installLocalSession(session);

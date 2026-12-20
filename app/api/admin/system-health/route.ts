@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { buildSystemHealthReport } from "@/lib/admin/systemHealth";
 import {
+  AdminRequestError,
   adminErrorResponse,
   auditSecurityEvent,
   isBreakGlassAuthorized,
@@ -63,7 +64,7 @@ export async function GET(request: Request) {
                 severity: "critical",
                 message: missingCatalogRpc
                   ? "生产库缺少健康检查 catalog RPC，或 Supabase schema cache 还没有刷新。"
-                  : catalogError.message,
+                  : "暂时无法读取数据库健康信息，请稍后重试。",
                 impact: "无法检查生产库 schema、migration、Realtime、Storage 和 trigger 状态。",
                 suggestedFix:
                   "先执行 app_schema_health / system_health_consistency_checks migration，再等待 Supabase schema cache 刷新。",
@@ -84,7 +85,7 @@ export async function GET(request: Request) {
       action: "system_health.denied",
       targetType: "system_health",
       targetId: "catalog",
-      reason: error instanceof Error ? error.message : "system_health_failed",
+      reason: error instanceof AdminRequestError ? error.message : "system_health_failed",
     });
     return adminErrorResponse(error);
   }

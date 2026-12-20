@@ -72,6 +72,7 @@ import { resolveMediaUrl } from "@/lib/mediaClient";
 import { captureMessageCacheContext, isMessageContextCurrent, messageIdentityMatches,
   watchMessageContext, type MessageCacheContext } from "@/lib/messageCacheLifecycle";
 import { fileExtFromRef, triggerBlobDownload } from "@/lib/download";
+import { redactRecalledMessage } from "@/lib/messageNormalization";
 import {
   filterVisibleMessages,
   hasAssistantCardMessage,
@@ -2456,8 +2457,21 @@ function ChatContent() {
           !isMessageVisibleToSession(message, session))) return;
       m.set(notification.message_id, notification);
     });
+    // Notification snapshots refresh separately from chat. A local recall or
+    // newer history row must take precedence over an older public preview.
+    if (m.size) {
+      for (const row of messages) {
+        const notice = m.get(row.id);
+        if (!notice) continue;
+        if (row.recipient_member_id || !isMessageVisibleToSession(row, session)) {
+          m.delete(row.id);
+        } else if (row.deleted_at && !notice.message?.deleted_at) {
+          m.set(row.id, { ...notice, message: redactRecalledMessage(row) });
+        }
+      }
+    }
     return m;
-  }, [importantNotifications, session]);
+  }, [importantNotifications, messages, session]);
 
   const visibleImportantNotifications = useMemo(
     () => Array.from(importantByMessageId.values()).filter(row => !dismissedImportantIds.has(row.id)),
@@ -2661,12 +2675,12 @@ function ChatContent() {
       const updatedAt = new Date().toISOString();
       const current = messages.find((m) => m.id === messageId);
       const patched: Message | null = current
-        ? {
+        ? redactRecalledMessage({
             ...current,
             deleted_at: updatedAt,
             deleted_by_member_id: session.member_id,
             updated_at: updatedAt,
-          }
+          })
         : null;
       setMessages((prev) =>
         prev.map((m) => {

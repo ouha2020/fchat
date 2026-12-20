@@ -153,6 +153,23 @@ test("an unavailable read receipt retries on reopen without blocking notices", a
   expect(app.count("get_important_notification_read_state")).toBe(2);
 });
 
+test("recalling a pinned message hides the stale notification preview immediately", async ({ page, app }) => {
+  app.makeMessages(2);
+  mark(app, 1);
+  await page.goto("/chat");
+  const original = page.locator(`[data-message-id="${app.messages[0].id}"]`);
+  await original.locator('[data-chat-text="mine"]').click({ button: "right" });
+  await page.getByRole("menuitem", { name: "撤回消息", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
+  await expect(original).toContainText("你撤回了一条消息");
+  await page.locator(".chat-notice-trigger").click();
+  const panel = page.getByRole("dialog");
+  await expect(panel).toContainText("消息已撤回");
+  await expect(panel).not.toContainText("回归消息 1");
+  await expect(panel.locator('[title*="回归消息 1"]')).toHaveCount(0);
+  expect(app.count("remove_important_notification")).toBe(0);
+});
+
 test("a locally dismissed notice can be restored without changing the family's notice", async ({ page, app }) => {
   app.makeMessages(3);
   mark(app, 1);

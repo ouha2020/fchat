@@ -10,7 +10,10 @@
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "security:check": "npm audit --include=dev --audit-level=high && npm test && npm run test:e2e --",
+    "security:db": "node --experimental-strip-types scripts/check-local-permissions.mjs",
+    "security:release": "npm run security:db && npm run security:check && npm run lint && npm run typecheck && npm run build && git diff --check"
   },
   "dependencies": {
     "@heroicons/react": "2.2.0",

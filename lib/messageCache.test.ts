@@ -7,6 +7,27 @@ import {
   seqFromMessages,
 } from "@/lib/messageCache";
 import { makeMessage } from "@/tests/helpers/messages";
+import { normalizeMessage } from "@/lib/messageNormalization";
+
+describe("recalled messages", () => {
+  it("removes private fields without changing the audience or sync metadata", () => {
+    const row = makeMessage({
+      id: "recall", family_seq: 7, recipient_member_id: "bob", message_type: "image",
+      content: "private", address: "private", latitude: 0, longitude: 0, map_url: "private",
+      image_url: "private", audio_url: "private", audio_duration_ms: 500,
+      effect_id: "private", effect_caption: "private", system_event_payload: { text: "private" },
+      local_preview_url: "blob:private", upload_status: "failed", upload_progress: 0.1,
+      deleted_by_member_id: "alice", deleted_at: "2026-07-02T00:00:00Z",
+    });
+    const result = normalizeMessage(row);
+    expect(result).toEqual(makeMessage({
+      id: row.id, family_seq: 7, recipient_member_id: "bob", message_type: "image",
+      content: null, deleted_at: row.deleted_at, deleted_by_member_id: "alice",
+    }));
+    expect(normalizeMessage(result)).toEqual(result);
+    expect(normalizeMessage({ ...row, deleted_at: null }).content).toBe("private");
+  });
+});
 
 describe("compareCreatedAtAsc", () => {
   it("orders by created_at with id as tiebreaker", () => {

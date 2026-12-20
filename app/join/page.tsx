@@ -1,8 +1,11 @@
 "use client";
 
+import { ChevronDownIcon } from "@heroicons/react/24/outline";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { advanceEntryField, FamilyCodeField } from "@/components/ui/AccountFields";
+import { EntryHeader, EntrySubmit } from "@/components/ui/EntryControls";
+import TextField from "@/components/ui/TextField";
 import { useEffect, useRef, useState } from "react";
 
 import EnvWarning from "@/components/EnvWarning";
@@ -168,59 +171,46 @@ export default function JoinPage() {
   const fieldError = invalidField === "code"
     ? t("error_family_code_required")
     : invalidField === "nickname" ? t("error_nickname_required") : t("error_invalid_role");
-  const hint = (
-    <p id="join-error" className="field-error-text !text-sm !text-rose-700" role="alert">
-      {fieldError}
-    </p>
-  );
-
   return (
-    <div className="app-page-narrow">
-      <header className="app-header-stack">
-        <Link href="/" className="back-link">
-          {t("authBackHome")}
-        </Link>
-        <h1 className="page-title">{t("joinTitle")}</h1>
-        <p className="page-subtitle">
-          {t("joinSubtitle")}
-        </p>
-      </header>
+    <main className="app-page-narrow entry-page">
+      <EntryHeader title={t("joinTitle")} subtitle={t("joinSubtitle")} />
 
       <EnvWarning />
 
       <form id="recover-family-code" onSubmit={handleRecoverCode} />
-      <form onSubmit={onSubmit} onKeyDown={advanceEntryField} aria-busy={loading} className="section-card flex flex-col gap-4">
-        <div>
-          <FamilyCodeField id="code" label={t("homeFamilyCode")} value={familyCode} disabled={loading}
-            enterKeyHint="next" autoComplete="off" error={invalidField === "code" ? fieldError : null}
-            onChange={(value) => {
-              setError(null);
-              if (invalidField === "code") setInvalidField(null);
-              setFamilyCode(value);
-              setNeedsAdminPassword(false);
-            }} />
-          <button
-            type="button"
-            disabled={loading || recoverLoading}
-            aria-expanded={recoverOpen}
-            aria-controls={recoverOpen ? "recover-panel" : undefined}
-            className="min-h-11 rounded-lg text-sm font-medium text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-600"
-            onClick={() => {
-              setRecoverOpen((open) => !open);
-              setRecoverError(null);
-              setRecoverNotice(null);
-            }}
-          >
-            {t("joinForgotCode")}
-          </button>
-        </div>
+      <form onSubmit={onSubmit} onKeyDown={advanceEntryField} aria-busy={loading} className="entry-form">
+        <FamilyCodeField id="code" label={t("homeFamilyCode")} value={familyCode} disabled={loading}
+          enterKeyHint="next" autoComplete="off" error={invalidField === "code" ? fieldError : null}
+          labelAction={
+            <button
+              type="button"
+              disabled={loading || recoverLoading}
+              aria-expanded={recoverOpen}
+              aria-controls={recoverOpen ? "recover-panel" : undefined}
+              className="entry-link group"
+              onClick={() => {
+                setRecoverOpen((open) => !open);
+                setRecoverError(null);
+                setRecoverNotice(null);
+              }}
+            >
+              {t("joinForgotCode")}
+              <ChevronDownIcon className="h-4 w-4 shrink-0 group-aria-expanded:rotate-180" aria-hidden="true" />
+            </button>
+          }
+          onChange={(value) => {
+            setError(null);
+            if (invalidField === "code") setInvalidField(null);
+            setFamilyCode(value);
+            setNeedsAdminPassword(false);
+          }} />
 
         {recoverOpen ? (
-          <div id="recover-panel" role="region" aria-label={t("joinForgotCode")} className="rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-100">
+          <div id="recover-panel" role="region" aria-label={t("joinForgotCode")} className="section-card -mt-2">
             <label className="label" htmlFor="recover-email">
               {t("joinCreatorEmail")}
             </label>
-            <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="flex flex-col gap-3">
               <input
                 id="recover-email"
                 form="recover-family-code"
@@ -242,13 +232,14 @@ export default function JoinPage() {
               />
               <button
                 type="submit" form="recover-family-code"
-                className="btn-secondary shrink-0"
+                className="btn-secondary btn-lg"
+                aria-busy={recoverLoading}
                 disabled={recoverLoading || loading}
               >
                 {recoverLoading ? t("joinRecoverBusy") : t("joinRecoverSend")}
               </button>
             </div>
-            <p id="recover-hint" className="mt-2 text-xs leading-5 text-slate-600">
+            <p id="recover-hint" className="field-hint">
               {t("joinRecoverHint")}
             </p>
             {recoverNotice ? (
@@ -268,31 +259,24 @@ export default function JoinPage() {
           </div>
         ) : null}
 
-        <div>
-          <label className="label" htmlFor="nickname">
-            {t("homeNickname")}
-          </label>
-          <input
-            id="nickname"
-            disabled={loading}
-            enterKeyHint="done"
-            aria-required="true"
-            aria-invalid={invalidField === "nickname"}
-            aria-describedby={invalidField === "nickname" ? "join-error" : undefined}
-            className={`field ${invalidField === "nickname" ? "field-error" : ""}`}
-            placeholder={t("homeNicknamePlaceholder")}
-            maxLength={20}
-            value={nickname}
-            onChange={(e) => {
-              if (invalidField === "nickname") setInvalidField(null);
-              setError(null);
-              setNickname(e.target.value);
-              setNeedsAdminPassword(false);
-            }}
-            autoComplete="nickname"
-          />
-          {invalidField === "nickname" ? hint : null}
-        </div>
+        <TextField
+          id="nickname"
+          label={t("homeNickname")}
+          disabled={loading}
+          enterKeyHint="done"
+          aria-required="true"
+          error={invalidField === "nickname" ? fieldError : null}
+          placeholder={t("homeNicknamePlaceholder")}
+          maxLength={20}
+          value={nickname}
+          onChange={(e) => {
+            if (invalidField === "nickname") setInvalidField(null);
+            setError(null);
+            setNickname(e.target.value);
+            setNeedsAdminPassword(false);
+          }}
+          autoComplete="nickname"
+        />
 
         {needsAdminPassword ? (
           <div className="warning-note" role="status">
@@ -330,7 +314,7 @@ export default function JoinPage() {
                 if (invalidField === "role") setInvalidField(null);
               }}
             />
-            {invalidField === "role" ? hint : null}
+            {invalidField === "role" && <p id="join-error" className="field-error-text" role="alert">{fieldError}</p>}
           </div>
         )}
 
@@ -340,14 +324,14 @@ export default function JoinPage() {
           </div>
         ) : null}
 
-        <button type="submit" className="btn-primary mt-1" disabled={loading || recoverLoading}>
+        <EntrySubmit loading={loading} disabled={recoverLoading}>
           {loading
             ? t("homeJoining")
             : needsAdminPassword
               ? t("homeRejoin")
               : t("joinChatButton")}
-        </button>
+        </EntrySubmit>
       </form>
-    </div>
+    </main>
   );
 }

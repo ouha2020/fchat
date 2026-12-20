@@ -36,6 +36,7 @@ Input.displayName = "Input";
 
 export interface TextFieldProps extends InputProps {
   label?: ReactNode;
+  labelAction?: ReactNode;
   hint?: ReactNode;
   error?: ReactNode;
   containerClassName?: string;
@@ -49,6 +50,7 @@ const TextField = forwardRef<HTMLInputElement, TextFieldProps>(
     {
       id,
       label,
+      labelAction,
       hint,
       error,
       invalid,
@@ -68,14 +70,20 @@ const TextField = forwardRef<HTMLInputElement, TextFieldProps>(
     const describedBy = [ariaDescribedBy, hintId, errorId]
       .filter(Boolean)
       .join(" ");
+    const fieldLabel = label ? (
+      <label htmlFor={inputId} className={cx("label", Boolean(labelAction) && "!mb-0", labelClassName)}>
+        {label}
+      </label>
+    ) : null;
 
     return (
       <div className={cx("min-w-0", containerClassName)}>
-        {label ? (
-          <label htmlFor={inputId} className={cx("label", labelClassName)}>
-            {label}
-          </label>
-        ) : null}
+        {labelAction ? (
+          <div className="flex flex-wrap items-center justify-between gap-x-2">
+            {fieldLabel}
+            {labelAction}
+          </div>
+        ) : fieldLabel}
         <Input
           ref={ref}
           id={inputId}

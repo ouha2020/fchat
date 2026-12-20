@@ -53,7 +53,7 @@ export default function RoleSelect({ value, onChange, errorId, disabled }: Props
               className="peer absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
             />
             <span
-              className={`relative flex h-full min-h-24 min-w-0 peer-disabled:opacity-60 flex-col items-center justify-center gap-1 rounded-2xl border-2 px-1.5 py-2 text-center transition peer-focus-visible:ring-2 peer-focus-visible:ring-brand-700 peer-focus-visible:ring-offset-2 ${
+              className={`role-option relative flex h-full min-h-24 min-w-0 peer-disabled:opacity-60 flex-col items-center justify-center gap-1 rounded-2xl border-2 px-1.5 py-2 text-center transition peer-focus-visible:ring-2 peer-focus-visible:ring-brand-700 peer-focus-visible:ring-offset-2 ${
                 active
                   ? "border-brand-500 bg-brand-50 text-brand-700 shadow-sm"
                   : "border-slate-200 bg-white text-slate-700 peer-hover:border-brand-200"
@@ -84,7 +84,7 @@ export default function RoleSelect({ value, onChange, errorId, disabled }: Props
                 height={56}
                 className="h-11 w-11 object-contain min-[390px]:h-12 min-[390px]:w-12"
               />
-              <span className="max-w-full break-words text-sm font-medium leading-5">
+              <span className="role-name max-w-full break-words text-sm font-medium leading-5">
                 {label}
               </span>
             </span>

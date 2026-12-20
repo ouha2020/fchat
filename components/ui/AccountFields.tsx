@@ -3,7 +3,7 @@
 import { EyeIcon, EyeSlashIcon } from "@heroicons/react/24/outline";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
-import TextField, { Input } from "./TextField";
+import TextField, { Input, type TextFieldProps } from "./TextField";
 
 export function advanceEntryField(event: KeyboardEvent<HTMLFormElement>) {
   if (event.key !== "Enter" || event.defaultPrevented || event.nativeEvent.isComposing ||
@@ -61,6 +61,7 @@ export function EmailField({ onChange, ...props }: FieldProps) {
 
 export function FamilyCodeField({ onChange, autoComplete, ...props }: FieldProps & {
   autoComplete: "one-time-code" | "off";
+  labelAction?: TextFieldProps["labelAction"];
 }) {
   const { t } = useLanguage();
   const [pasteError, setPasteError] = useState(false);
@@ -92,7 +93,7 @@ export function FamilyCodeField({ onChange, autoComplete, ...props }: FieldProps
 export function PasswordField({ id, value, label, onChange, disabled, error, autoFocus,
   enterKeyHint, current = false, showHint = false }: FieldProps & {
   current?: boolean;
-  showHint?: boolean;
+  showHint?: boolean | "inline";
 }) {
   const { t } = useLanguage();
   const [revealed, setRevealed] = useState(false);
@@ -112,7 +113,14 @@ export function PasswordField({ id, value, label, onChange, disabled, error, aut
   const Icon = visible ? EyeSlashIcon : EyeIcon;
   return (
     <div className="min-w-0">
-      <label className="label" htmlFor={id}>{label}</label>
+      {showHint === "inline" ? (
+        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-2">
+          <label className="label !mb-0" htmlFor={id}>{label}</label>
+          {!error && <span id={description} className="text-sm text-stone-600">{t("accountPasswordHint")}</span>}
+        </div>
+      ) : (
+        <label className="label" htmlFor={id}>{label}</label>
+      )}
       <div className="relative" onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setRevealed(false);
       }}>
@@ -129,7 +137,7 @@ export function PasswordField({ id, value, label, onChange, disabled, error, aut
         </button>
       </div>
       {error ? <p id={description} role="alert" className="field-error-text">{error}</p> :
-        showHint ? <p id={description} className="field-hint">{t("accountPasswordHint")}</p> : null}
+        showHint === true ? <p id={description} className="field-hint">{t("accountPasswordHint")}</p> : null}
     </div>
   );
 }

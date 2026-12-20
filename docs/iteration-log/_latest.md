@@ -1,5 +1,24 @@
 # UI Iteration Latest
 
+## 2026-12-20 · R51 受邀注册与入口联调
+
+- **audit / select**　Codex，TASKS_UI.md P2。注册页与加入页共用返回、标题和提交控件，保留受邀邮箱、家庭代码直达、登录与密码找回。
+- **implement**　app/register/page.tsx、app/globals.css、components/ui/{EntryControls,FamilySetupStep,AccountFields}.tsx、lib/i18n.ts、tests/browser/entry-accessibility.spec.ts。右上角显示步骤，密码要求与标签对齐。修正 360px 双倍字号进度溢出，短屏收紧页头间距，切换角色时按钮位置不变。同步 DESIGN_SYSTEM.md 和 TASKS_UI.md。
+- **validate / review**　隔离副本 lint、typecheck、267 项单测、build、git diff --check 通过。R49–R51 分轮通过 25 个不同的 Chromium 项目用例，含入口 14、返回 2、密码 5、会话 3、语言 1。三语检查覆盖 360/390/430px，补查 520px 压缩高度、双倍字号和横屏。无新依赖，未改 Auth、API、RPC、数据库或权限。
+- **风险与后续**　浏览器使用合成数据，未验真实邮件、设备字体和系统键盘。真机复核日文输入、密码自动填充与安全区。回滚时按入口恢复页面与共享组件，保留已有校验、找回和防重逻辑。
+
+## 2026-12-20 · R50 加入家庭
+
+- **audit / select**　Codex，TASKS_UI.md P2。找回操作靠近家庭代码，保持独立提交、重名恢复和角色单选。
+- **implement**　app/join/page.tsx、app/globals.css、components/ui/{EntryControls,PageHeader,Xiaoya,TextField,AccountFields}.tsx、components/RoleSelect.tsx、lib/i18n.ts 统一标题、返回、表单和角色。tests/browser/entry-accessibility.spec.ts 补充找回后的焦点和输入保留。复核 R49，显式标注装饰图，收紧窄屏间距，放大字号时让出图标空间。
+- **validate / review**　修正类型和图片标注后隔离 lint、typecheck、267 项单测、build、git diff --check 通过。9 项加入与返回专项通过，调整后复跑入口与尺寸检查 6 项通过，含三宽、短屏、横屏和日文大字号。未动账号服务、角色权限和会话读写。真机键盘和邮件投递未测，回滚仅恢复展示组件及对应样式。
+
+## 2026-12-20 · R49 欢迎页入口
+
+- **audit / select**　Codex，TASKS_UI.md P2。原图标语固定为日文，账号入口拥挤。保留当前会话恢复、创建家庭分流和三语切换。
+- **implement**　app/page.tsx、app/globals.css 分区展示原图与可缩放标题。lib/i18n.ts、components/ui/LanguagePicker.tsx 加入本地化标语和首页选中标记，tests/browser/entry-accessibility.spec.ts 覆盖入口可点性。
+- **validate / review**　隔离副本 lint、typecheck、267 项单测、build、4 项 Chromium 专项及 git diff --check 通过。三语覆盖 360×667、390×844、430×932、740×360。未做真机视觉验收。无新增素材、身份或网络逻辑。后续替换插图需复核裁切，回滚时一并恢复原图展示和标题。
+
 ## 2026-12-20 · R48 正式发布前安全检查
 
 - **audit / select**　Codex，TASKS_UI.md P1。将隐私和权限回归纳入正式发布条件，补齐响应头与开发依赖检查。

@@ -25,5 +25,5 @@ jobs:
       - run: npm run lint
       - run: npx playwright install --with-deps chromium
       - name: Security, privacy and permission regressions
-        run: npm run security:check
+        run: npm run security:check -- --reporter=list,github
       - run: npm run build

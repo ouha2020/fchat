@@ -231,6 +231,22 @@ body {
   --chat-edge: clamp(14px, 3.6vw, 22px);
 }
 
+/* Empty space between the floating controls passes taps and swipes to the thread. */
+.chat-head-layer {
+  pointer-events: none;
+}
+
+.chat-head-layer > :not(.chat-topbar, .chat-refresh-status),
+.chat-topbar[data-searching="true"],
+.chat-topbar > button {
+  pointer-events: auto;
+}
+
+.chat-refresh-status {
+  /* Transient feedback should neither resize the thread nor intercept a swipe. */
+  @apply absolute inset-x-0 top-full flex justify-center px-4 pt-1;
+}
+
 .chat-topbar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -289,6 +305,10 @@ body {
 /* Fill from the bottom for short conversations. The scroll container and
    message anchors stay in chronological order for history and navigation. */
 .chat-scene [data-chat-scroll] {
+  --chat-start: calc(var(--chat-head-height, 0px) + 0.5rem);
+  margin-top: calc(0px - var(--chat-head-height, 0px));
+  padding-top: var(--chat-start);
+  scroll-padding-top: var(--chat-start);
   padding-inline: max(var(--chat-edge), env(safe-area-inset-left)) max(var(--chat-edge), env(safe-area-inset-right));
 }
 

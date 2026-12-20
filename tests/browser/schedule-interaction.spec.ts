@@ -1,4 +1,4 @@
-import { test, expect, itemA, otherMemberId } from "./fixtures";
+import { test, expect, itemA, otherMemberId, session } from "./fixtures";
 
 const date = "2026-10-05";
 for (const width of [360, 390, 430]) {
@@ -41,6 +41,39 @@ for (const width of [360, 390, 430]) {
   });
 }
 
+test("a member disappearing during navigation never broadens the requested calendar", async ({ page, app }) => {
+  await page.clock.setFixedTime(new Date("2026-10-07T08:00:00Z"));
+  app.items[0] = { ...app.items[0], assignee_member_id: session.member_id, assignee_nickname: session.nickname };
+  await page.goto("/members");
+  const calendar = page.getByRole("link", { name: "查看 回归家人 负责的日程" });
+  await expect(calendar).toBeVisible();
+  app.members = app.members.filter(member => member.id !== otherMemberId);
+  await calendar.click();
+  await expect(page.getByText("请重新选择一位有效的负责人")).toBeVisible();
+  await expect(page.locator("article")).toHaveCount(0);
+  expect(app.count("search_schedule_items_for_member")).toBe(0);
+  const assignee = page.getByRole("combobox", { name: "负责人", exact: true });
+  await expect(assignee.locator("option:checked")).toHaveText("负责人不可用");
+  await assignee.selectOption(session.member_id);
+  await expect(page.getByText("回归日程 A", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("回归日程 B", { exact: true })).toHaveCount(0);
+  await page.getByRole("link", { name: "返回成员页" }).click();
+  await expect(page.getByRole("link", { name: "返回聊天" })).toHaveAttribute("href", "/chat");
+});
+
+test("malformed and repeated assignees need explicit clearing before all schedules are shown", async ({ page, app }) => {
+  for (const query of ["", "invalid", session.member_id + "&assignee=" + otherMemberId]) {
+    await page.goto(`/schedule?view=week&date=${date}&assignee=${query}`);
+    await expect(page.getByText("请重新选择一位有效的负责人")).toBeVisible();
+    await expect(page.locator("article")).toHaveCount(0);
+  }
+  expect(app.count("search_schedule_items_for_member")).toBe(0);
+  await page.getByRole("button", { name: "清除筛选" }).click();
+  await expect(page.getByText("回归日程 A", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("回归日程 B", { exact: true }).first()).toBeVisible();
+  await expect(page).not.toHaveURL(/assignee=/);
+});
+
 test("conversation only publishes after composition ends", async ({ page, app }) => {
   await page.goto(`/schedule?view=day&date=${date}&item=${itemA}`);
   const input = page.getByRole("dialog").getByRole("textbox", { name: "写一条记录" });
@@ -70,8 +103,12 @@ test("card actions never activate detail with Enter or Space", async ({ page, ap
   await card.getByRole("button", { name: "标记完成" }).press("Space");
   await expect.poll(() => app.count("set_schedule_item_status")).toBe(1);
   await expect(page).not.toHaveURL(/item=/);
-  await card.getByRole("button", { name: "回归日程 A" }).press("Enter");
+  const open = card.getByRole("button", { name: "回归日程 A" });
+  await open.press("Enter");
   await expect(page.getByRole("dialog").getByRole("heading", { name: "回归日程 A", level: 2, exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(open).toBeFocused();
 });
 
 test("month event is a keyboard target independent from day selection", async ({ page }) => {

@@ -138,8 +138,17 @@ export class AppFixture {
       case "update_member_avatar": this.avatar = body.p_avatar_url as string | null;
         return { data: this.avatar };
       case "list_schedule_items_for_member":
-      case "search_schedule_items_for_member": return { data: this.items.filter((item) =>
-        item.starts_at >= String(body.p_range_start) && item.starts_at < String(body.p_range_end)) };
+      case "search_schedule_items_for_member": {
+        const query = String(body.p_query ?? "").trim().toLowerCase();
+        return { data: this.items.filter((item) =>
+          item.starts_at >= String(body.p_range_start) && item.starts_at < String(body.p_range_end) &&
+          (item.visibility === "family" || item.creator_member_id === body.p_member_id ||
+            item.assignee_member_id === body.p_member_id) &&
+          (!body.p_assignee_member_id || item.assignee_member_id === body.p_assignee_member_id) &&
+          (!body.p_item_type || item.item_type === body.p_item_type) &&
+          (!body.p_visibility || item.visibility === body.p_visibility) &&
+          (!query || item.title.toLowerCase().includes(query) || item.note?.toLowerCase().includes(query))) };
+      }
       case "get_schedule_item_for_member": return { data: this.items.filter((item) => item.id === id) };
       case "get_schedule_collaboration_for_member": return { data: {
         comments: [], activity_logs: [], assignee_response: { status: "accepted", responded_at: null, note: null },

@@ -18,6 +18,41 @@ test("member contact preserves the private audience, assistant and removal confi
   expect(app.messages.at(-1)?.recipient_member_id).toBe(otherMemberId);
 });
 
+test("member links address the first send after returning from chat without a second tap", async ({ page, app }) => {
+  app.makeMessages(2);
+  await page.goto("/chat");
+  const members = page.getByRole("navigation", { name: "家庭导航" }).locator('a[href="/members"]');
+  const field = page.getByRole("textbox");
+  const task = "明天 8 点提醒我带伞";
+
+  await members.click();
+  await page.getByRole("link", { name: "和家庭助理说话" }).click();
+  await expect(field).toHaveAccessibleName("对小芽说…");
+  await expect(page.getByRole("button", { name: "退出家庭助理" })).toBeVisible();
+  await expect(page).not.toHaveURL(/keeper=/);
+  expect(app.count("create_assistant_action_cards_batch")).toBe(0);
+  await field.fill(task);
+  await field.press("Enter");
+  await expect(page.getByRole("log")).toContainText("待确认");
+  await expect(field).toHaveValue("");
+  expect(app.count("send_message")).toBe(0);
+  expect(app.count("create_assistant_action_cards_batch")).toBe(1);
+  expect(app.count("confirm_assistant_action_card")).toBe(0);
+
+  await members.click();
+  await page.getByRole("link", { name: "悄悄话 回归家人" }).click();
+  await expect(field).toHaveAccessibleName("正在给 回归家人 发悄悄话");
+  await expect(page.getByText("正在给 回归家人 发悄悄话")).toBeVisible();
+  expect(app.count("send_message")).toBe(0);
+  const privateText = "@小芽 " + task;
+  await field.fill(privateText);
+  await field.press("Enter");
+  await expect(field).toHaveValue("");
+  expect(app.count("send_message")).toBe(1);
+  expect(app.messages.at(-1)).toMatchObject({ recipient_member_id: otherMemberId, content: privateText });
+  expect(app.count("create_assistant_action_cards_batch")).toBe(1);
+});
+
 test("all four empty personal sections remain visible with direct calendar access", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
   await page.goto("/me");
@@ -142,6 +177,44 @@ test("member search, sort and album return keep the intended member and restore 
   await expect(query).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(previous, 0);
   await expect(album).toBeInViewport();
+  await page.getByRole("link", { name: "返回个人页" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+});
+
+test("member calendars show only the chosen assignee and retain both return steps after filtering", async ({ page, app }) => {
+  await page.clock.setFixedTime(new Date("2026-10-07T08:00:00Z"));
+  app.items[0] = { ...app.items[0], assignee_member_id: session.member_id, assignee_nickname: session.nickname };
+  await page.goto("/me");
+  await page.locator('a[href="/members?from=me"]').click();
+  for (const [item, other] of [app.items, [...app.items].reverse()]) {
+    await page.getByRole("link", { name: `查看 ${item.assignee_nickname} 负责的日程` }).click();
+    await expect(page.getByText(item.title, { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(other.title, { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "仅未完成" }).click();
+    await expect(page).toHaveURL(/open=1/);
+    await page.reload();
+    await expect(page.getByText(item.title, { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(other.title, { exact: true })).toHaveCount(0);
+    await page.getByRole("link", { name: "返回成员页" }).click();
+    await expect(page.getByRole("link", { name: "返回个人页" })).toHaveAttribute("href", "/me");
+  }
+  await page.getByRole("link", { name: "返回个人页" }).click();
+  await expect(page).toHaveURL(/\/me$/);
+});
+
+test("invitation returns through members to the original entry and rejects ambiguous parent links", async ({ page }) => {
+  for (const fromProfile of [true, false]) {
+    await page.goto(fromProfile ? "/me" : "/chat");
+    await page.locator(fromProfile ? 'a[href="/members?from=me"]' : 'nav a[href="/members"]').click();
+    await page.getByRole("link", { name: "邀请家人" }).click();
+    await page.getByRole("link", { name: "返回成员页" }).click();
+    await page.locator("[data-page-back]").click();
+    await expect(page).toHaveURL(fromProfile ? /\/me$/ : /\/chat$/);
+  }
+  for (const suffix of ["membersFrom=me&membersFrom=me", "membersFrom=%2Fadmin"]) {
+    await page.goto("/settings?from=members&" + suffix);
+    await expect(page.getByRole("link", { name: "返回成员页" })).toHaveAttribute("href", "/members");
+  }
 });
 
 test("legacy wallpaper cannot sign a hidden whisper and reset only affects the active member", async ({ page, app }) => {

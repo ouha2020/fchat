@@ -9,8 +9,8 @@ import { LockClosedIcon } from "@/components/ui/FamilyIcons";
 import Xiaoya from "@/components/ui/Xiaoya";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
 
 import AppLoading from "@/components/AppLoading";
 import { useLanguage } from "@/components/LanguageProvider";
@@ -26,10 +26,19 @@ import { getSupabaseAuth } from "@/lib/supabaseAuthClient";
 import { formatRelative } from "@/lib/format";
 import { listMembers } from "@/lib/memberService";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
+import { pageOrigin } from "@/lib/pageOrigin";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabaseClient";
 import type { FamilyMember } from "@/types/member";
 
 export default function MembersPage() {
+  return (
+    <Suspense fallback={<AppLoading tone="members" message="" />}>
+      <MembersContent />
+    </Suspense>
+  );
+}
+
+function MembersContent() {
   const router = useRouter();
   const { language, t } = useLanguage();
   const dialog = useDialog();
@@ -40,7 +49,8 @@ export default function MembersPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [fromMe, setFromMe] = useState(false);
+  const fromMe = pageOrigin(useSearchParams()).source === "me";
+  const childOrigin = fromMe ? "from=members&membersFrom=me" : "from=members";
   const [query, setQuery] = useState("");
   const [sortByName, setSortByName] = useState(false);
   const { rememberLink } = useListReturn("members", session, !loading && !loadError);
@@ -49,8 +59,6 @@ export default function MembersPage() {
 
   useEffect(() => {
     let cancelled = false;
-    const origin = new URLSearchParams(window.location.search).getAll("from");
-    setFromMe(origin.length === 1 && origin[0] === "me");
     setLoading(true);
     setLoadError(null);
     if (!isSupabaseConfigured()) {
@@ -189,7 +197,7 @@ export default function MembersPage() {
       <PageHeader title={t("membersTitle")} backHref={fromMe ? "/me" : "/chat"}
         backLabel={t(fromMe ? "settingsBackToMe" : "commonBackToChat")} subtitle={session?.family_name}
         action={!loadError && session?.is_admin ? (
-          <Link href="/settings?from=members" className="btn-primary !max-w-[42%]">{t("membersInvite")}</Link>
+          <Link href={`/settings?${childOrigin}`} className="btn-primary !max-w-[42%]">{t("membersInvite")}</Link>
         ) : null} />
 
       {loadError ? (
@@ -267,7 +275,7 @@ export default function MembersPage() {
                 className="flex flex-col gap-1 px-3 py-3 min-[430px]:flex-row min-[430px]:items-center"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <Link className="shrink-0 rounded-full" href={`/album?member=${encodeURIComponent(m.id)}&from=members`}
+                  <Link className="shrink-0 rounded-full" href={`/album?member=${encodeURIComponent(m.id)}&${childOrigin}`}
                     aria-label={t("albumOpenAria") + " · " + m.nickname}>
                   <MemberAvatarCircle
                     session={session}
@@ -295,7 +303,7 @@ export default function MembersPage() {
                     </div>
                     <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 text-xs leading-5 text-slate-600">
                       <span>{t("membersLastActive", { time: formatRelative(m.last_active_at, language) })}</span>
-                      <Link href={`/schedule?view=week&assignee=${encodeURIComponent(m.id)}&from=members`}
+                      <Link href={`/schedule?view=week&assignee=${encodeURIComponent(m.id)}&${childOrigin}`}
                         aria-label={t("membersPlans", { name: m.nickname })}
                         className="inline-flex min-h-11 items-center gap-1 rounded-lg text-sm font-semibold text-brand-700">
                         {t("chatNavSchedule")}<ChevronRightIcon className="h-4 w-4" aria-hidden />

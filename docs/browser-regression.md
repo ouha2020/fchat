@@ -1,6 +1,8 @@
 # 浏览器回归与真机验收
 
-## 正式发布检查
+## 手动检查
+
+按照[发布规则](../AGENTS.md#分支与部署)，发布和合并时默认跳过检查。以下命令供单独要求验证时使用。
 
 在不含真实环境变量或 `.env*` 的隔离副本安装锁定依赖和 Chromium。使用项目支持的 Node 22.13+ 或 24+。
 
@@ -11,8 +13,8 @@ npm run security:release
 ```
 
 - `security:db` 只连接本机 Docker Unix socket 下 Supabase CLI 项目 `runtime` 的 `supabase_db_runtime`。需预先准备与候选版本架构一致的专用测试库。脚本不建库、不应用迁移、不接受数据库 URL。检查健康目录后，在事务内执行 `tests/database/permission-matrix.sql` 并核实合成数据回滚。环境不匹配或检查不完整会失败。
-- `security:check` 检查含开发依赖的 npm 公告（高危及以上阻断）、全部单测和浏览器回归。CI 在 PR 和合并队列运行该命令、类型检查、lint 与构建。GitHub 托管任务不连接本地测试库。
-- `security:release` 依次运行本地数据库检查、`security:check`、lint、类型检查、构建与 `git diff --check`。另须按 AGENTS.md 核实部署环境、PostgREST 缓存和真机结果。远端强制合并限制取决于仓库规则中是否已将 `CI / check` 设为必需。
+- `security:check` 检查含开发依赖的 npm 公告（高危及以上导致该命令失败）、全部单测和浏览器回归。手动触发的 CI 运行该命令、类型检查、lint 与构建。GitHub 托管任务不连接本地测试库。
+- `security:release` 依次运行本地数据库检查、`security:check`、lint、类型检查、构建与 `git diff --check`。部署环境、PostgREST 缓存与真机结果需单独记录。
 
 ## 本地运行
 
@@ -66,11 +68,11 @@ Remove-Item Env:PLAYWRIGHT_CHANNEL
 
 媒体签名 API 的本地回归执行真实 route，模拟成员验证和数据库查询，核对 recipient、家庭、引用匹配与撤销后的拒绝路径。该回归不等同于实际生产 API/Storage 端到端验收。
 
-## 必须另行验证的边界
+## 实网与真机验收范围
 
 2026-10-05 商用首版复验已在 fchat 生产数据库执行上述回滚脚本：18 个检查通过，实际 RPC 角色为 `anon`，五个合成身份完成可见性及移除后读写验证，新增历史 `create_family` 不向 PUBLIC/anon/authenticated 开放的检查；所有测试行已回滚，没有创建 Storage 对象。`20261005_revoke_legacy_family_creation` 撤权 migration 已应用，现代 owner 创建 RPC 仍仅服务端可执行。当前健康 catalog 的数据库范围 262 项通过，无失败或警告；不包含部署环境 secrets。图片/语音 bucket 为 private。该结果没有覆盖生产 HTTP 签名请求或真实通知投递。
 
-模拟 RPC 只能验证页面处理返回数据的行为；数据库回归验证实际 RPC 权限，媒体 API 的本地回归仍使用模拟数据库。发布前补齐以下实网/真机检查；不要拿真实家庭隐私内容做截图或日志。
+模拟 RPC 只能验证页面处理返回数据的行为。数据库回归验证实际 RPC 权限，媒体 API 的本地回归仍使用模拟数据库。以下项目按 S38 单独验收，不阻塞合并。不要拿真实家庭隐私内容做截图或日志。
 
 | 场景 | 操作 | 预期 |
 | --- | --- | --- |

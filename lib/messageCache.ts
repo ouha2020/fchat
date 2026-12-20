@@ -1,9 +1,9 @@
 "use client";
 
 import type { LocalSession } from "@/lib/authLocal";
-import { normalizeMessage } from "@/lib/messageNormalization";
+import { normalizeMessage, redactRecalledMessage } from "@/lib/messageNormalization";
 import type { Message } from "@/types/message";
-import { mergeMessagesById } from "@/lib/messageList";
+import { filterVisibleMessages, isMessageVisibleToSession, mergeMessagesById } from "@/lib/messageList";
 import {
   assertMessageContext, captureMessageCacheContext, currentMessageCacheVersion,
   invalidateMessageCacheContext, isMessageContextCurrent, watchMessageContext,
@@ -60,14 +60,15 @@ export async function loadCachedMessages(
   limit = MIN_RETAINED_MESSAGES,
   context = captureMessageCacheContext(session),
 ): Promise<Message[]> {
-  assertMessageContext(context);
+  assertMessageContext(context, session);
   if (!context.version) return [];
   const db = await openDb();
   assertMessageContext(context);
   const ownerKey = messageOwnerKey(session);
   const records = await readOwnerMessages(db, ownerKey);
   assertMessageContext(context);
-  const current = records.filter((record) => record.cacheVersion === context.version);
+  const current = records.filter((record) =>
+    record.cacheVersion === context.version && isMessageVisibleToSession(record, session));
   return current
     .map(recordToMessage)
     .sort(compareCreatedAtAsc)
@@ -75,7 +76,7 @@ export async function loadCachedMessages(
 }
 
 export async function getSyncState(session: LocalSession, context = captureMessageCacheContext(session)): Promise<MessageSyncState | null> {
-  assertMessageContext(context);
+  assertMessageContext(context, session);
   if (!context.version) return null;
   const db = await openDb();
   assertMessageContext(context);
@@ -88,7 +89,7 @@ export async function getSyncState(session: LocalSession, context = captureMessa
 }
 
 export async function registerCacheOpen(session: LocalSession, context = captureMessageCacheContext(session)): Promise<MessageSyncState> {
-  assertMessageContext(context);
+  assertMessageContext(context, session);
   if (!context.version) return defaultSyncState(session);
   const db = await openDb();
   assertMessageContext(context);
@@ -128,7 +129,7 @@ export async function upsertMessagesAndSyncState(
   patch?: SyncStatePatch,
   context = captureMessageCacheContext(session),
 ): Promise<Message[]> {
-  assertMessageContext(context);
+  assertMessageContext(context, session);
   if (!context.version) return [];
   const db = await openDb();
   assertMessageContext(context);
@@ -161,16 +162,17 @@ export async function upsertMessagesAndSyncState(
         prune();
       };
     };
-    let pending = messages.length;
+    const visible = filterVisibleMessages(messages, session);
+    let pending = visible.length;
     if (!pending) finishWrites();
-    messages.forEach((message) => {
+    visible.forEach((message) => {
       const normalized = normalizeMessage(message);
       const cacheKey = `${ownerKey}:${normalized.id}`;
       const request = messageStore.get(cacheKey);
       request.onsuccess = () => {
         if (!guardTransaction(tx, context)) return;
         const current = request.result as CachedMessageRecord | undefined;
-        const merged = current?.cacheVersion === context.version
+        const merged = current?.cacheVersion === context.version && isMessageVisibleToSession(current, session)
           ? mergeMessagesById([current], [normalized])[0] : normalized;
         const { local_preview_url: _preview, upload_status: _status, upload_progress: _progress, ...persisted } = merged;
         messageStore.put({ ...persisted, ownerKey, cacheKey, cacheVersion: context.version! } satisfies CachedMessageRecord);
@@ -310,9 +312,13 @@ function queuePruneOwnerMessages(
   request.onsuccess = () => {
     if (!guardTransaction(tx, context)) return;
     const records = (request.result as CachedMessageRecord[]).filter((record) => {
-      if (record.cacheVersion === context.version) return true;
-      store.delete(record.cacheKey);
-      return false;
+      if (record.cacheVersion !== context.version || !isMessageVisibleToSession(record, context.identity)) {
+        store.delete(record.cacheKey);
+        return false;
+      }
+      const clean = redactRecalledMessage(record);
+      if (clean !== record) store.put(clean);
+      return true;
     });
     if (records.length <= MAX_RETAINED_MESSAGES) return;
 

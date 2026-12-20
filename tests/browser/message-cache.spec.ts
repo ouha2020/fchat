@@ -73,6 +73,42 @@ test.beforeEach(async ({ page }) => {
   await page.addScriptTag({ content: cacheBundle });
 });
 
+test("local history persists only this member's rows and retains no recalled content", async ({ page }) => {
+  const current = makeMessage({ id: "mine", family_id: session.family_id, recipient_member_id: session.member_id });
+  const rows = [
+    current,
+    makeMessage({ id: "group", family_id: session.family_id }),
+    makeMessage({ id: "other-household", family_id: "other" }),
+    makeMessage({ id: "not-addressed", family_id: session.family_id, recipient_member_id: "another" }),
+  ];
+  const result = await page.evaluate(async ({ session, rows }) => {
+    const cache = window.__messageCacheTest;
+    const before = await cache.upsertMessagesToCache(session, rows);
+    const recalled = { ...rows[0], deleted_at: "2026-07-01T00:01:00Z", content: "synthetic text",
+      image_url: "synthetic image", address: "synthetic location", effect_caption: "synthetic effect" };
+    await cache.upsertMessagesToCache(session, [recalled]);
+    await cache.upsertMessagesToCache(session, [rows[0]]);
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("family-chat-cache");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const stored = await new Promise<typeof rows>((resolve, reject) => {
+      const request = db.transaction("messages").objectStore("messages").getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    const removed = stored.find(row => row.id === "mine");
+    return { before: before.map(row => row.id).sort(), stored: stored.map(row => row.id).sort(),
+      privateMarker: removed?.recipient_member_id === session.member_id,
+      recalled: !!removed?.deleted_at, redacted: !removed?.content && !removed?.image_url &&
+        !removed?.effect_caption && !removed?.address };
+  }, { session, rows });
+  expect(result).toEqual({ before: ["group", "mine"], stored: ["group", "mine"],
+    privateMarker: true, recalled: true, redacted: true });
+});
+
 test("native IndexedDB keeps its 1000 row bound, strips client fields, and returns the recent window", async ({ page }) => {
   const rows = Array.from({ length: 1003 }, (_, index) => makeMessage({ id: String(index).padStart(4, "0"),
     family_id: session.family_id, created_at: new Date(Date.UTC(2026, 9, 1, 0, 0, index)).toISOString(),
@@ -151,7 +187,7 @@ test("an unavailable native cache fails safely without fabricating cached conten
   expect(result).toBe(true);
 });
 
-test("unversioned legacy rows are ignored and pruned when the new session caches authorized data", async ({ page }) => {
+test("legacy cache rows are filtered on read and cleaned on the next authorized write", async ({ page }) => {
   const result = await page.evaluate(async ({ session, row }) => {
     const cache = window.__messageCacheTest;
     await cache.registerCacheOpen(session);
@@ -159,22 +195,31 @@ test("unversioned legacy rows are ignored and pruned when the new session caches
       const request = indexedDB.open("family-chat-cache"); request.onsuccess = () => resolve(request.result);
     });
     const ownerKey = `${session.family_id}:${session.member_id}`;
+    const cacheVersion = cache.currentMessageCacheVersion(session);
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(["messages", "sync_state"], "readwrite");
-      transaction.objectStore("messages").put({ ...row, id: "legacy", ownerKey, cacheKey: `${ownerKey}:legacy` });
+      const messages = transaction.objectStore("messages");
+      messages.put({ ...row, id: "legacy", ownerKey, cacheKey: `${ownerKey}:legacy` });
+      messages.put({ ...row, id: "other", ownerKey, cacheKey: `${ownerKey}:other`, cacheVersion,
+        sender_member_id: "someone", recipient_member_id: "another" });
+      messages.put({ ...row, id: "recalled", ownerKey, cacheKey: `${ownerKey}:recalled`, cacheVersion,
+        deleted_at: "2026-07-01T00:01:00Z", content: "old body", audio_url: "old media" });
       transaction.objectStore("sync_state").put({ ownerKey, lastSyncedSeq: 999 });
       transaction.oncomplete = () => resolve(); transaction.onabort = () => reject(transaction.error);
     });
-    const before = { rows: (await cache.loadCachedMessages(session)).length, state: await cache.getSyncState(session) };
+    const summary = (rows: typeof row[]) => rows.map(({ id, content, audio_url }) => ({ id, content, audio_url }));
+    const before = { rows: summary(await cache.loadCachedMessages(session)), state: await cache.getSyncState(session) };
     await cache.upsertMessagesAndSyncState(session, [row], { lastSyncedSeq: 1 });
-    const raw = await new Promise<unknown[]>((resolve) => {
+    const raw = await new Promise<typeof row[]>((resolve) => {
       const request = db.transaction("messages").objectStore("messages").getAll();
       request.onsuccess = () => resolve(request.result);
     }); db.close();
     return { before, ids: (await cache.loadCachedMessages(session)).map((message) => message.id),
-      stored: raw.length, seq: (await cache.getSyncState(session))?.lastSyncedSeq };
+      stored: summary(raw), seq: (await cache.getSyncState(session))?.lastSyncedSeq };
   }, { session, row: makeMessage({ id: "authorized", family_id: session.family_id }) });
-  expect(result).toEqual({ before: { rows: 0, state: null }, ids: ["authorized"], stored: 1, seq: 1 });
+  const redacted = { id: "recalled", content: null, audio_url: null };
+  expect(result).toEqual({ before: { rows: [redacted], state: null }, ids: ["authorized", "recalled"],
+    stored: [{ id: "authorized", content: "hi", audio_url: null }, redacted], seq: 1 });
 });
 
 test("old-version rows do not consume the current identity's recent window", async ({ page }) => {

@@ -22,21 +22,28 @@ export function saveDismissedImportantIds(
   familyId: string,
   memberId: string,
   ids: Set<string>,
-): void {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(
-    storageKey(familyId, memberId),
-    JSON.stringify(Array.from(ids)),
-  );
+): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    window.localStorage.setItem(
+      storageKey(familyId, memberId),
+      JSON.stringify(Array.from(ids)),
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function dismissImportantNotification(
   familyId: string,
   memberId: string,
   notificationId: string,
+  currentIds: ReadonlySet<string>,
 ): Set<string> {
   const next = getDismissedImportantIds(familyId, memberId);
   next.add(notificationId);
-  saveDismissedImportantIds(familyId, memberId, next);
-  return next;
+  if (saveDismissedImportantIds(familyId, memberId, next)) return next;
+  // Keep earlier dismissals in this chat when the device cannot store preferences.
+  return new Set(currentIds).add(notificationId);
 }

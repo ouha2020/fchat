@@ -37,7 +37,7 @@ const ROLE_KEYS: Record<FamilyRole, TranslationKey> = {
 };
 const messageBodyWidthClass = "min-w-0 max-w-[82%] sm:max-w-md";
 const messageMetaClass =
-  "chat-row-meta flex max-w-full min-w-0 flex-wrap items-center gap-1.5 text-xs leading-4 text-slate-600";
+  "chat-row-meta flex max-w-full items-center gap-1.5 text-xs leading-4 text-slate-600";
 
 // One progress indicator for both directions: a determinate ring with a
 // percentage when the fraction is known (upload, or download with a known
@@ -191,17 +191,27 @@ export default function ChatMessage({
     );
   }
 
+  // The timeline already labels day boundaries. Keep the full date available
+  // to assistive technology without repeating it in every assistant card.
+  const sentAt = new Date(message.created_at);
+  const fullTime = formatTime(message.created_at, language);
+  const time = (
+    <time className="chat-row-time min-w-[5ch] shrink-0 whitespace-nowrap text-center text-xs tabular-nums text-slate-600"
+      dateTime={message.created_at} dir="ltr" title={fullTime} aria-label={fullTime}>
+      {String(sentAt.getHours()).padStart(2, "0")}:{String(sentAt.getMinutes()).padStart(2, "0")}
+    </time>
+  );
+
   if (isAssistantSystemMessage(message)) {
     return (
       <div className="flex w-full gap-2 py-1" {...actionHandlers}>
         <Xiaoya className="h-9 w-9 bg-brand-50" pose={assistantCard?.status === "confirmed" ? "smile" : "rest"} />
         <div className={`flex ${messageBodyWidthClass} flex-col items-start gap-1`}>
-          <div className={messageMetaClass}>
-            <span className="max-w-full truncate font-medium text-slate-700">
+          <div className={`${messageMetaClass} min-w-0`}>
+            <span className="min-w-0 truncate font-medium text-slate-700">
               {t("xiaoyaName")} · {t("assistantName")}
             </span>
-            <span className="text-slate-300">·</span>
-            <span className="shrink-0">{formatTime(message.created_at, language)}</span>
+            {time}
           </div>
           <div
             className={`max-w-full rounded-[18px] bg-white px-3.5 py-2.5 text-sm text-slate-800 shadow-none ring-1 ring-white/80 ${actionClass} ${highlightClass}`}
@@ -232,12 +242,9 @@ export default function ChatMessage({
         >
           <Xiaoya className="h-9 w-9 bg-white" pose="smile" />
           <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-semibold leading-4 text-emerald-700">
-              <span className="truncate">{t("xiaoyaName")} · {t("keeperName")}</span>
-              <span className="text-emerald-300">·</span>
-              <span className="shrink-0 font-medium text-slate-400">
-                {formatTime(message.created_at, language)}
-              </span>
+            <div className={`${messageMetaClass} min-w-0`}>
+              <span className="min-w-0 truncate font-semibold text-emerald-700">{t("xiaoyaName")} · {t("keeperName")}</span>
+              {time}
             </div>
             <div className="mt-1 whitespace-pre-wrap break-words leading-6">
               {localizeKeeperMessage(message, t)}
@@ -265,13 +272,6 @@ export default function ChatMessage({
     );
   }
 
-  const sentAt = new Date(message.created_at);
-  const time = (
-    <time className="chat-row-time shrink-0 text-xs tabular-nums text-slate-600" dateTime={message.created_at}
-      title={formatTime(message.created_at, language)}>
-      {String(sentAt.getHours()).padStart(2, "0")}:{String(sentAt.getMinutes()).padStart(2, "0")}
-    </time>
-  );
   const albumLabel = sender ? `${t("albumOpenAria")} · ${sender.nickname}` : "";
   const byline = (
     <>
@@ -282,12 +282,12 @@ export default function ChatMessage({
           avatarRef={sender?.avatar_url ?? null}
           ariaHidden
           name={sender?.nickname ?? "?"}
-          className={`h-5 w-5 shrink-0 rounded-full text-xs font-semibold ${isMine
+          className={`h-7 w-7 text-sm font-semibold ${isMine
             ? "bg-brand-100 text-brand-950" : "bg-white text-slate-700 ring-1 ring-stone-200"}`}
         />
       )}
-      <span className={continuation ? "sr-only" : "flex min-w-0 items-center gap-1"}>
-        <span className="truncate font-semibold text-ink" title={sender?.nickname}>
+      <span className={continuation ? "sr-only" : `flex min-w-0 items-baseline gap-1 ${isMine ? "flex-row-reverse" : ""}`}>
+        <span className="min-w-0 truncate text-sm font-semibold text-ink" dir="auto" title={sender?.nickname}>
           {sender?.nickname ?? t("commonUnknownMember")}
         </span>
         {showRole && <span className="max-w-[5rem] shrink-0 truncate font-medium text-slate-600">{roleLabel}</span>}
@@ -295,24 +295,26 @@ export default function ChatMessage({
       {time}
     </>
   );
-  const bylineClass = `${messageMetaClass} ${continuation ? "min-h-11 min-w-11 justify-center" : "min-h-7"}`;
+  const bylineClass = `${messageMetaClass} min-h-11 ${continuation
+    ? "min-w-11 shrink-0 justify-center"
+    : `min-w-0 px-0.5 ${isMine ? "flex-row-reverse" : ""}`}`;
   return (
     <div className={`flex w-full ${isMine ? "justify-end" : "justify-start"}`} data-continuation={continuation}>
       <div className={`flex min-w-0 max-w-[92%] sm:max-w-[34rem] ${continuation
         ? `items-end gap-1 ${isMine ? "flex-row" : "flex-row-reverse"}`
-        : `flex-col gap-0.5 ${isMine ? "items-end" : "items-start"}`}`}>
-        {whisperRecipientLabel && (
-          <span className="chat-whisper-label max-w-full text-xs font-semibold text-violet-800 [overflow-wrap:anywhere]">
-            {whisperRecipientLabel}
-          </span>
-        )}
+        : `flex-col ${isMine ? "items-end" : "items-start"}`}`}>
         {sender ? (
           <Link href={`/album?member=${encodeURIComponent(sender.id)}`} title={albumLabel}
-            aria-label={`${albumLabel} · ${formatTime(message.created_at, language)}`}
-            className={`${bylineClass} rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600`}>
+            aria-label={`${albumLabel} · ${fullTime}`}
+            className={`${bylineClass} rounded-xl active:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600`}>
             {byline}
           </Link>
         ) : <div className={bylineClass}>{byline}</div>}
+        {whisperRecipientLabel && (
+          <span className="chat-whisper-label mb-1 max-w-full px-1 text-right text-xs font-semibold leading-5 text-violet-800 [overflow-wrap:anywhere]">
+            {whisperRecipientLabel}
+          </span>
+        )}
         <Bubble
           key={mediaAttempt}
           onReloadMedia={() => setMediaAttempt((n) => n + 1)}
@@ -582,7 +584,7 @@ function Bubble({
     return (
       <div
         {...actionHandlers}
-        className={`${isPrivate ? "rounded-[20px] bg-violet-50/95 p-1 shadow-[0_8px_20px_rgba(88,70,118,0.08)] ring-1 ring-violet-200" : ""} ${actionClass}`}
+        className={`min-w-0 max-w-full ${isPrivate ? "rounded-[20px] bg-violet-50/95 p-1 shadow-[0_8px_20px_rgba(88,70,118,0.08)] ring-1 ring-violet-200" : ""} ${actionClass}`}
       >
         {isPrivate ? (
           <WhisperInlineLabel className="mb-1 px-2 pt-1 text-violet-700" />

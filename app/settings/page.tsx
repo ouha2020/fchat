@@ -81,9 +81,17 @@ export default function SettingsPage() {
     useState<ScheduleReminderHealth | null>(null);
   const [reminderHealthLoading, setReminderHealthLoading] = useState(false);
   const endpoint = currentPushEndpoint(diagnostics);
-  const pushReady = !diagFailed && isPushReady(diagnostics);
+  const permission = diagFailed || diagLoading || !diagnostics
+    ? push.support?.permission : diagnostics.permission;
+  const blocked = permission === "denied";
+  const pushReady = !diagFailed && !blocked && isPushReady(diagnostics);
   const needsRenewal = !diagFailed && diagnostics?.subscriptionExists &&
     (endpoint?.disabled_reason === "gone" || isPushSubscriptionExpired(diagnostics.subscriptionExpiration));
+  const pushStatus = diagLoading ? t("commonLoading")
+    : diagFailed || !diagnostics ? t("settingsUnknownPush")
+    : blocked ? t("settingsPushBlocked")
+    : needsRenewal ? t("settingsPushRenew")
+    : pushReady ? t("settingsPushOn") : t("settingsPushOff");
 
   const loadDiagnostics = useCallback(async () => {
     if (!session) return;
@@ -104,7 +112,7 @@ export default function SettingsPage() {
   }, [session]);
 
   async function handleTestNotification() {
-    if (!session) return;
+    if (!session || typeof Notification === "undefined" || Notification.permission !== "granted") return;
     setBusy("test");
     try {
       let shown = false;
@@ -574,22 +582,16 @@ export default function SettingsPage() {
                 <SettingsRow
                   label={t("settingsPushNewMessages")}
                   value={
-                    diagFailed || !diagnostics ? (
-                      <span role="status" className="text-sm text-slate-600">
-                        {t(diagLoading ? "commonLoading" : "settingsUnknownPush")}
-                      </span>
-                    ) : (
-                      <StatusBadge ok={pushReady}>
-                        {pushReady ? t("commonYes") : t("commonNo")}
-                      </StatusBadge>
-                    )
+                    <span role="status" aria-atomic="true">
+                      <StatusBadge ok={pushReady && !diagLoading}>{pushStatus}</StatusBadge>
+                    </span>
                   }
                 />
               </SettingsGroup>
               <div className="settings-action-grid mt-3">
                 <SoftButton
                   variant="primary"
-                  disabled={!!busy || push.busy || pushReady || diagLoading}
+                  disabled={!!busy || push.busy || pushReady || blocked || diagLoading}
                   onClick={handleEnablePush}
                 >
                   {busy === "push" && !pushReady ? t("commonLoading") : t("settingsPushEnable")}
@@ -601,7 +603,7 @@ export default function SettingsPage() {
                   {t("settingsPushDisable")}
                 </SoftButton>
               </div>
-              {push.support.permission === "denied" ? (
+              {blocked ? (
                 <InfoPanel tone="danger" className="mt-3">
                   {t("settingsPushDenied")}
                 </InfoPanel>
@@ -704,9 +706,9 @@ export default function SettingsPage() {
               ) : null}
             </SettingsGroup>
 
-            <div className="mt-3 grid grid-cols-[1fr_auto] gap-2">
+            <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] gap-2">
               <SoftButton
-                disabled={!!busy || diagLoading}
+                disabled={!!busy || diagLoading || permission !== "granted"}
                 onClick={handleTestNotification}
               >
                 {busy === "test"
@@ -714,10 +716,10 @@ export default function SettingsPage() {
                   : t("settingsPushDiagnosticsTestButton")}
               </SoftButton>
               <SoftButton
-                disabled={diagLoading}
+                disabled={!!busy || diagLoading}
                 onClick={loadDiagnostics}
               >
-                {diagLoading ? t("commonLoading") : t("chatRetry")}
+                {diagLoading ? t("commonLoading") : t("settingsPushRecheck")}
               </SoftButton>
             </div>
 

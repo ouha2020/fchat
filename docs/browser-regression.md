@@ -1,5 +1,19 @@
 # 浏览器回归与真机验收
 
+## 正式发布检查
+
+在不含真实环境变量或 `.env*` 的隔离副本安装锁定依赖和 Chromium。使用项目支持的 Node 22.13+ 或 24+。
+
+```bash
+npm ci --ignore-scripts --no-audit
+npx playwright install chromium
+npm run security:release
+```
+
+- `security:db` 只连接本机 Docker Unix socket 下 Supabase CLI 项目 `runtime` 的 `supabase_db_runtime`。需预先准备与候选版本架构一致的专用测试库。脚本不建库、不应用迁移、不接受数据库 URL。检查健康目录后，在事务内执行 `tests/database/permission-matrix.sql` 并核实合成数据回滚。环境不匹配或检查不完整会失败。
+- `security:check` 检查含开发依赖的 npm 公告（高危及以上阻断）、全部单测和浏览器回归。CI 在 PR 和合并队列运行该命令、类型检查、lint 与构建。GitHub 托管任务不连接本地测试库。
+- `security:release` 依次运行本地数据库检查、`security:check`、lint、类型检查、构建与 `git diff --check`。另须按 AGENTS.md 核实部署环境、PostgREST 缓存和真机结果。远端强制合并限制取决于仓库规则中是否已将 `CI / check` 设为必需。
+
 ## 本地运行
 
 ```bash

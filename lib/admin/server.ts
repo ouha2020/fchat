@@ -92,10 +92,17 @@ export async function requireAdmin(
   }
 
   const now = new Date().toISOString();
-  await sb
+  // Do not authorize with stale permissions if the profile changed mid-request.
+  const { data: activeProfile, error: updateError } = await sb
     .from("admin_profiles")
     .update({ email: data.user.email, last_seen_at: now, updated_at: now })
-    .eq("id", profile.id);
+    .eq("id", profile.id)
+    .eq("status", "active")
+    .eq("role", profile.role)
+    .select("id")
+    .maybeSingle();
+  if (updateError) throw updateError;
+  if (!activeProfile) throw new AdminRequestError("admin_forbidden", 403);
 
   return {
     user: data.user,
@@ -135,7 +142,7 @@ export function adminErrorResponse(error: unknown): NextResponse {
   if (message.includes("invalid input syntax for type uuid")) {
     return NextResponse.json({ error: "invalid_id" }, { status: 400 });
   }
-  console.warn("[admin api]", message);
+  console.warn("[admin api] admin_request_failed");
   return NextResponse.json({ error: "admin_request_failed" }, { status: 500 });
 }
 
@@ -208,8 +215,8 @@ export async function auditSecurityEvent(
 ): Promise<void> {
   try {
     await insertAuditLog(request, input);
-  } catch (error) {
-    console.warn("[admin audit]", error instanceof Error ? error.message : "audit_failed");
+  } catch {
+    console.warn("[admin audit] audit_failed");
   }
 }
 
@@ -259,35 +266,26 @@ async function loadOrBootstrapProfile(user: User): Promise<AdminProfileRow | nul
   const email = user.email?.trim().toLowerCase();
   if (!email) return null;
 
-  const bootstrapEmails = readBootstrapEmails();
-  if (bootstrapEmails.has(email)) {
-    const now = new Date().toISOString();
-    const { data, error } = await sb
-      .from("admin_profiles")
-      .upsert(
-        {
-          id: user.id,
-          email,
-          role: "super_admin",
-          status: "active",
-          last_seen_at: now,
-          updated_at: now,
-        },
-        { onConflict: "id" },
-      )
-      .select("id, email, display_name, role, status")
-      .single<AdminProfileRow>();
-    if (error) throw error;
-    return data;
-  }
-
-  const { data, error } = await sb
+  const readProfile = () => sb
     .from("admin_profiles")
     .select("id, email, display_name, role, status")
     .eq("id", user.id)
     .maybeSingle<AdminProfileRow>();
+  const { data, error } = await readProfile();
   if (error) throw error;
-  return data ?? null;
+  if (data) return data;
+  if (!user.email_confirmed_at || !readBootstrapEmails().has(email)) return null;
+
+  // Initial provisioning only. Never reactivate or promote an existing profile,
+  // including one created concurrently after the first read.
+  const { error: insertError } = await sb.from("admin_profiles").upsert(
+    { id: user.id, email, role: "super_admin", status: "active" },
+    { onConflict: "id", ignoreDuplicates: true },
+  );
+  if (insertError) throw insertError;
+  const provisioned = await readProfile();
+  if (provisioned.error) throw provisioned.error;
+  return provisioned.data;
 }
 
 async function insertAuditLog(

@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import AppLoading from "@/components/AppLoading";
 import { ChatBubbleOvalLeftIcon } from "@heroicons/react/24/solid";
@@ -58,7 +58,6 @@ import {
 } from "@/lib/importantNotificationPreference";
 import {
   addImportantNotification,
-  getImportantNotificationReadState,
   listImportantNotifications,
   removeImportantNotification,
 } from "@/lib/importantNotificationService";
@@ -73,6 +72,7 @@ import { resolveMediaUrl } from "@/lib/mediaClient";
 import { captureMessageCacheContext, isMessageContextCurrent, messageIdentityMatches,
   watchMessageContext, type MessageCacheContext } from "@/lib/messageCacheLifecycle";
 import { fileExtFromRef, triggerBlobDownload } from "@/lib/download";
+import { redactRecalledMessage } from "@/lib/messageNormalization";
 import {
   filterVisibleMessages,
   hasAssistantCardMessage,
@@ -123,10 +123,7 @@ import {
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabaseClient";
 import { withTimeout } from "@/lib/timeout";
 import { usePushNotificationControls } from "@/lib/usePushNotificationControls";
-import type {
-  ImportantNotification,
-  ImportantNotificationReadState,
-} from "@/types/importantNotification";
+import type { ImportantNotification } from "@/types/importantNotification";
 import type {
   AssistantActionCard,
   CreateAssistantActionCardInput,
@@ -238,6 +235,13 @@ function writeScheduleAttentionDot(
   } catch {
     // Local attention state is only a visual hint.
   }
+}
+
+// Background sync can still populate the cache after the screen locks.
+// A delivery receipt then makes the message ineligible for a pending Push.
+function canReportChatReceipts() {
+  return document.visibilityState === "visible" && !document.hidden &&
+    window.location.pathname === "/chat";
 }
 
 function closeMessageNotifications({
@@ -700,9 +704,6 @@ function ChatContent() {
   const [importantNotifications, setImportantNotifications] = useState<
     ImportantNotification[]
   >([]);
-  const [importantReadStates, setImportantReadStates] = useState<
-    Map<string, ImportantNotificationReadState>
-  >(() => new Map());
   const [assistantCards, setAssistantCards] = useState<AssistantActionCard[]>([]);
   const [assistantSubmittingCardId, setAssistantSubmittingCardId] =
     useState<string | null>(null);
@@ -715,7 +716,10 @@ function ChatContent() {
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(
     null,
   );
-  const [notificationTargetId, setNotificationTargetId] = useState<string | null>(null);
+  const [notificationTarget, setNotificationTarget] = useState<{
+    id: string;
+    focus?: boolean;
+  } | null>(null);
   const [messageActionMenu, setMessageActionMenu] =
     useState<MessageActionMenuState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -747,6 +751,11 @@ function ChatContent() {
   const familyMenuRef = useRef<HTMLDialogElement>(null);
   const [keyboardRaised, setKeyboardRaised] = useState(false);
   const [historyEnded, setHistoryEnded] = useState(false);
+  // A single old notification is not a continuous page of history. Preserve
+  // the boundary after it independently of the top-of-thread paging cursor.
+  const [historyBreaks, setHistoryBreaks] = useState<Set<string>>(() => new Set());
+  const [fillingAfter, setFillingAfter] = useState<string | null>(null);
+  const fillingHistoryRef = useRef(false);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
   const [firstNewId, setFirstNewId] = useState<string | null>(null);
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
@@ -828,7 +837,6 @@ function ChatContent() {
   const pendingDeliveredMessageIdsRef = useRef<Set<string>>(new Set());
   const pendingReadMessageIdsRef = useRef<Set<string>>(new Set());
   const reportedDeliveredMessageIdsRef = useRef<Set<string>>(new Set());
-  const loadingImportantReadStateIdsRef = useRef<Set<string>>(new Set());
   const reportedReadMessageIdsRef = useRef<Set<string>>(new Set());
   const deliveredReportTimerRef = useRef<number | null>(null);
   const readReportTimerRef = useRef<number | null>(null);
@@ -1000,6 +1008,8 @@ function ChatContent() {
       sessionRef.current = null;
       setSession(null);
       setMessages([]);
+      setHistoryBreaks(new Set());
+      setNotificationTarget(null);
       setFirstNewId(null);
       router.replace("/");
     };
@@ -1183,7 +1193,9 @@ function ChatContent() {
 
   const flushDeliveredReports = useCallback(async () => {
     const activeSession = sessionRef.current;
-    if (!activeSession) return;
+    if (!activeSession || !canReportChatReceipts()) return;
+    const context = captureMessageCacheContext(activeSession);
+    if (!isMessageContextCurrent(context)) return;
 
     const ids = [...pendingDeliveredMessageIdsRef.current].slice(0, 300);
     ids.forEach((id) => pendingDeliveredMessageIdsRef.current.delete(id));
@@ -1195,6 +1207,7 @@ function ChatContent() {
       ids.forEach((id) => reportedDeliveredMessageIdsRef.current.delete(id));
     } finally {
       if (
+        canReportChatReceipts() && isMessageContextCurrent(context) &&
         pendingDeliveredMessageIdsRef.current.size > 0 &&
         !deliveredReportTimerRef.current
       ) {
@@ -1206,37 +1219,11 @@ function ChatContent() {
     }
   }, []);
 
-  const scheduleDeliveredReports = useCallback(
-    (candidates: Message[]) => {
-      const activeSession = sessionRef.current;
-      if (!activeSession) return;
-
-      candidates.forEach((message) => {
-        if (message.sender_member_id === activeSession.member_id) return;
-        if (reportedDeliveredMessageIdsRef.current.has(message.id)) return;
-        if (!isMessageVisibleToSession(message, activeSession)) return;
-        reportedDeliveredMessageIdsRef.current.add(message.id);
-        pendingDeliveredMessageIdsRef.current.add(message.id);
-      });
-
-      if (
-        pendingDeliveredMessageIdsRef.current.size === 0 ||
-        deliveredReportTimerRef.current
-      ) {
-        return;
-      }
-
-      deliveredReportTimerRef.current = window.setTimeout(() => {
-        deliveredReportTimerRef.current = null;
-        flushDeliveredReports().catch(() => undefined);
-      }, MESSAGE_DELIVERED_REPORT_DELAY_MS);
-    },
-    [flushDeliveredReports],
-  );
-
   const flushReadReports = useCallback(async () => {
     const activeSession = sessionRef.current;
-    if (!activeSession) return;
+    if (!activeSession || !canReportChatReceipts()) return;
+    const context = captureMessageCacheContext(activeSession);
+    if (!isMessageContextCurrent(context)) return;
 
     const ids = [...pendingReadMessageIdsRef.current].slice(0, 300);
     ids.forEach((id) => pendingReadMessageIdsRef.current.delete(id));
@@ -1244,6 +1231,7 @@ function ChatContent() {
 
     try {
       await markMessagesRead(activeSession, ids);
+      if (!canReportChatReceipts() || !isMessageContextCurrent(context)) return;
       closeMessageNotifications({
         familyId: activeSession.family_id,
         messageIds: ids,
@@ -1251,7 +1239,8 @@ function ChatContent() {
     } catch {
       ids.forEach((id) => reportedReadMessageIdsRef.current.delete(id));
     } finally {
-      if (pendingReadMessageIdsRef.current.size > 0 && !readReportTimerRef.current) {
+      if (canReportChatReceipts() && isMessageContextCurrent(context) &&
+          pendingReadMessageIdsRef.current.size > 0 && !readReportTimerRef.current) {
         readReportTimerRef.current = window.setTimeout(() => {
           readReportTimerRef.current = null;
           flushReadReports().catch(() => undefined);
@@ -1260,50 +1249,72 @@ function ChatContent() {
     }
   }, []);
 
-  const scheduleReadReports = useCallback(
+  const scheduleChatReceipts = useCallback(
     (candidates: Message[]) => {
       const activeSession = sessionRef.current;
-      if (!activeSession) return;
-      if (document.visibilityState !== "visible") return;
-      if (window.location.pathname !== "/chat") return;
+      if (!activeSession || !canReportChatReceipts()) return;
 
       candidates.forEach((message) => {
         if (message.sender_member_id === activeSession.member_id) return;
-        if (reportedReadMessageIdsRef.current.has(message.id)) return;
+        const delivered = reportedDeliveredMessageIdsRef.current.has(message.id);
+        const read = reportedReadMessageIdsRef.current.has(message.id);
+        if (delivered && read) return;
         if (!isMessageVisibleToSession(message, activeSession)) return;
-        reportedReadMessageIdsRef.current.add(message.id);
-        pendingReadMessageIdsRef.current.add(message.id);
+        if (!delivered) {
+          reportedDeliveredMessageIdsRef.current.add(message.id);
+          pendingDeliveredMessageIdsRef.current.add(message.id);
+        }
+        if (!read) {
+          reportedReadMessageIdsRef.current.add(message.id);
+          pendingReadMessageIdsRef.current.add(message.id);
+        }
       });
 
-      if (pendingReadMessageIdsRef.current.size === 0 || readReportTimerRef.current) {
-        return;
+      if (pendingDeliveredMessageIdsRef.current.size && !deliveredReportTimerRef.current) {
+        deliveredReportTimerRef.current = window.setTimeout(() => {
+          deliveredReportTimerRef.current = null;
+          flushDeliveredReports().catch(() => undefined);
+        }, MESSAGE_DELIVERED_REPORT_DELAY_MS);
       }
-
-      readReportTimerRef.current = window.setTimeout(() => {
-        readReportTimerRef.current = null;
-        flushReadReports().catch(() => undefined);
-      }, MESSAGE_READ_REPORT_DELAY_MS);
+      if (pendingReadMessageIdsRef.current.size && !readReportTimerRef.current) {
+        readReportTimerRef.current = window.setTimeout(() => {
+          readReportTimerRef.current = null;
+          flushReadReports().catch(() => undefined);
+        }, MESSAGE_READ_REPORT_DELAY_MS);
+      }
     },
-    [flushReadReports],
+    [flushDeliveredReports, flushReadReports],
   );
 
   useEffect(() => {
     if (!session || messages.length === 0) return;
-    scheduleDeliveredReports(messages);
-    scheduleReadReports(messages);
-  }, [messages, scheduleDeliveredReports, scheduleReadReports, session]);
+    scheduleChatReceipts(messages);
+  }, [messages, scheduleChatReceipts, session]);
 
   useEffect(() => {
     if (!session) return;
-    const handleVisibilityChange = () => {
-      if (document.visibilityState !== "visible") return;
-      scheduleReadReports(messagesRef.current);
+    const pause = () => {
+      // Leave the pending IDs queued for the next visible chat session.
+      if (deliveredReportTimerRef.current) window.clearTimeout(deliveredReportTimerRef.current);
+      if (readReportTimerRef.current) window.clearTimeout(readReportTimerRef.current);
+      deliveredReportTimerRef.current = null;
+      readReportTimerRef.current = null;
     };
-    document.addEventListener("visibilitychange", handleVisibilityChange);
+    const resume = () => {
+      if (!canReportChatReceipts()) return pause();
+      scheduleChatReceipts(messagesRef.current);
+    };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pagehide", pause);
+    window.addEventListener("pageshow", resume);
+    window.addEventListener("online", resume);
     return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("pagehide", pause);
+      window.removeEventListener("pageshow", resume);
+      window.removeEventListener("online", resume);
     };
-  }, [scheduleReadReports, session]);
+  }, [scheduleChatReceipts, session]);
 
   useEffect(() => {
     if (!session) return;
@@ -1416,16 +1427,24 @@ function ChatContent() {
     [flushRealtimeMessages],
   );
 
+  const noteSingleMessage = useCallback((message: Message) => {
+    const rows = messagesRef.current;
+    if (rows.length && (Date.parse(message.created_at) > Date.parse(rows[rows.length - 1].created_at) ||
+        rows.some(row => row.id === message.id))) return;
+    setHistoryBreaks(previous => new Set(previous).add(message.id));
+  }, []);
+
   const fetchPushMessageNow = useMemo(
     () => createNotificationMessageLoader({
       getSession: () => sessionRef.current,
       onMessage: (message) => {
+        noteSingleMessage(message);
         handleSyncedMessages([message]);
         setLoadError(null);
         setLoading(false);
       },
     }),
-    [handleSyncedMessages],
+    [handleSyncedMessages, noteSingleMessage],
   );
 
   useEffect(() => {
@@ -1471,9 +1490,9 @@ function ChatContent() {
           const targetUrl = new URL(window.location.href);
           targetUrl.searchParams.set("mid", data.messageId);
           window.history.replaceState(null, "", targetUrl);
-          setNotificationTargetId(data.messageId);
+          setNotificationTarget({ id: data.messageId });
         } else if (targetId === data.messageId) {
-          setNotificationTargetId(data.messageId);
+          setNotificationTarget({ id: data.messageId });
         }
         fetchPushMessageNow(data.messageId)
           .then((fetched) => { if (!fetched) syncVisibleMessages(); })
@@ -1585,16 +1604,10 @@ function ChatContent() {
   }, []);
 
   const refreshImportantNotifications = useCallback(async (activeSession: LocalSession) => {
+    const context = captureMessageCacheContext(activeSession);
     const rows = await listImportantNotifications(activeSession);
+    if (!isMessageContextCurrent(context)) return;
     setImportantNotifications(rows);
-    setImportantReadStates((prev) => {
-      if (prev.size === 0) return prev;
-      const validIds = new Set(rows.map((row) => row.id));
-      const next = new Map(
-        [...prev.entries()].filter(([notificationId]) => validIds.has(notificationId)),
-      );
-      return next.size === prev.size ? prev : next;
-    });
   }, []);
 
   const refreshAssistantCards = useCallback(async (activeSession: LocalSession) => {
@@ -1752,6 +1765,41 @@ function ChatContent() {
       setRefreshState(results[0].value.status === "locked" ? "locked" : "failed");
     }
   }, [handleSyncedMessages, session]);
+
+  const fillHistoryBreak = useCallback(async (afterId: string) => {
+    const activeSession = sessionRef.current;
+    const rows = messagesRef.current;
+    const index = rows.findIndex(row => row.id === afterId);
+    const before = rows[index + 1];
+    if (!activeSession || index < 0 || !before || fillingHistoryRef.current) return;
+    const context = captureMessageCacheContext(activeSession);
+    if (!isMessageContextCurrent(context)) return;
+    fillingHistoryRef.current = true;
+    setFillingAfter(afterId);
+    try {
+      // Page backwards from the newer side, never from the isolated target.
+      // A new click can request another page without fetching years of chat.
+      const page = await listMessagesBefore(activeSession, before.created_at, before.id, CACHED_MESSAGE_PAGE_SIZE);
+      if (!isMessageContextCurrent(context)) return;
+      const overlap = page.findIndex(row => row.id === afterId);
+      const between = filterVisibleMessages(page.slice(overlap + 1), activeSession);
+      if (between.length) {
+        setMessages(current => mergeMessagesById(current, between));
+      }
+      if (overlap >= 0 || page.length < CACHED_MESSAGE_PAGE_SIZE) {
+        setHistoryBreaks(previous => {
+          const next = new Set(previous);
+          next.delete(afterId);
+          return next;
+        });
+      }
+    } catch {
+      if (isMessageContextCurrent(context)) toast.error(t("chatHistoryError"));
+    } finally {
+      fillingHistoryRef.current = false;
+      if (isMessageContextCurrent(context)) setFillingAfter(null);
+    }
+  }, [t, toast]);
 
   const loadOlderMessages = useCallback(async () => {
     const activeSession = sessionRef.current;
@@ -1921,6 +1969,16 @@ function ChatContent() {
         if (cancelled || !isMessageContextCurrent(context)) return;
         if (syncResult.messages.length > 0) {
           const visible = filterVisibleMessages(syncResult.messages, fresh);
+          // A cold-start notification may also belong to the first full page.
+          if (syncResult.status === "synced") {
+            setHistoryBreaks(previous => {
+              if (!previous.size) return previous;
+              const next = new Set(previous);
+              // The merged cache can also contain the isolated target itself.
+              for (const row of visible.slice(-INITIAL_CACHED_MESSAGE_LIMIT)) next.delete(row.id);
+              return next;
+            });
+          }
           setMessages((current) => mergeMessagesById(visible, current));
         }
         setLoadError(null);
@@ -2289,7 +2347,7 @@ function ChatContent() {
     const recoverTarget = () => {
       if (document.visibilityState !== "visible") return;
       const mid = new URLSearchParams(window.location.search).get("mid");
-      if (mid !== lastTarget) setNotificationTargetId(mid);
+      if (mid !== lastTarget) setNotificationTarget(mid ? { id: mid } : null);
       lastTarget = mid;
       if (!mid) return;
       void fetchPushMessageNow(mid).then((fetched) => {
@@ -2313,16 +2371,17 @@ function ChatContent() {
 
   // Do not consume a target while its message is hidden by the loading screen.
   useEffect(() => {
-    if (loading || loadError || !notificationTargetId) return;
+    if (loading || loadError || !notificationTarget || !session) return;
+    const context = captureMessageCacheContext(session);
     const frame = window.requestAnimationFrame(() => {
-      if (!messageRefs.current.has(notificationTargetId)) return;
-      scrollToMessage(notificationTargetId);
-      setNotificationTargetId((current) =>
-        current === notificationTargetId ? null : current,
-      );
+      const row = messageRefs.current.get(notificationTarget.id);
+      if (!row || !isMessageContextCurrent(context)) return;
+      scrollToMessage(notificationTarget.id);
+      if (notificationTarget.focus) row.focus({ preventScroll: true });
+      setNotificationTarget(current => current === notificationTarget ? null : current);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [loadError, loading, messages, notificationTargetId, scrollToMessage]);
+  }, [loadError, loading, messages, notificationTarget, scrollToMessage, session]);
 
   const memberMap = useMemo(() => {
     const m = new Map<string, FamilyMember>();
@@ -2390,32 +2449,34 @@ function ChatContent() {
 
   const importantByMessageId = useMemo(() => {
     const m = new Map<string, ImportantNotification>();
+    if (!session) return m;
     importantNotifications.forEach((notification) => {
-      if (!notification.removed_at && !notification.message?.recipient_member_id) {
-        m.set(notification.message_id, notification);
-      }
-    });
-    return m;
-  }, [importantNotifications]);
-
-  const visibleImportantNotifications = useMemo(
-    () =>
-      importantNotifications.filter(
-        (notification) =>
-          !notification.removed_at &&
-          !notification.message?.recipient_member_id &&
-          !dismissedImportantIds.has(notification.id),
-      ),
-    [dismissedImportantIds, importantNotifications],
-  );
-
-  const visibleImportantByMessageId = useMemo(() => {
-    const m = new Map<string, ImportantNotification>();
-    visibleImportantNotifications.forEach((notification) => {
+      const message = notification.message;
+      if (notification.removed_at || notification.family_id !== session.family_id) return;
+      if (message && (message.id !== notification.message_id || message.recipient_member_id ||
+          !isMessageVisibleToSession(message, session))) return;
       m.set(notification.message_id, notification);
     });
+    // Notification snapshots refresh separately from chat. A local recall or
+    // newer history row must take precedence over an older public preview.
+    if (m.size) {
+      for (const row of messages) {
+        const notice = m.get(row.id);
+        if (!notice) continue;
+        if (row.recipient_member_id || !isMessageVisibleToSession(row, session)) {
+          m.delete(row.id);
+        } else if (row.deleted_at && !notice.message?.deleted_at) {
+          m.set(row.id, { ...notice, message: redactRecalledMessage(row) });
+        }
+      }
+    }
     return m;
-  }, [visibleImportantNotifications]);
+  }, [importantNotifications, messages, session]);
+
+  const visibleImportantNotifications = useMemo(
+    () => Array.from(importantByMessageId.values()).filter(row => !dismissedImportantIds.has(row.id)),
+    [dismissedImportantIds, importantByMessageId],
+  );
 
   const selectedActionMessage = messageActionMenu
     ? messages.find((m) => m.id === messageActionMenu.messageId) ?? null
@@ -2425,7 +2486,7 @@ function ChatContent() {
     : selectedActionMessage?.sender_member_id;
   const replyMember = privateReplyId ? memberMap.get(privateReplyId) : null;
   const selectedActionNotification = selectedActionMessage
-    ? visibleImportantByMessageId.get(selectedActionMessage.id) ?? null
+    ? importantByMessageId.get(selectedActionMessage.id) ?? null
     : null;
   const selectedActionCopyText = selectedActionMessage
     ? getCopyableMessageText(selectedActionMessage)
@@ -2614,12 +2675,12 @@ function ChatContent() {
       const updatedAt = new Date().toISOString();
       const current = messages.find((m) => m.id === messageId);
       const patched: Message | null = current
-        ? {
+        ? redactRecalledMessage({
             ...current,
             deleted_at: updatedAt,
             deleted_by_member_id: session.member_id,
             updated_at: updatedAt,
-          }
+          })
         : null;
       setMessages((prev) =>
         prev.map((m) => {
@@ -2780,18 +2841,28 @@ function ChatContent() {
     }
   }
 
+  function clearLocalNoticeDismissal(notificationId: string) {
+    if (!session) return;
+    const saved = getDismissedImportantIds(session.family_id, session.member_id);
+    if (saved.delete(notificationId)) {
+      saveDismissedImportantIds(session.family_id, session.member_id, saved);
+    }
+    setDismissedImportantIds((prev) => {
+      if (!prev.has(notificationId)) return prev;
+      const next = new Set(prev);
+      next.delete(notificationId);
+      return next;
+    });
+  }
+
   async function handleAddImportant(messageId: string) {
     if (!session) return;
+    const context = captureMessageCacheContext(session);
     setMessageActionMenu(null);
     try {
       const notificationId = await addImportantNotification(session, messageId);
-      setDismissedImportantIds((prev) => {
-        if (!prev.has(notificationId)) return prev;
-        const next = new Set(prev);
-        next.delete(notificationId);
-        saveDismissedImportantIds(session.family_id, session.member_id, next);
-        return next;
-      });
+      if (!isMessageContextCurrent(context)) return;
+      clearLocalNoticeDismissal(notificationId);
       await refreshImportantNotifications(session);
     } catch (err) {
       toast.error(
@@ -2804,41 +2875,26 @@ function ChatContent() {
 
   async function handleRemoveImportant(notificationId: string) {
     if (!session) return;
+    const context = captureMessageCacheContext(session);
     setMessageActionMenu(null);
+    const confirmed = await dialog.confirm({
+      title: t("importantRemove"),
+      message: t("importantRemoveForFamily"),
+      confirmLabel: t("importantRemove"),
+    });
+    if (!confirmed || !isMessageContextCurrent(context)) return;
     try {
       await removeImportantNotification(session, notificationId);
+      if (!isMessageContextCurrent(context)) return;
       await refreshImportantNotifications(session);
-      setDismissedImportantIds((prev) => {
-        const next = new Set(prev);
-        next.delete(notificationId);
-        saveDismissedImportantIds(session.family_id, session.member_id, next);
-        return next;
-      });
+      if (!isMessageContextCurrent(context)) return;
+      clearLocalNoticeDismissal(notificationId);
     } catch (err) {
       toast.error(
         t("importantRemoveFailed", {
           message: humanizeError(err, language),
         }),
       );
-    }
-  }
-
-  async function loadImportantReadState(notificationId: string) {
-    if (!session) return;
-    if (importantReadStates.has(notificationId)) return;
-    if (loadingImportantReadStateIdsRef.current.has(notificationId)) return;
-    loadingImportantReadStateIdsRef.current.add(notificationId);
-    try {
-      const state = await getImportantNotificationReadState(session, notificationId);
-      setImportantReadStates((prev) => {
-        const next = new Map(prev);
-        next.set(notificationId, state);
-        return next;
-      });
-    } catch {
-      // Read-state is supplemental; the important notice itself remains usable.
-    } finally {
-      loadingImportantReadStateIdsRef.current.delete(notificationId);
     }
   }
 
@@ -3058,27 +3114,26 @@ function ChatContent() {
     if (!session) return;
     const context = captureMessageCacheContext(session);
     if (!isMessageContextCurrent(context)) return;
+    const original = notification.message;
+    const inHistory = messages.some(m => m.id === notification.message_id);
+    if (!original && !inHistory) {
+      toast.info(t("importantDeletedMessage"));
+      return;
+    }
     const next = dismissImportantNotification(
       session.family_id,
       session.member_id,
       notification.id,
+      dismissedImportantIds,
     );
     setDismissedImportantIds(next);
 
-    if (notification.message && !messages.some((m) => m.id === notification.message_id)) {
-      cacheMessage(session, notification.message as Message, context);
-      setMessages((prev) => {
-        if (prev.some((m) => m.id === notification.message_id)) return prev;
-        return [...prev, notification.message as Message].sort(
-          (a, b) =>
-            new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
-        );
-      });
-      window.setTimeout(() => { if (isMessageContextCurrent(context)) scrollToMessage(notification.message_id); }, 60);
-      return;
+    if (original && !inHistory) {
+      noteSingleMessage(original);
+      cacheMessage(session, original, context);
+      setMessages(current => mergeMessagesById(current, [original]));
     }
-
-    scrollToMessage(notification.message_id);
+    setNotificationTarget({ id: notification.message_id, focus: true });
   }
 
   async function runAssistantReplyAfterPause(
@@ -3594,18 +3649,24 @@ function ChatContent() {
     };
   });
 
+  const newestBreak = useMemo(() => {
+    if (!historyBreaks.size) return;
+    for (let i = messages.length - 2; i >= 0; i--) {
+      if (historyBreaks.has(messages[i].id)) return messages[i];
+    }
+  }, [messages, historyBreaks]);
   const messageRows = useMemo(() => {
     if (!session) return null;
     return messages.map((m, index) => {
       const isMine = m.sender_member_id === session.member_id;
       const canOpenActions = canOpenMessageActions(m);
-      return (
+      const previous = messages[index - 1];
+      const row = (
         <ChatMessageRow
-          key={m.id}
           messageNodes={messageRefs}
           actionsRef={messageActionsRef}
           canOpenActions={canOpenActions}
-          previous={messages[index - 1]}
+          previous={previous && !historyBreaks.has(previous.id) ? previous : undefined}
           session={session}
           message={m}
           sender={
@@ -3628,9 +3689,22 @@ function ChatContent() {
           currentMemberId={session.member_id}
         />
       );
+      return (
+        <Fragment key={m.id}>
+          {row}
+          {historyBreaks.has(m.id) && index + 1 < messages.length && (
+            <div className="flex justify-center">
+              <button type="button" className="native-press min-h-11 max-w-full rounded-full bg-white px-4 py-2 text-sm font-semibold text-brand-900 ring-1 ring-stone-200"
+                disabled={!!fillingAfter} onClick={() => void fillHistoryBreak(m.id)}>
+                {t(fillingAfter === m.id ? "commonLoading" : "chatLoadBetween")}
+              </button>
+            </div>
+          )}
+        </Fragment>
+      );
     });
   }, [session, messages, memberMap, canOpenMessageActions, highlightedMessageId,
-    assistantCardsByMessageId, assistantSubmittingCardId]);
+    assistantCardsByMessageId, assistantSubmittingCardId, historyBreaks, fillHistoryBreak, fillingAfter, t]);
 
   if (!isSupabaseConfigured()) {
     return (
@@ -3740,6 +3814,20 @@ function ChatContent() {
                 <LockClosedIcon className="h-5 w-5 shrink-0" aria-hidden />{t("chatPrivateReply", { name: replyMember.nickname })}
               </button>
             ) : null}
+            {!selectedActionMessage.recipient_member_id && selectedActionNotification &&
+              dismissedImportantIds.has(selectedActionNotification.id) && (
+              <button
+                type="button"
+                role="menuitem"
+                className={`${chatActionMenuButtonClass} text-slate-700 hover:bg-slate-50 focus-visible:ring-brand-200 [overflow-wrap:anywhere]`}
+                onClick={() => {
+                  closeMessageActionMenu();
+                  clearLocalNoticeDismissal(selectedActionNotification.id);
+                }}
+              >
+                <BellAlertIcon className="h-5 w-5 shrink-0" aria-hidden />{t("importantRestoreLocal")}
+              </button>
+            )}
             {selectedActionMessage.recipient_member_id ? null : selectedActionNotification ? (
               <button
                 type="button"
@@ -3852,7 +3940,8 @@ function ChatContent() {
         >
           {finding ? (
             <ChatSearch messages={messages} members={memberMap} onJump={scrollToMessage}
-              onLoadOlder={loadOlderMessages} loading={loadingOlderMessages} atStart={historyEnded}
+              onLoadOlder={newestBreak ? () => fillHistoryBreak(newestBreak.id) : loadOlderMessages}
+              loading={loadingOlderMessages || !!fillingAfter} atStart={historyEnded && !newestBreak}
               onClose={() => {
                 setFinding(false);
                 requestAnimationFrame(() => findButtonRef.current?.focus({ preventScroll: true }));
@@ -3874,11 +3963,20 @@ function ChatContent() {
             </div>
           )}
           {!finding && (
-            <button type="button" ref={findButtonRef} className="chat-search-trigger native-press"
-              aria-label={t("chatFind")} title={t("chatFind")} onClick={() => setFinding(true)}>
-              <MagnifyingGlassIcon className="h-5 w-5" aria-hidden />
-              <span>{t("chatSearchShort")}</span>
-            </button>
+            <div className="chat-header-actions">
+              <ImportantNoticeBar
+                session={session}
+                notifications={visibleImportantNotifications}
+                members={memberMap}
+                onSelect={handleSelectImportant}
+                onRemove={(notification) => handleRemoveImportant(notification.id)}
+              />
+              <button type="button" ref={findButtonRef} className="chat-search-trigger native-press"
+                aria-label={t("chatFind")} title={t("chatFind")} onClick={() => setFinding(true)}>
+                <MagnifyingGlassIcon className="h-5 w-5" aria-hidden />
+                <span>{t("chatSearchShort")}</span>
+              </button>
+            </div>
           )}
         </header>
 
@@ -3914,15 +4012,6 @@ function ChatContent() {
             {t("chatOfflineNote")}
           </div>
         ) : null}
-        <ImportantNoticeBar
-          session={session}
-          notifications={visibleImportantNotifications}
-          members={memberMap}
-          readStates={importantReadStates}
-          onRequestReadState={loadImportantReadState}
-          onSelect={handleSelectImportant}
-          onRemove={(notification) => handleRemoveImportant(notification.id)}
-        />
       </div>
       <dialog ref={familyMenuRef} aria-labelledby="chat-family-name" className="chat-family-menu"
         onClick={event => {

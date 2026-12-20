@@ -2,23 +2,28 @@ name: CI
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm audit --omit=dev --audit-level=high
+      - run: npm ci --ignore-scripts --no-audit
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:e2e
+      - name: Security, privacy and permission regressions
+        run: npm run security:check -- --reporter=list,github
       - run: npm run build

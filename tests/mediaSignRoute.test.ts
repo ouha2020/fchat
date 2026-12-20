@@ -52,7 +52,9 @@ describe("media signing server authorization", () => {
   });
 
   it.each([a, b])("allows a whisper participant %s to sign the matching media", async (memberId) => {
-    expect((await request(memberId)).status).toBe(200);
+    const response = await request(memberId);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toContain("no-store");
     expect(mocks.sign).toHaveBeenCalledWith(`family/${family}/fixture.png`, 300);
   });
   it("denies a nonparticipant administrator without calling storage signing", async () => {

@@ -50,7 +50,14 @@ export function savePushPreferences(
   preferences: PushPreferences,
 ): void {
   if (typeof window === "undefined") return;
-  window.localStorage.setItem(prefKey(session), JSON.stringify(preferences));
+  const key = prefKey(session);
+  try {
+    window.localStorage.setItem(key, JSON.stringify(preferences));
+  } catch {
+    // A failed write must not leave an old opt-in behind or interrupt unsubscribe.
+    // Missing preferences never authorize automatic registration.
+    try { window.localStorage.removeItem(key); } catch { /* Storage is unavailable. */ }
+  }
 }
 
 export function getPushSupportState(): PushSupportState {
@@ -402,11 +409,13 @@ async function ensureServiceWorker(): Promise<ServiceWorkerRegistration> {
 
 const HEALTH_CHECK_DEBOUNCE_MS = 300_000;
 const lastHealthCheckAt = new Map<string, number>();
+type PushHealth = "ok" | "resubscribed" | "expired" | "no_subscription" | "disabled";
+const pendingHealthChecks = new Map<string, Promise<PushHealth>>();
 
 export async function checkPushSubscriptionHealth(
   session: LocalSession,
   options: { force?: boolean } = {},
-): Promise<"ok" | "resubscribed" | "expired" | "no_subscription" | "disabled"> {
+): Promise<PushHealth> {
   const context = captureMessageCacheContext(session);
   assertMessageContext(context);
   if (typeof Notification === "undefined" || Notification.permission !== "granted") {
@@ -416,37 +425,62 @@ export async function checkPushSubscriptionHealth(
   const subscription = await getCurrentPushSubscription();
   assertMessageContext(context);
   if (!subscription) return "no_subscription";
+  if (storedPushPreferences(session)?.messagesEnabled === false) return "disabled";
 
-  if (isPushSubscriptionExpired(subscription.expirationTime)) {
-    await savePushSubscriptionStatus(session, subscription.endpoint, false);
-    return "expired";
+  const healthKey = `${session.family_id}:${session.member_id}:${context.generation}:${context.version}:${subscription.endpoint}`;
+  // Android may deliver focus, visibility and online events together. A forced
+  // key refresh must still run if a passive lookup has already started.
+  const requestKey = (options.force ? "renew:" : "check:") + healthKey;
+  const running = pendingHealthChecks.get("renew:" + healthKey) ?? pendingHealthChecks.get(requestKey);
+  if (running) return running;
+  const previous = lastHealthCheckAt.get(healthKey);
+  if (!options.force && !isPushSubscriptionExpired(subscription.expirationTime) &&
+      previous && Date.now() - previous < HEALTH_CHECK_DEBOUNCE_MS) {
+    return "ok";
   }
 
-  const healthKey = `${session.family_id}:${session.member_id}:${context.version}:${subscription.endpoint}`;
-  const previous = lastHealthCheckAt.get(healthKey);
-  if (!options.force && previous && Date.now() - previous < HEALTH_CHECK_DEBOUNCE_MS) {
-    return "ok";
+  const request = reconcileSubscription(session, subscription, healthKey, !!options.force);
+  pendingHealthChecks.set(requestKey, request);
+  try {
+    return await request;
+  } finally {
+    pendingHealthChecks.delete(requestKey);
+  }
+}
+
+async function reconcileSubscription(
+  session: LocalSession,
+  subscription: PushSubscription,
+  healthKey: string,
+  force: boolean,
+): Promise<PushHealth> {
+  const context = captureMessageCacheContext(session);
+  if (isPushSubscriptionExpired(subscription.expirationTime)) {
+    lastHealthCheckAt.delete(healthKey);
+    await savePushSubscriptionStatus(session, subscription.endpoint, false);
+    return "expired";
   }
 
   // The subscribe API is an upsert that clears disabled_at and disabled_reason.
   // Never resurrect a provider rejection or a user's opt-out on focus.
   const current = await lookupServerSubscription(session, subscription.endpoint);
   assertMessageContext(context);
-  if (current && !messagesEnabled(current)) {
+  const prefs = storedPushPreferences(session);
+  if (prefs?.messagesEnabled === false || Notification.permission !== "granted" ||
+      (current && !messagesEnabled(current))) {
     lastHealthCheckAt.delete(healthKey);
     return "disabled";
   }
-  if (!current || options.force) {
+  if (!current || force) {
     // A browser subscription is shared by the origin, not by a member.
     // Only sync a rotated endpoint for a member who previously opted in here.
-    const prefs = storedPushPreferences(session);
-    if (!prefs?.messagesEnabled || Notification.permission !== "granted") return "disabled";
+    if (!prefs?.messagesEnabled) return "disabled";
     await savePushSubscription(session, subscription, prefs);
     assertMessageContext(context);
   }
   lastHealthCheckAt.set(healthKey, Date.now());
   if (lastHealthCheckAt.size > 256) lastHealthCheckAt.delete(lastHealthCheckAt.keys().next().value!);
-  return options.force ? "resubscribed" : "ok";
+  return force ? "resubscribed" : "ok";
 }
 
 async function savePushSubscriptionStatus(

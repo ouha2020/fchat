@@ -76,6 +76,8 @@ export function watchMessageContext(context: MessageCacheContext, onInvalid: () 
   return () => { listeners.delete(check); window.removeEventListener("storage", onStorage); };
 }
 
-export function assertMessageContext(context: MessageCacheContext): void {
-  if (!isMessageContextCurrent(context)) throw new Error("message_operation_cancelled");
+export function assertMessageContext(context: MessageCacheContext, owner?: Identity): void {
+  if ((owner && !messageIdentityMatches(context.identity, owner)) || !isMessageContextCurrent(context)) {
+    throw new Error("message_operation_cancelled");
+  }
 }

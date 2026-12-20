@@ -302,6 +302,11 @@ test("Xiaoya preserves the member's wallpaper and original light overlay", async
   const log = page.getByRole("log");
   await expect(log).toHaveCSS("background-image", /linear-gradient\(rgba\(247, 246, 242, 0\.78\).*url\(/);
   const background = await log.evaluate(el => getComputedStyle(el).backgroundImage);
+  const header = page.locator("header");
+  await expect.poll(() => log.evaluate(el => Math.abs(
+    el.getBoundingClientRect().top - document.querySelector("header")!.getBoundingClientRect().top,
+  ))).toBeLessThan(1);
+  await expect(header).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await addressXiaoya(page);
   await expect(page.getByRole("button", { name: "退出家庭助理" })).toBeVisible();
   await expect(log).toHaveCSS("background-image", background);
@@ -526,6 +531,7 @@ test("Xiaoya respects reduced motion, keyboard activation and composition", asyn
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/members");
   await page.getByRole("link", { name: "和家庭助理说话" }).press("Enter");
+  await expect(page.getByRole("textbox")).toHaveAccessibleName("对小芽说…");
   const hello = page.getByRole("button", { name: greet });
   await expect(hello.locator('[data-enter="true"]')).toBeVisible();
   expect(await hello.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
@@ -552,8 +558,52 @@ test("Xiaoya respects reduced motion, keyboard activation and composition", asyn
   expect(app.count("create_assistant_action_cards_batch")).toBe(0);
 });
 
+test("messages scroll through the transparent header while keyboard targets and the first row stay clear", async ({ page, app }) => {
+  app.makeMessages(28);
+  await page.goto("/chat");
+  const log = page.getByRole("log");
+  const header = page.locator("header");
+  const rows = log.locator("[data-message-id]");
+  await expect(rows.last()).toBeInViewport();
+  const bubble = rows.nth(9).locator('[data-chat-text="family"]');
+  await bubble.evaluate(el => {
+    const list = el.closest("[data-chat-scroll]")!;
+    const box = el.getBoundingClientRect();
+    const head = document.querySelector("header")!.getBoundingClientRect();
+    list.scrollTop += box.top + box.height / 2 - (head.bottom - 28);
+  });
+  await expect.poll(() => bubble.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    const head = document.querySelector("header")!.getBoundingClientRect();
+    const x = box.left + 16;
+    const y = box.top + box.height / 2;
+    return y > head.top && y < head.bottom && el.contains(document.elementFromPoint(x, y));
+  })).toBe(true);
+  const belowHeader = async (index: number) => {
+    const bounds = (await header.boundingBox())!;
+    return (await rows.nth(index).boundingBox())!.y >= bounds.y + bounds.height - 1;
+  };
+  await rows.nth(10).focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(rows.nth(9)).toBeFocused();
+  await expect.poll(() => belowHeader(9)).toBe(true);
+  await log.evaluate(el => { el.scrollTop = 0; });
+  await expect(rows.first()).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => belowHeader(0)).toBe(true);
+  await page.getByRole("button", { name: "查找聊天记录" }).click();
+  const search = page.getByRole("searchbox");
+  await search.fill("回归消息 16");
+  await search.press("Enter");
+  await expect(rows.nth(15)).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => belowHeader(15)).toBe(true);
+  await search.press("Escape");
+  await expect(header.getByRole("button", { name: greet })).toBeVisible();
+  await expect.poll(() => belowHeader(15)).toBe(true);
+  expect(app.count("send_message")).toBe(0);
+});
+
 for (const [width, language] of [[360, "ja"], [390, "en"], [430, "zh"]] as const) {
-  test(`Xiaoya stays centered without covering chat or controls at ${width}px and in landscape`, async ({ page, app }) => {
+  test(`Xiaoya stays centered over the transparent chat at ${width}px and in landscape`, async ({ page, app }) => {
     app.activeSession = { ...session, family_name: "家族とFamily".repeat(10) };
     app.makeMessages(6);
     await page.addInitScript(lang => localStorage.setItem("family-chat:language", lang), language);
@@ -588,7 +638,9 @@ for (const [width, language] of [[360, "ja"], [390, "en"], [430, "zh"]] as const
       await page.setViewportSize(size);
       await expect.poll(() => page.evaluate(() => {
         const stage = document.querySelector("header [data-hello]")!.getBoundingClientRect();
-        const log = document.querySelector("[data-chat-scroll]")!.getBoundingClientRect();
+        const scroller = document.querySelector("[data-chat-scroll]")!;
+        const log = scroller.getBoundingClientRect();
+        const header = document.querySelector("header")!.getBoundingClientRect();
         const controls = document.querySelectorAll("header button, .native-input-bar button, textarea, .chat-dock > *");
         const family = document.querySelector(".chat-family-trigger")!.getBoundingClientRect();
         const search = document.querySelector(".chat-search-trigger")!;
@@ -598,7 +650,9 @@ for (const [width, language] of [[360, "ja"], [390, "en"], [430, "zh"]] as const
           family.right <= stage.left && stage.right <= search.getBoundingClientRect().left &&
           search.scrollWidth <= search.clientWidth + 1 &&
           pill.bottom <= dock.top && log.bottom <= pill.top &&
-          document.documentElement.scrollWidth <= innerWidth && log.top >= stage.bottom && log.height >= 80 &&
+          document.documentElement.scrollWidth <= innerWidth && Math.abs(log.top - header.top) < 1 &&
+          log.top + parseFloat(getComputedStyle(scroller).scrollPaddingTop) >= stage.bottom &&
+          log.bottom - header.bottom >= 80 &&
           Array.from(controls).every(el => {
             const r = el.getBoundingClientRect();
             return r.width >= 43 && r.height >= 43 && r.left >= 0 && r.right <= innerWidth &&

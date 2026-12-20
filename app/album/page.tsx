@@ -38,7 +38,7 @@ function AlbumContent() {
   const dialog = useDialog();
   const toast = useToast();
   const searchParams = useSearchParams();
-  const origin = pageOrigin(searchParams.getAll("from"));
+  const origin = pageOrigin(searchParams);
   const ownerParam = searchParams.get("member")?.trim() || null;
 
   const [session, setSession] = useState<LocalSession | null>(null);

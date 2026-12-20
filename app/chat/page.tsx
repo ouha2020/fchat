@@ -2,14 +2,14 @@
 
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import AppLoading from "@/components/AppLoading";
 import { ChatBubbleOvalLeftIcon } from "@heroicons/react/24/solid";
 import {
   ArrowDownIcon, ArrowDownTrayIcon, ArrowPathIcon, ArrowUturnLeftIcon, BellAlertIcon, BellSlashIcon,
-  Bars2Icon, CalendarDaysIcon, Cog6ToothIcon, UserCircleIcon, UsersIcon,
+  Bars2Icon, CalendarDaysIcon, CheckCircleIcon, Cog6ToothIcon, UserCircleIcon, UsersIcon,
   ClipboardDocumentIcon, InformationCircleIcon, LockClosedIcon, MagnifyingGlassIcon, PhotoIcon, RectangleStackIcon, TrashIcon, XMarkIcon,
 } from "@heroicons/react/24/outline";
 import ChatSearch from "@/components/ChatSearch";
@@ -146,7 +146,12 @@ const REALTIME_BACKGROUND_DISCONNECT_MS = 120_000;
 const REALTIME_BATCH_FLUSH_MS = 150;
 const MESSAGE_DELIVERED_REPORT_DELAY_MS = 500;
 const MESSAGE_READ_REPORT_DELAY_MS = 700;
-const CHAT_BOOTSTRAP_DATA_TIMEOUT_MS = 15_000;
+const CHAT_DATA_TIMEOUT_MS = 15_000;
+const REFRESH_PROGRESS_MIN_MS = 500;
+const REFRESH_SUCCESS_MS = 2_000;
+const REFRESH_PULL_DISTANCE_PX = 72;
+const SCROLL_TOP_TOLERANCE_PX = 4;
+type ChatRefreshState = "idle" | "refreshing" | "success" | "failed" | "locked" | "partial";
 const ASSISTANT_REPLY_DELAY_MS = 850;
 const MESSAGE_ACTION_MENU_MARGIN = 8;
 const MESSAGE_ACTION_MENU_FALLBACK_WIDTH = 176;
@@ -662,25 +667,34 @@ function OlderMessagesLoadingIndicator() {
 }
 
 export default function ChatPage() {
+  return (
+    <Suspense fallback={<ChatLoadingState />}>
+      <ChatContent />
+    </Suspense>
+  );
+}
+
+function ChatContent() {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { language, t } = useLanguage();
   const dialog = useDialog();
   const toast = useToast();
   const [session, setSession] = useState<LocalSession | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [members, setMembers] = useState<FamilyMember[]>([]);
-  // Keep the intended audience even if a member refresh removes the recipient.
+  // During a Link transition window.location can still point at /members.
+  // Seed the audience from the destination before rendering an editable composer.
   // Only an explicit composer action can return a whisper to family mode.
   const [whisperTargetId, setWhisperTargetId] = useState(() => {
-    if (typeof window === "undefined") return null;
-    const targets = new URLSearchParams(window.location.search).getAll("whisper");
+    const targets = searchParams.getAll("whisper");
     if (!targets.length) return null;
     // Empty or ambiguous links express private intent but identify no valid member.
     return targets.length === 1 && targets[0] ? targets[0] : "invalid-whisper";
   });
-  const [keeperMode, setKeeperMode] = useState(() => typeof window !== "undefined" &&
-    whisperTargetId === null && new URLSearchParams(window.location.search).get("keeper") === "1");
+  const [keeperMode, setKeeperMode] = useState(() =>
+    whisperTargetId === null && searchParams.get("keeper") === "1");
   const [keeperDraftText, setKeeperDraftText] = useState<string | null>(null);
   const [keeperSubmitting, setKeeperSubmitting] = useState(false);
   const [importantNotifications, setImportantNotifications] = useState<
@@ -707,8 +721,19 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(true);
   const [finding, setFinding] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [refreshState, setRefreshState] = useState<ChatRefreshState>("idle");
+  const manualRefreshRef = useRef<MessageCacheContext | null>(null);
   useEffect(() => {
-    const sync = () => setOffline(!navigator.onLine);
+    const sync = () => {
+      setOffline(!navigator.onLine);
+      if (navigator.onLine) return;
+      // A disconnected request must not finish over a later retry.
+      manualRefreshRef.current = null;
+      setRefreshState(state => {
+        if (state === "refreshing") return "failed";
+        return state === "success" ? "idle" : state;
+      });
+    };
     sync();
     window.addEventListener("offline", sync);
     window.addEventListener("online", sync);
@@ -718,6 +743,7 @@ export default function ChatPage() {
     };
   }, []);
   const findButtonRef = useRef<HTMLButtonElement>(null);
+  const familyButtonRef = useRef<HTMLButtonElement>(null);
   const familyMenuRef = useRef<HTMLDialogElement>(null);
   const [keyboardRaised, setKeyboardRaised] = useState(false);
   const [historyEnded, setHistoryEnded] = useState(false);
@@ -725,7 +751,6 @@ export default function ChatPage() {
   const [firstNewId, setFirstNewId] = useState<string | null>(null);
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [wallpaper, setWallpaper] = useState<{
@@ -736,6 +761,7 @@ export default function ChatPage() {
   const chatBackgroundSource = wallpaper && session && wallpaper.family === session.family_id &&
     wallpaper.member === session.member_id ? wallpaper.source : null;
   const [realtimeConnected, setRealtimeConnected] = useState(true);
+  const chatHeadRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const messagesContentRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -749,7 +775,7 @@ export default function ChatPage() {
   function releaseHistoryAnchor() {
     historyAnchorRef.current = null;
   }
-  const pullStartYRef = useRef<number | null>(null);
+  const pullStartRef = useRef<{ id: number; x: number; y: number } | null>(null);
   const didInitialScrollRef = useRef(false);
   const forceImmediateBottomScrollRef = useRef(false);
   // Optimistic image upload bookkeeping: the picked File (for retry) and the
@@ -1681,28 +1707,51 @@ export default function ChatPage() {
     session,
   ]);
 
-  const refreshChatData = useCallback(async (forceFullRefresh = false) => {
-    if (!session) return;
+  useEffect(() => {
+    if (refreshState !== "success") return;
+    const timer = window.setTimeout(() => setRefreshState("idle"), REFRESH_SUCCESS_MS);
+    return () => window.clearTimeout(timer);
+  }, [refreshState]);
+
+  // Only explicit refreshes announce progress. Pull, menu and retry share one request.
+  const refreshChatData = useCallback(async () => {
+    if (!session || manualRefreshRef.current) return;
     const context = captureMessageCacheContext(session);
-    try {
-      const [syncResult, mems, important, cards] = await Promise.all([
-        forceFullRefresh
-          ? forceRefreshMessages(session, handleSyncedMessages)
-          : syncMessages(session, { onMessages: handleSyncedMessages }),
-        listMembers(session, { includeRemoved: true }),
-        listImportantNotifications(session),
-        listAssistantActionCards(session).catch(() => []),
-      ]);
-      if (!isMessageContextCurrent(context)) return;
-      if (syncResult.messages.length > 0) handleSyncedMessages(syncResult.messages);
-      setMembers(mems);
-      setImportantNotifications(important);
-      setAssistantCards(cards);
-      setError(null);
-    } catch (err) {
-      if (isMessageContextCurrent(context)) setError(humanizeError(err, language));
+    if (!isMessageContextCurrent(context)) return;
+    if (!navigator.onLine) {
+      setRefreshState("failed");
+      return;
     }
-  }, [handleSyncedMessages, language, session]);
+    manualRefreshRef.current = context;
+    setRefreshState("refreshing");
+    const progress = new Promise<void>(resolve => window.setTimeout(resolve, REFRESH_PROGRESS_MIN_MS));
+    // Apply each read as it arrives, especially a change to the whisper recipient.
+    const applyCurrent = <T,>(apply: (value: T) => void) => (value: T) => {
+      if (manualRefreshRef.current === context && isMessageContextCurrent(context)) apply(value);
+    };
+    const results = await withTimeout(
+      Promise.allSettled([
+        forceRefreshMessages(session, applyCurrent(handleSyncedMessages)),
+        listMembers(session, { includeRemoved: true }).then(applyCurrent(setMembers)),
+        listImportantNotifications(session).then(applyCurrent(setImportantNotifications)),
+        listAssistantActionCards(session).then(applyCurrent(setAssistantCards)),
+      ]),
+      CHAT_DATA_TIMEOUT_MS,
+    ).catch(() => null);
+    await progress;
+    if (manualRefreshRef.current !== context) return;
+    manualRefreshRef.current = null;
+    if (!isMessageContextCurrent(context)) return;
+
+    // Failed and locked syncs may also return cached messages. Only synced is fresh.
+    if (!navigator.onLine || !results || results[0].status !== "fulfilled") {
+      setRefreshState("failed");
+    } else if (results[0].value.status === "synced") {
+      setRefreshState(results.some(result => result.status === "rejected") ? "partial" : "success");
+    } else {
+      setRefreshState(results[0].value.status === "locked" ? "locked" : "failed");
+    }
+  }, [handleSyncedMessages, session]);
 
   const loadOlderMessages = useCallback(async () => {
     const activeSession = sessionRef.current;
@@ -1784,7 +1833,7 @@ export default function ChatPage() {
     let cancelled = false;
     async function run() {
       setLoading(true);
-      setError(null);
+      setRefreshState("idle");
       setLoadError(null);
       if (!isSupabaseConfigured()) {
         setLoading(false);
@@ -1845,7 +1894,7 @@ export default function ChatPage() {
             listImportantNotifications(fresh),
             listAssistantActionCards(fresh).catch(() => []),
           ]),
-          CHAT_BOOTSTRAP_DATA_TIMEOUT_MS,
+          CHAT_DATA_TIMEOUT_MS,
           "chat_bootstrap_timeout",
         );
         if (cancelled || !isMessageContextCurrent(context)) return;
@@ -1866,7 +1915,7 @@ export default function ChatPage() {
               }
             },
           }),
-          CHAT_BOOTSTRAP_DATA_TIMEOUT_MS,
+          CHAT_DATA_TIMEOUT_MS,
           "chat_bootstrap_timeout",
         );
         if (cancelled || !isMessageContextCurrent(context)) return;
@@ -1888,6 +1937,7 @@ export default function ChatPage() {
     void run();
     return () => {
       cancelled = true;
+      manualRefreshRef.current = null;
     };
   }, [language, retryNonce, router, t]);
 
@@ -2081,6 +2131,21 @@ export default function ChatPage() {
     scrollRef.current?.focus({ preventScroll: true });
   }
 
+  // Let the log scroll behind the controls. The same inset keeps the first
+  // row and scrollIntoView targets clear of the actual header and notices.
+  useLayoutEffect(() => {
+    const head = chatHeadRef.current;
+    const scroller = scrollRef.current;
+    if (!head || !scroller || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      scroller.style.setProperty("--chat-head-height", head.getBoundingClientRect().height + "px");
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(head);
+    return () => observer.disconnect();
+  }, [loading, loadError, session?.member_id]);
+
   // Track how close the user is to the newest message. All auto-scroll
   // decisions below consult this so reading history is never interrupted.
   useEffect(() => {
@@ -2150,9 +2215,10 @@ export default function ChatPage() {
     const viewport = scrollRef.current;
     if (!row || !viewport) return;
     const bounds = viewport.getBoundingClientRect();
+    const top = chatHeadRef.current?.getBoundingClientRect().bottom ?? bounds.top;
     const rect = row.getBoundingClientRect();
-    if (rect.bottom <= bounds.top || rect.top >= bounds.bottom ||
-        (rect.height <= bounds.height && (rect.top < bounds.top || rect.bottom > bounds.bottom))) {
+    if (rect.bottom <= top || rect.top >= bounds.bottom ||
+        (rect.height <= bounds.bottom - top && (rect.top < top || rect.bottom > bounds.bottom))) {
       row.scrollIntoView({ block: "center", behavior: "instant" });
     }
   }, [highlightedMessageId, messages.length, loadingOlderMessages]);
@@ -2963,26 +3029,27 @@ export default function ChatPage() {
   }
 
   function handleMessagesTouchStart(e: React.TouchEvent<HTMLDivElement>) {
-    const scroller = scrollRef.current;
-    if (!scroller || scroller.scrollTop > 4) {
-      pullStartYRef.current = null;
-      return;
-    }
-    pullStartYRef.current = e.touches[0]?.clientY ?? null;
+    pullStartRef.current = null;
+    if (e.touches.length !== 1 || e.currentTarget.scrollTop > SCROLL_TOP_TOLERANCE_PX ||
+        manualRefreshRef.current || messageActionMenu) return;
+    const touch = e.touches[0];
+    pullStartRef.current = { id: touch.identifier, x: touch.clientX, y: touch.clientY };
   }
 
   function handleMessagesTouchEnd(e: React.TouchEvent<HTMLDivElement>) {
-    const startY = pullStartYRef.current;
-    pullStartYRef.current = null;
-    if (startY == null) return;
-    const endY = e.changedTouches[0]?.clientY ?? startY;
-    if (endY - startY > 72) {
-      void refreshChatData(true);
-    }
+    const start = pullStartRef.current;
+    pullStartRef.current = null;
+    if (!start || messageActionMenu || e.touches.length || e.changedTouches.length !== 1 ||
+        e.currentTarget.scrollTop > SCROLL_TOP_TOLERANCE_PX) return;
+    const end = e.changedTouches[0];
+    if (end.identifier !== start.id) return;
+    const down = end.clientY - start.y;
+    if (down > REFRESH_PULL_DISTANCE_PX && down > Math.abs(end.clientX - start.x)) void refreshChatData();
   }
 
   function handleMessagesScroll() {
     const scroller = scrollRef.current;
+    if (scroller && scroller.scrollTop > SCROLL_TOP_TOLERANCE_PX) pullStartRef.current = null;
     if (!scroller || scroller.scrollTop > 32) return;
     void loadOlderMessages();
   }
@@ -3595,6 +3662,12 @@ export default function ChatPage() {
   }
 
   const assistantActive = keeperMode && whisperTargetId === null;
+  const refreshing = refreshState === "refreshing";
+  const refreshError = offline && refreshState !== "idle" ? t("chatRefreshOffline")
+    : refreshState === "locked" ? t("chatRefreshLocked")
+    : refreshState === "partial" ? t("chatRefreshPartial")
+    : refreshState === "failed" ? t("chatRefreshFailed")
+    : null;
 
   return (
     <div
@@ -3772,41 +3845,85 @@ export default function ChatPage() {
         onCancel={() => setKeeperDraftText(null)}
         onSubmit={handleCreateKeeperRequest}
       />
-      <header
-        className="chat-topbar relative z-20 shrink-0"
-        data-searching={finding}
-      >
-        {finding ? (
-          <ChatSearch messages={messages} members={memberMap} onJump={scrollToMessage}
-            onLoadOlder={loadOlderMessages} loading={loadingOlderMessages} atStart={historyEnded}
-            onClose={() => {
-              setFinding(false);
-              requestAnimationFrame(() => findButtonRef.current?.focus({ preventScroll: true }));
-            }} />
-        ) : (
-          <button type="button" className="chat-family-trigger native-press"
-            aria-label={t("chatFamilyMenu") + " · " + session.family_name}
-            aria-haspopup="dialog" title={session.family_name}
-            onClick={() => familyMenuRef.current?.showModal()}>
-            <Bars2Icon className="h-6 w-6" aria-hidden />
-          </button>
-        )}
-        {whisperTargetId === null ? (
-          <XiaoyaGreeting onSpeak={() => composerRef.current?.addressAssistant()} />
-        ) : !finding && (
-          <div className="flex min-w-0 flex-col items-center justify-self-center text-violet-800">
-            <LockClosedIcon className="h-7 w-7" aria-hidden />
-            <span className="max-w-full truncate text-xs font-semibold">{t("inputWhisper")}</span>
+      <div ref={chatHeadRef} className="chat-head-layer relative z-20 shrink-0">
+        <header
+          className={finding ? "chat-topbar chat-paper-bg" : "chat-topbar"}
+          data-searching={finding}
+        >
+          {finding ? (
+            <ChatSearch messages={messages} members={memberMap} onJump={scrollToMessage}
+              onLoadOlder={loadOlderMessages} loading={loadingOlderMessages} atStart={historyEnded}
+              onClose={() => {
+                setFinding(false);
+                requestAnimationFrame(() => findButtonRef.current?.focus({ preventScroll: true }));
+              }} />
+          ) : (
+            <button type="button" ref={familyButtonRef} className="chat-family-trigger native-press"
+              aria-label={t("chatFamilyMenu") + " · " + session.family_name}
+              aria-haspopup="dialog" title={session.family_name}
+              onClick={() => familyMenuRef.current?.showModal()}>
+              <Bars2Icon className="h-6 w-6" aria-hidden />
+            </button>
+          )}
+          {whisperTargetId === null ? (
+            <XiaoyaGreeting onSpeak={() => composerRef.current?.addressAssistant()} />
+          ) : !finding && (
+            <div className="flex min-w-0 flex-col items-center justify-self-center rounded-2xl bg-violet-50 px-2 py-1 text-violet-800">
+              <LockClosedIcon className="h-7 w-7" aria-hidden />
+              <span className="max-w-full truncate text-xs font-semibold">{t("inputWhisper")}</span>
+            </div>
+          )}
+          {!finding && (
+            <button type="button" ref={findButtonRef} className="chat-search-trigger native-press"
+              aria-label={t("chatFind")} title={t("chatFind")} onClick={() => setFinding(true)}>
+              <MagnifyingGlassIcon className="h-5 w-5" aria-hidden />
+              <span>{t("chatSearchShort")}</span>
+            </button>
+          )}
+        </header>
+
+        <div role="status" aria-atomic="true" className="chat-refresh-status">
+          {(refreshing || refreshState === "success") && (
+            <span className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-medium text-brand-950 shadow-sm ring-1 ring-stone-200/70">
+              {refreshing
+                ? <ArrowPathIcon className="h-5 w-5 shrink-0 motion-safe:animate-spin" aria-hidden />
+                : <CheckCircleIcon className="h-5 w-5 shrink-0 text-brand-700" aria-hidden />}
+              {t(refreshing ? "chatRefreshing" : "chatRefreshSuccess")}
+            </span>
+          )}
+        </div>
+        {refreshError ? (
+          <div className="flex items-center gap-1 bg-rose-50 pl-4 pr-1 text-sm leading-5 text-rose-800">
+            <span role="alert" className="min-w-0 flex-1 break-words py-1">{refreshError}</span>
+            <button type="button" disabled={offline} className="min-h-11 min-w-11 shrink-0 px-2 font-semibold underline disabled:no-underline disabled:opacity-60" onClick={() => {
+              familyButtonRef.current?.focus({ preventScroll: true });
+              void refreshChatData();
+            }}>
+              {t("chatRetry")}
+            </button>
+            <button type="button" aria-label={t("toastDismiss", { message: refreshError })}
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center" onClick={() => {
+                familyButtonRef.current?.focus({ preventScroll: true });
+                setRefreshState("idle");
+              }}>
+              <XMarkIcon className="h-5 w-5" aria-hidden />
+            </button>
           </div>
-        )}
-        {!finding && (
-          <button type="button" ref={findButtonRef} className="chat-search-trigger native-press"
-            aria-label={t("chatFind")} title={t("chatFind")} onClick={() => setFinding(true)}>
-            <MagnifyingGlassIcon className="h-5 w-5" aria-hidden />
-            <span>{t("chatSearchShort")}</span>
-          </button>
-        )}
-      </header>
+        ) : offline ? (
+          <div role="status" className="bg-amber-50 px-4 py-1.5 text-sm text-amber-900">
+            {t("chatOfflineNote")}
+          </div>
+        ) : null}
+        <ImportantNoticeBar
+          session={session}
+          notifications={visibleImportantNotifications}
+          members={memberMap}
+          readStates={importantReadStates}
+          onRequestReadState={loadImportantReadState}
+          onSelect={handleSelectImportant}
+          onRemove={(notification) => handleRemoveImportant(notification.id)}
+        />
+      </div>
       <dialog ref={familyMenuRef} aria-labelledby="chat-family-name" className="chat-family-menu"
         onClick={event => {
           if (event.target === event.currentTarget) event.currentTarget.close();
@@ -3834,36 +3951,15 @@ export default function ChatPage() {
             <span>{t("settingsTitle")}</span>
             {session.is_admin && <span className="ml-auto text-sm text-brand-700">{t("membersInvite")}</span>}
           </Link>
-          <button type="button" className="chat-family-action native-press" onClick={() => {
+          <button type="button" className="chat-family-action native-press" disabled={refreshing} aria-busy={refreshing} onClick={() => {
             familyMenuRef.current?.close();
-            void refreshChatData(true);
+            void refreshChatData();
           }}>
-            <ArrowPathIcon className="h-5 w-5" aria-hidden />{t("meRefresh")}
+            <ArrowPathIcon className={refreshing ? "h-5 w-5 motion-safe:animate-spin" : "h-5 w-5"} aria-hidden />
+            {t(refreshing ? "chatRefreshing" : "meRefresh")}
           </button>
         </div>
       </dialog>
-
-      {offline ? (
-        <div role="status" className="bg-amber-50 px-4 py-1.5 text-sm text-amber-900">
-          {t("chatOfflineNote")}
-        </div>
-      ) : error ? (
-        <div className="flex shrink-0 items-center gap-2 bg-rose-50 px-3 text-sm leading-5 text-rose-800" role="alert">
-          <span className="min-w-0 flex-1 break-words">{error}</span>
-          <button type="button" className="min-h-11 shrink-0 font-semibold" onClick={() => void refreshChatData(true)}>
-            {t("chatRetry")}
-          </button>
-        </div>
-      ) : null}
-      <ImportantNoticeBar
-        session={session}
-        notifications={visibleImportantNotifications}
-        members={memberMap}
-        readStates={importantReadStates}
-        onRequestReadState={loadImportantReadState}
-        onSelect={handleSelectImportant}
-        onRemove={(notification) => handleRemoveImportant(notification.id)}
-      />
 
       <div
         ref={scrollRef}
@@ -3874,7 +3970,8 @@ export default function ChatPage() {
         onKeyDownCapture={releaseHistoryAnchor}
         onTouchStart={handleMessagesTouchStart}
         onTouchEnd={handleMessagesTouchEnd}
-        className="native-scroll chat-paper-bg peer/history min-h-0 flex-1 overflow-y-auto bg-cover bg-center bg-no-repeat pt-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600"
+        onTouchCancel={() => { pullStartRef.current = null; }}
+        className="native-scroll chat-paper-bg peer/history min-h-0 flex-1 overflow-y-auto bg-cover bg-center bg-no-repeat focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600"
         role="log"
         tabIndex={0}
         aria-describedby="chat-keyboard-help"

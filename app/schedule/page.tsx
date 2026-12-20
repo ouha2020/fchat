@@ -259,6 +259,9 @@ export default function SchedulePage() {
     () => members.filter((member) => member.status === "active"),
     [members],
   );
+  const resolvingAssignee = assigneeFilter !== "all" && loading;
+  const assigneeUnavailable = !resolvingAssignee && assigneeFilter !== "all" &&
+    !activeMembers.some((member) => member.id === assigneeFilter);
   const range = useMemo(
     () => getRange(viewMode, selectedDate),
     [selectedDate, viewMode],
@@ -312,7 +315,7 @@ export default function SchedulePage() {
       const nextQuery = (params.get("q") ?? "").trim().slice(0, 40);
       const nextType = parseTypeFilter(params.get("type"));
       const nextVisibility = parseVisibilityFilter(params.get("visibility"));
-      const nextAssignee = parseAssigneeFilter(params.get("assignee"));
+      const nextAssignee = parseAssigneeFilter(params.getAll("assignee"));
 
       setOpenOnly(params.get("open") === "1");
       setViewMode(nextView);
@@ -323,7 +326,7 @@ export default function SchedulePage() {
       setVisibilityFilter(nextVisibility);
       setAssigneeFilter(nextAssignee);
       setQueryItemId(params.get("item"));
-      setOrigin(pageOrigin(params.getAll("from")));
+      setOrigin(pageOrigin(params));
     };
     readUrlState();
     window.addEventListener("popstate", readUrlState);
@@ -338,13 +341,6 @@ export default function SchedulePage() {
   }, [searchText]);
 
   useEffect(() => {
-    if (assigneeFilter === "all" || activeMembers.length === 0) return;
-    if (!activeMembers.some((member) => member.id === assigneeFilter)) {
-      setAssigneeFilter("all");
-    }
-  }, [activeMembers, assigneeFilter]);
-
-  useEffect(() => {
     if (!origin) return;
     const params = new URLSearchParams();
     params.set("view", viewMode);
@@ -357,6 +353,7 @@ export default function SchedulePage() {
     }
     if (queryItemId) params.set("item", queryItemId);
     if (origin.source) params.set("from", origin.source);
+    if (origin.source === "members" && origin.fromMe) params.set("membersFrom", "me");
     if (openOnly) params.set("open", "1");
     const nextUrl = `/schedule?${params.toString()}`;
     const currentUrl = `${window.location.pathname}${window.location.search}`;
@@ -432,7 +429,7 @@ export default function SchedulePage() {
   }, [language, router, t]);
 
   const refreshItems = useCallback(async (options?: { background?: boolean }) => {
-    if (!session) return;
+    if (!session || resolvingAssignee) return;
     const background = options?.background ?? false;
     if (background && Date.now() < refreshRetryRef.current.retryAt) return;
     if (background && itemsRequestPendingRef.current) return;
@@ -449,7 +446,8 @@ export default function SchedulePage() {
         range.start.getTime() === todayStart.getTime() &&
         range.end.getTime() === todayEnd.getTime() &&
         !hasActiveFilters;
-      const rowsPromise = searchScheduleItems(session, {
+      // A stale member link must not silently broaden the calendar to everyone.
+      const rowsPromise = assigneeUnavailable ? Promise.resolve([]) : searchScheduleItems(session, {
         rangeStart: range.start,
         rangeEnd: range.end,
         query: debouncedSearchText,
@@ -503,11 +501,13 @@ export default function SchedulePage() {
     }
   }, [
     assigneeFilter,
+    assigneeUnavailable,
     debouncedSearchText,
     hasActiveFilters,
     language,
     range.end,
     range.start,
+    resolvingAssignee,
     session,
     toast,
     typeFilter,
@@ -1414,6 +1414,7 @@ export default function SchedulePage() {
             <ScheduleFilters
               searchText={searchText}
               assigneeFilter={assigneeFilter}
+              assigneeUnavailable={assigneeUnavailable}
               typeFilter={typeFilter}
               visibilityFilter={visibilityFilter}
               members={activeMembers}
@@ -1421,7 +1422,7 @@ export default function SchedulePage() {
               openOnly={openOnly}
               onToggleOpenOnly={() => setOpenOnly((value) => !value)}
               currentMemberId={session.member_id}
-              matchCount={itemsLoading || rangeFailed ? null : visibleItems.length}
+              matchCount={assigneeUnavailable || itemsLoading || rangeFailed ? null : visibleItems.length}
               open={filtersOpen}
               t={t}
               onSearchTextChange={setSearchText}
@@ -1433,7 +1434,7 @@ export default function SchedulePage() {
             />
           ) : null}
 
-          {!searchOpen && myOpenTodayItems.length > 0 &&
+          {!searchOpen && !assigneeUnavailable && myOpenTodayItems.length > 0 &&
             !(viewMode === "day" && toDateKey(selectedDate) === toDateKey(new Date()) && !hasActiveFilters) && (
             <MyTodaySection items={myOpenTodayItems} t={t} language={language} onOpen={openScheduleItem} />
           )}
@@ -1469,7 +1470,7 @@ export default function SchedulePage() {
       ) : null}
 
       <section hidden={showForm} className={showForm ? "hidden" : "flex flex-col gap-3"} aria-busy={itemsLoading}>
-        {!itemsLoading && !rangeFailed && items.length >= 300 ? (
+        {!assigneeUnavailable && !itemsLoading && !rangeFailed && items.length >= 300 ? (
           <p className="warning-note">{t("scheduleOverflow")}</p>
         ) : null}
         {!searchOpen && (hasActiveFilters || openOnly) ? (
@@ -1478,7 +1479,9 @@ export default function SchedulePage() {
             <button type="button" onClick={handleClearFilters} className="btn-ghost">{t("scheduleClearFilters")}</button>
           </div>
         ) : null}
-        {itemsLoading ? (
+        {assigneeUnavailable ? (
+          <p role="status" className="warning-note">{t("scheduleMemberUnavailable")}</p>
+        ) : itemsLoading ? (
           <div role="status" className="status-note">{t("commonLoading")}</div>
         ) : rangeFailed ? (
           <div role="alert" className="error-note flex flex-wrap items-center justify-between gap-2">
@@ -2217,16 +2220,13 @@ function ScheduleDetailPanel({
     return () => observer.disconnect();
   }, [viewportStyle.height, conversationExpanded, whisperModeLabel, editMode]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const restoreTarget =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
-    const frame = window.requestAnimationFrame(() => {
-      closeButtonRef.current?.focus({ preventScroll: true });
-    });
+    closeButtonRef.current?.focus({ preventScroll: true });
     return () => {
-      window.cancelAnimationFrame(frame);
       if (restoreTarget?.isConnected) {
         restoreTarget.focus({ preventScroll: true });
       }
@@ -3817,6 +3817,7 @@ function ScheduleRangeControl({
 function ScheduleFilters({
   searchText,
   assigneeFilter,
+  assigneeUnavailable,
   typeFilter,
   visibilityFilter,
   members,
@@ -3836,6 +3837,7 @@ function ScheduleFilters({
 }: {
   searchText: string;
   assigneeFilter: ScheduleAssigneeFilter;
+  assigneeUnavailable: boolean;
   typeFilter: ScheduleTypeFilter;
   visibilityFilter: ScheduleVisibilityFilter;
   members: FamilyMember[];
@@ -3869,6 +3871,9 @@ function ScheduleFilters({
           }
         >
           <option value="all">{t("scheduleAllAssignees")}</option>
+          {assigneeUnavailable ? (
+            <option value={assigneeFilter} disabled>{t("scheduleUnavailableAssignee")}</option>
+          ) : null}
           {members.map((member) => (
             <option key={member.id} value={member.id}>
               {member.nickname}
@@ -4732,9 +4737,11 @@ function parseVisibilityFilter(value: string | null): ScheduleVisibilityFilter {
   return value === "family" || value === "private" ? value : "all";
 }
 
-function parseAssigneeFilter(value: string | null): ScheduleAssigneeFilter {
-  if (!value || value === "all") return "all";
-  return isUuid(value) ? value : "all";
+function parseAssigneeFilter(values: string[]): ScheduleAssigneeFilter {
+  if (!values.length) return "all";
+  const [value] = values;
+  if (values.length === 1 && (value === "all" || isUuid(value))) return value;
+  return "unavailable";
 }
 
 function parseDateParam(value: string | null): Date {

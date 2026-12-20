@@ -806,7 +806,7 @@ export default function SettingsPage() {
 
 function SettingsProfileLinks() {
   const { t } = useLanguage();
-  const { source } = pageOrigin(useSearchParams().getAll("from"));
+  const { source } = pageOrigin(useSearchParams());
   return (
     <nav className="settings-action-grid [&>:only-child]:col-span-full" aria-label={t("settingsMyProfile")}>
       {source !== "me" && <Link href="/me" className="btn-secondary">{t("meTitle")}</Link>}
@@ -817,7 +817,7 @@ function SettingsProfileLinks() {
 
 function SettingsHeader({ session }: { session: LocalSession }) {
   const { t } = useLanguage();
-  const origin = pageOrigin(useSearchParams().getAll("from"));
+  const origin = pageOrigin(useSearchParams());
   return (
     <header className="mb-5 flex min-h-11 items-center gap-3">
       <Link

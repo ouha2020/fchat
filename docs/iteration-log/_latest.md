@@ -1,5 +1,54 @@
 # UI Iteration Latest
 
+## 2026-12-20 · R37 失效的日程负责人和详情键盘焦点
+
+- **audit / select**　Codex，TASKS_UI.md P1。预览中不存在的负责人被自动改为全部，详情刚出现时按 Esc 有 1/6 次未关闭。
+- **implement**　app/schedule/page.tsx 等待成员列表，遇到无效、空白或重复负责人时保留筛选意图，提供重新选择和清除路径。详情首次绘制前聚焦取消按钮。同步 lib/i18n.ts 三语提示与 tests/browser/schedule-interaction.spec.ts。
+- **validate**　隔离 npm run lint、typecheck、test（250 项）、build 和 git diff --check 通过。npm run test:e2e 专项首轮 37/38 通过，成员日程二次加载超过 45 秒，原用例独立重跑 30.7 秒通过。个人预览用合成数据复核 360、390、430px 的正常入口及返回，390px 检查失效、重复、重选、清除和小芽卡片定位，连续 10 次打开后首次按 Esc 均关闭。
+- **review / record**　失效筛选不发起全员范围搜索，保留独立的今日计数、日程权限和编辑确认。无 migration、接口、RPC、推送或 Service Worker 改动。仅更新个人云预览。下一步在真机复核系统返回键、键盘与锁屏通知。可单独回滚本轮筛选及焦点处理、三语提示和用例，保留 R36 的逐级返回。
+
+## 2026-12-20 · R36 成员页逐级返回与入口核对
+
+- **audit / select**　Codex，TASKS_UI.md P2。从个人页经成员页进入相册，再点两次返回会到聊天页。合成预览的日程请求携带正确负责人，但返回相同列表。核对 lib/scheduleService.ts 及 supabase/schema.sql，原查询有负责人条件。
+- **implement**　app/members/page.tsx、app/album/page.tsx、app/settings/page.tsx、app/schedule/page.tsx、lib/pageOrigin.ts 和 components/ui/PageHeader.tsx 只传递已知的上级页面。tests/browser/fixtures.ts 按请求筛选合成数据，tests/browser/family-actions.spec.ts 核对逐级返回、重新加载和实际事项。
+- **validate**　隔离 npm run lint、typecheck、test（250 项）、build、test:e2e（96 项 Chromium）和 git diff --check 通过。个人预览 360、390、430px 复核日程详情、相册、两位负责人的事项、返回和缩短视口。小芽只创建待确认卡，私聊只发给目标家人。
+- **review / record**　保留直接聊天入口、返回按钮名称和列表位置，拒绝任意返回地址。未修改数据库、API、RPC、权限、推送或同步。预览仅用合成数据。真机返回键待核对。回滚需同时恢复来源解析和四个页面的调用。下一轮处理失效负责人及详情焦点。
+
+## 2026-12-19 · R35 成员页进入悄悄话与小芽
+
+- **audit / select**　Codex，TASKS_UI.md P0。个人预览复现两个入口均打开群聊输入框。客户端跳转渲染时，浏览器地址可能仍指向成员页。
+- **implement**　app/chat/page.tsx 使用 useSearchParams 和 Suspense，在可编辑前按目标路由初始化发送对象。tests/browser/family-actions.spec.ts 和 xiaoya.spec.ts 检查首次发送、私聊对象和小芽待确认流程。
+- **validate**　隔离 lint、typecheck、250 项单测、构建、23 项合成 Chromium 回归及 git diff --check 通过。个人预览复核 360、390、398、430px、反复返回、收件人失效和模拟发送请求，未发生群发或自动确认。
+- **review / record**　保留私聊优先、显式退出和原校验，未改数据库、API、RPC 或推送。仅更新个人预览，待真机复核成员入口。回滚此处路由修改会重新引入误发风险。
+
+## 2026-12-19 · R34 聊天下拉刷新防误触
+
+- **audit / select**　Codex，TASKS_UI.md P2。合成触控向右 195px、向下 89px 时误触刷新。
+- **implement**　app/chat/page.tsx 在消息列表顶部识别同一手指的向下滑动，保留 72px 门槛。取消、多指、横滑和已打开长按菜单时不触发。同步 DESIGN_SYSTEM.md、tests/browser/chat-refresh.spec.ts。
+- **validate**　隔离 lint、typecheck、250 项单测、构建、27 项合成 Chromium 专项及 git diff --check 通过。触控模拟中原横滑、短拉和长按拖动均未误触，向下 115px 刷新一次。个人预览核对 360、390、430px 下的提示、重试和草稿。
+- **review / record**　保留原生滚动和家庭菜单。未改数据库、RPC、API、推送或同步逻辑。仅更新个人预览，真机弱网与触控待复核。回滚可单独恢复手势判断和测试，保留 R33。
+
+## 2026-12-19 · R33 聊天刷新中断与收件人保护
+
+- **audit / select**　Codex，TASKS_UI.md P1。合成请求延迟时，已返回的收件人失效状态被小芽读取阻塞，断网后仍可能提示刷新成功。
+- **implement**　app/chat/page.tsx 按本次刷新与身份分别接收结果，断网时结束等待并停用重试，恢复联网后可重试。tests/browser/chat-refresh.spec.ts 补充慢响应和重试后旧响应返回的用例。
+- **validate**　隔离 lint、typecheck、250 项单测、构建、8 项合成 Chromium 刷新回归与 git diff --check 通过。
+- **review / record**　保留草稿、原同步锁与缓存逻辑，未修改接口、RPC 或数据库。未连接真机。下一轮处理侧滑误触。回滚只需恢复本轮的刷新处理和对应断言。
+
+## 2026-12-19 · R32 聊天手动刷新反馈
+
+- **audit / select**　Codex，TASKS_UI.md P2。家庭菜单和下拉刷新缺少进度与结果提示。核对 lib/messageSync.ts，失败或同步锁占用时仍可能返回缓存。
+- **implement**　app/chat/page.tsx、app/globals.css、lib/i18n.ts 统一手动刷新反馈，防止重复触发。成功提示 2 秒，离线、超时、同步占用和部分失败可重试或关闭。失败的读取保留原数据。同步 DESIGN_SYSTEM.md 和 tests/browser/chat-refresh.spec.ts。
+- **validate**　隔离 npm run lint、typecheck、test（250 项）、build、test:e2e（21 项聊天专项）与 git diff --check 通过。个人预览以合成数据核对 360、390、430px、短屏、横屏、放大字号、三语、键盘焦点和失败重试。
+- **review / record**　刷新提示不包含聊天内容，后台同步保持静默。保留透明页头、悄悄话目标与草稿。未修改数据库、API、RPC 或 Realtime。仅更新个人预览，下一步在真机弱网下检查下拉手势和重连。回滚时恢复本轮手动刷新处理、样式、文案和测试，保留 R31。
+
+## 2026-12-19 · R31 聊天页头透明悬浮
+
+- **audit / select**　Codex，TASKS_UI.md P1。页头原本独占高度，消息与壁纸在小芽下方被截断。按用户要求仅调整聊天顶部。
+- **implement**　app/chat/page.tsx、app/globals.css 按页头与提示条高度设置消息区重叠和滚动留量，空白处允许直接操作下方消息。保留菜单、小芽、私聊标识、搜索、通知和首条定位。同步 DESIGN_SYSTEM 与 tests/browser/xiaoya.spec.ts。
+- **validate**　隔离 lint、typecheck、250 项单测、构建、git diff --check 及 23 项合成 Chromium 回归通过。另在个人预览核对 360、390、430px 竖屏、短屏和横屏下的消息点击区域、重要通知展开与离线提示。手动刷新可补回模拟缺失消息，失败反馈另列 P2。
+- **review / record**　未改壁纸授权、消息同步、数据库、API 或 RPC。仅更新个人预览。真机安全区与键盘仍待复核。回滚时一并恢复页头结构、滚动样式及相应断言。
+
 ## 2026-12-19 · R30 统一相册返回按钮
 
 - **audit / select**　Codex，TASKS_UI.md P2。相册的文字返回链接独占一行，大图关闭按钮误称返回聊天。

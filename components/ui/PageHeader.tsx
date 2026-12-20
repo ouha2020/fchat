@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { ArrowLeftIcon } from "@heroicons/react/24/outline";
 import type { ReactNode } from "react";
+import type { pageOrigin } from "@/lib/pageOrigin";
 
 export default function PageHeader({ title, backLabel, backHref = "/chat", avatar, subtitle, action }: {
   title: string;
   backLabel: string;
-  backHref?: "/chat" | "/me" | "/members";
+  backHref?: ReturnType<typeof pageOrigin>["href"];
   avatar?: ReactNode;
   subtitle?: ReactNode;
   action?: ReactNode;

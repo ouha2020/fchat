@@ -3,19 +3,27 @@ import { ArrowLeftIcon } from "@heroicons/react/24/outline";
 import type { ReactNode } from "react";
 import type { pageOrigin } from "@/lib/pageOrigin";
 
+type PageOrigin = ReturnType<typeof pageOrigin>["href"];
+
+export function PageBackLink({ href, label }: { href: PageOrigin | "/"; label: string }) {
+  return (
+    <Link href={href} className="tool-icon-button !bg-white" aria-label={label} data-page-back>
+      <ArrowLeftIcon className="tool-icon" aria-hidden="true" />
+    </Link>
+  );
+}
+
 export default function PageHeader({ title, backLabel, backHref = "/chat", avatar, subtitle, action }: {
   title: string;
   backLabel: string;
-  backHref?: ReturnType<typeof pageOrigin>["href"];
+  backHref?: PageOrigin;
   avatar?: ReactNode;
   subtitle?: ReactNode;
   action?: ReactNode;
 }) {
   return (
     <header className="mb-5 flex min-h-11 items-center gap-3">
-      <Link href={backHref} className="tool-icon-button !bg-white" aria-label={backLabel} data-page-back>
-        <ArrowLeftIcon className="tool-icon" aria-hidden="true" />
-      </Link>
+      <PageBackLink href={backHref} label={backLabel} />
       {avatar}
       <div className="min-w-0 flex-1">
         <h1 className="page-title [overflow-wrap:anywhere]">{title}</h1>

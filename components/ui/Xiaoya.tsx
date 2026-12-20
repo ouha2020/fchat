@@ -9,10 +9,11 @@ import styles from "./Xiaoya.module.css";
 type Pose = "rest" | "wave" | "smile";
 
 // The three poses share one texture so a greeting never waits on a second download.
-export default function Xiaoya({ className, pose = "rest", enter = false }: {
+export default function Xiaoya({ className, pose = "rest", enter = false, loading = "lazy" }: {
   className: string;
   pose?: Pose;
   enter?: boolean;
+  loading?: "lazy" | "eager";
 }) {
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
@@ -22,7 +23,7 @@ export default function Xiaoya({ className, pose = "rest", enter = false }: {
       {failed ? <HomeIcon className="h-full w-full" /> : (
         <span className={styles.actor}>
           <Image src="/xiaoya-poses.webp" alt="" width={864} height={288} unoptimized
-            loading={enter ? "eager" : "lazy"}
+            loading={enter ? "eager" : loading}
             draggable={false} className={styles.strip} onError={() => setFailed(true)}
             onLoad={enter ? () => setReady(true) : undefined} />
         </span>

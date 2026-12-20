@@ -1,11 +1,12 @@
 "use client";
 
+import { ChevronRightIcon } from "@heroicons/react/24/outline";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { advanceEntryField, EmailField, PasswordField, useEntryForm } from "@/components/ui/AccountFields";
-import FamilySetupStep from "@/components/ui/FamilySetupStep";
+import { EntryHeader, EntrySubmit } from "@/components/ui/EntryControls";
 import EnvWarning from "@/components/EnvWarning";
 import { useLanguage } from "@/components/LanguageProvider";
 import { registerAccount, signInAccount } from "@/lib/accountClient";
@@ -58,31 +59,25 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="app-page-narrow">
-      <header className="app-header-stack">
-        <Link href="/" className="back-link">
-          {t("authBackHome")}
+    <main className="app-page-narrow entry-page">
+      <EntryHeader title={t("authRegisterTitle")} subtitle={t("authRegisterSubtitle")} step={1}>
+        <Link href="/join" className="entry-link">
+          <span>{t("registerJoinLink")}</span>
+          <ChevronRightIcon aria-hidden="true" strokeWidth={2} className="h-4 w-4 shrink-0" />
         </Link>
-        <FamilySetupStep step={1} />
-        <h1 className="page-title">{t("authRegisterTitle")}</h1>
-        <p className="page-subtitle">
-          {t("authRegisterSubtitle")}
-        </p>
-        <Link href="/join" className="inline-flex min-h-11 items-center rounded-lg text-sm font-semibold text-brand-700 underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-brand-600">
-          {t("registerJoinLink")}
-        </Link>
-      </header>
+      </EntryHeader>
 
       <EnvWarning />
 
-      <form onSubmit={onSubmit} onKeyDown={advanceEntryField} aria-busy={loading} onInput={() => { clearIssue(); setError(null); }} className="section-card flex flex-col gap-4">
+      <form onSubmit={onSubmit} onKeyDown={advanceEntryField} aria-busy={loading}
+        onInput={() => { clearIssue(); setError(null); }} className="entry-form">
         <EmailField id="email" label={t("authEmailLabel")} enterKeyHint="next"
           value={email} disabled={loading} error={fieldError("email")} onChange={(value) => {
             setEmail(value); setRegisteredEmail(false);
           }} />
         <PasswordField id="password" label={t("authPasswordLabel")}
           value={password} onChange={setPassword} error={fieldError("password")}
-          disabled={loading} showHint enterKeyHint="next" />
+          disabled={loading} showHint="inline" enterKeyHint="next" />
         <PasswordField id="confirm-password" label={t("authConfirmPasswordLabel")}
           value={confirmPassword} onChange={setConfirmPassword} error={fieldError("confirm-password")}
           disabled={loading} enterKeyHint="go" />
@@ -94,25 +89,25 @@ export default function RegisterPage() {
         ) : null}
 
         {registeredEmail ? (
-          <div className="grid grid-cols-2 gap-3">
-            <Link className="btn-primary" href="/login">{t("authGoLogin")}</Link>
-            <Link className="btn-secondary" href="/forgot-password">
+          <div className="flex flex-wrap items-center justify-center gap-x-5">
+            <Link className="entry-link" href="/login">{t("authGoLogin")}</Link>
+            <Link className="entry-link" href="/forgot-password">
               {t("authForgotLink")}
             </Link>
           </div>
         ) : null}
 
-        <button type="submit" className="btn-primary" disabled={loading}>
+        <EntrySubmit loading={loading}>
           {loading ? t("authRegisterBusy") : t("authRegisterButton")}
-        </button>
+        </EntrySubmit>
       </form>
 
-      {!registeredEmail && <div className="mt-3 text-center text-sm text-slate-600">
-        {t("authHaveAccount")}
-        <Link className="ml-1 inline-flex min-h-11 items-center text-brand-700 hover:underline" href="/login">
-          {t("authLoginDirect")}
-        </Link>
-      </div>}
-    </div>
+      {!registeredEmail && (
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-x-2 text-sm text-stone-600">
+          <span>{t("authHaveAccount")}</span>
+          <Link className="entry-link" href="/login">{t("authLoginDirect")}</Link>
+        </div>
+      )}
+    </main>
   );
 }

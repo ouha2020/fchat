@@ -11,6 +11,107 @@ async function startAsGuest(page: Page) {
 test.describe("guest entry", () => {
   test.beforeEach(({ page }) => startAsGuest(page));
 
+  test("welcome copy follows language and all seven entry controls fit on mobile", async ({ page }) => {
+    await page.goto("/");
+    const controls = page.locator("main :is(a,button)");
+    await expect(controls).toHaveCount(7);
+    for (const [language, tagline] of [
+      ["日本語", "家族の毎日を、もっとやさしく。"],
+      ["English", "Everyday life, easier together."],
+      ["中文", "让家人的每一天，更轻松一点。"],
+    ]) {
+      const option = page.getByRole("button", { name: language });
+      await option.click();
+      await expect(option).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByText(tagline, { exact: true })).toBeVisible();
+      for (const [width, height] of [[360, 640], [390, 844], [430, 932], [740, 360]]) {
+        await page.setViewportSize({ width, height });
+        await expect.poll(() => controls.evaluateAll((items) =>
+          document.documentElement.scrollWidth <= innerWidth && items.every((item) => {
+            const r = item.getBoundingClientRect();
+            return r.height >= 44 && r.width >= 44 && r.top >= 0 && r.bottom <= innerHeight &&
+              item.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          })), { message: `${language} at ${width}×${height}` }).toBe(true);
+      }
+    }
+    await page.getByRole("button", { name: /创建家庭/ }).click();
+    await expect(page).toHaveURL(/\/register$/);
+  });
+
+  for (const language of ["ja", "en", "zh"]) {
+    test(`registration and join reflow with larger text in ${language}`, async ({ page }) => {
+      await page.addInitScript((lang) => localStorage.setItem("family-chat:language", lang), language);
+      await page.goto("/register");
+      await expect(page.locator("html")).toHaveAttribute("lang", language === "zh" ? "zh-CN" : language);
+      const progress = page.getByRole("progressbar");
+      await expect(progress).toHaveAttribute("aria-valuenow", "1");
+      await expect(progress).toHaveAttribute("aria-valuemax", "3");
+      await expect(page.locator("#password")).toHaveAccessibleDescription(/8/);
+      for (const path of ["/register", "/join"]) {
+        if (path === "/join") await page.locator('a[href="/join"]').click();
+        await expect(page).toHaveURL(new RegExp(path + "$"));
+        const submit = page.locator('button[type="submit"]');
+        await expect(submit).toBeVisible();
+        for (const [width, height, font] of [[390, 844, 16], [430, 932, 16], [360, 640, 16], [360, 520, 32]]) {
+          await page.setViewportSize({ width, height });
+          await page.evaluate(size => {
+            document.documentElement.style.fontSize = size + "px";
+            window.scrollTo(0, 0);
+          }, font);
+          await expect.poll(() => page.evaluate(() =>
+            document.documentElement.scrollWidth <= innerWidth &&
+            [...document.querySelectorAll("main :is(button, a, input)")].every(el => {
+              const r = el.getBoundingClientRect();
+              return r.width >= 44 && r.height >= 44 && r.left >= 0 && r.right <= innerWidth;
+            })), { message: `${path} at ${width}px, font ${font}px` }).toBe(true);
+          if (font === 16) await expect(submit).toBeInViewport({ ratio: 1 });
+        }
+        await submit.focus();
+        await expect(submit).toBeInViewport();
+        await submit.press("Enter");
+        await expect(page.locator(path === "/join" ? "#code" : "#email")).toBeFocused();
+      }
+      await page.locator('a[href="/"]').click();
+      await expect(page).toHaveURL(/\/$/);
+    });
+  }
+
+  test("recovering a code with the keyboard keeps the join form and restores focus", async ({ page, app }) => {
+    await page.setViewportSize({ width: 360, height: 520 });
+    let requests = 0;
+    await page.route("http://127.0.0.1:3101/api/auth/resend-existing-family-code", async route => {
+      requests++;
+      await route.fulfill({ json: { ok: true } });
+    });
+    await page.goto("/join");
+    const code = page.getByLabel("家庭代码", { exact: true });
+    await code.fill("TESTONLY");
+    await page.locator("#nickname").fill("合成家人");
+    const role = page.getByRole("radio", { name: "孩子" });
+    const submit = page.getByRole("button", { name: "加入聊天" });
+    const submitTop = await submit.evaluate(el => el.getBoundingClientRect().top + scrollY);
+    await role.check();
+    expect(await submit.evaluate(el => el.getBoundingClientRect().top + scrollY)).toBe(submitTop);
+    const recovery = page.getByRole("button", { name: "找回代码" });
+    await recovery.click();
+    await expect(recovery).toHaveAttribute("aria-expanded", "true");
+    const email = page.locator("#recover-email");
+    await expect(email).toBeFocused();
+    await email.fill("fixture@example.invalid");
+    await email.press("Enter");
+    await page.getByRole("status").getByRole("button", { name: "家庭代码" }).click();
+    await expect(recovery).toHaveAttribute("aria-expanded", "false");
+    await expect(code).toBeFocused();
+    await expect(code).toHaveValue("TESTONLY");
+    await expect(page.locator("#nickname")).toHaveValue("合成家人");
+    await expect(role).toBeChecked();
+    expect(requests).toBe(1);
+    expect(app.count("resolve_join_family_state")).toBe(0);
+    expect(app.count("join_family")).toBe(0);
+    await page.getByRole("link", { name: "返回首页" }).click();
+    await expect(page).toHaveURL(/\/$/);
+  });
+
   for (const width of [360, 390, 430]) {
     test(`guest errors, keyboard choices and invited email guidance at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });

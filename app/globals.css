@@ -143,23 +143,137 @@ body {
   scroll-margin-block: 1rem 5rem;
 }
 
+.entry-page {
+  padding-inline: max(env(safe-area-inset-left), 20px) max(env(safe-area-inset-right), 20px);
+  overflow-wrap: anywhere;
+}
+
+.entry-header {
+  margin-bottom: clamp(1rem, 3svh, 2rem);
+}
+
+.entry-mascot {
+  width: clamp(56px, calc(24svh - 96px), 112px);
+  aspect-ratio: 1;
+  margin-top: clamp(0rem, calc(12svh - 5rem), 2rem);
+}
+
+.entry-header .page-title {
+  @apply text-2xl leading-8;
+}
+
+.entry-header .page-subtitle {
+  @apply mx-auto max-w-sm text-[0.9375rem] leading-6 text-stone-600;
+}
+
+.entry-form {
+  @apply flex min-w-0 flex-col;
+  container: entry-form / inline-size;
+  gap: clamp(1rem, 2.5svh, 1.5rem);
+}
+
+.entry-form .label,
+.entry-form .role-name {
+  @apply text-[0.9375rem] font-semibold leading-6 text-ink;
+}
+
+.entry-form .label { @apply mb-2; }
+.entry-form .field { @apply min-h-[3.25rem] px-4; }
+.entry-form .field:not(.field-error):not(:focus) { @apply border-stone-300; }
+.entry-form .field-hint { @apply text-stone-600; }
+.entry-form .role-option { @apply gap-2 rounded-2xl py-3 shadow-none; }
+.entry-form .role-option img { @apply h-12 w-12 rounded-full; }
+.entry-form input:not(:checked) + .role-option { @apply border-stone-200; }
+.entry-form input:checked + .role-option { @apply border-brand-600 bg-brand-100; }
+
+.entry-form .entry-submit {
+  @apply mt-2 min-h-[3.25rem] text-base font-bold;
+  scroll-margin-bottom: calc(env(safe-area-inset-bottom) + 1rem);
+}
+
+.entry-link {
+  @apply inline-flex min-h-11 min-w-11 max-w-full items-center justify-center gap-1 rounded-lg text-sm font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-600;
+}
+
+@media (max-height: 680px) {
+  .app-page-narrow.entry-page {
+    padding-block: max(env(safe-area-inset-top), 12px) max(env(safe-area-inset-bottom), 12px);
+  }
+  .entry-header { margin-bottom: 12px; }
+  .entry-header .page-title { margin-top: 8px; }
+  .entry-header .page-subtitle { margin-top: 4px; }
+  .entry-form .entry-submit { margin-top: 0; }
+}
+
+@container entry-form (max-width: 17rem) {
+  .entry-form [role="radiogroup"] { grid-template-columns: 1fr; }
+  .entry-form .role-option { @apply min-h-11 flex-row justify-start py-2 pl-2 pr-9 text-left; }
+  .entry-form .role-option img { width: 44px; height: 44px; }
+  .entry-form .entry-submit { padding-inline: 12px; }
+  .entry-form .entry-submit svg { display: none; }
+}
+
+.welcome-page {
+  @apply mx-auto flex min-h-dvh w-full max-w-md flex-col items-center justify-center text-ink;
+  padding-block: max(env(safe-area-inset-top), 0.75rem) max(env(safe-area-inset-bottom), 1rem);
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  gap: clamp(0.75rem, 3svh, 2rem);
+  overflow-wrap: anywhere;
+}
+
+.welcome-illustration {
+  @apply w-full shrink-0;
+  --art-width: clamp(10rem, calc(110svh - 29rem), 28rem);
+}
+
+/* Both windows use the same 853 × 1844 artwork. Keep its printed title
+   and Japanese caption outside the windows so the live text can reflow. */
+.welcome-mark,
+.welcome-family {
+  @apply relative mx-auto w-full overflow-hidden;
+  max-width: var(--art-width);
+  mix-blend-mode: darken;
+  mask-image: linear-gradient(transparent, black 8%, black 90%, transparent);
+}
+
+.welcome-mark { aspect-ratio: 853 / 240; }
+.welcome-mark img { object-position: 50% 5.1%; }
+.welcome-family { aspect-ratio: 853 / 478; margin-top: 0.5rem; }
+.welcome-family img { object-position: 50% 33%; }
+
+.welcome-actions {
+  @apply w-full min-w-0 shrink-0 px-5;
+  container: welcome-actions / inline-size;
+}
+
+@container welcome-actions (max-width: 20.5rem) {
+  .welcome-account-links { gap: 0.25rem; }
+  .welcome-account-links a { gap: 0.25rem; padding-inline: 0.25rem; }
+}
+
+@container welcome-actions (max-width: 17rem) {
+  .welcome-entry { padding-inline: 12px; gap: 8px; }
+  .welcome-symbol, .welcome-account-links svg { display: none; }
+  .welcome-actions [role="group"] { grid-template-columns: 1fr; }
+}
+
 @media (max-height: 510px) and (min-width: 570px) and (orientation: landscape) {
-  .welcome-page > section {
+  .welcome-page {
     max-width: 48rem;
     flex-direction: row;
-    align-items: center;
     gap: 0.5rem;
-    padding-inline: max(env(safe-area-inset-left), 0.5rem) max(env(safe-area-inset-right), 0.5rem);
+    padding: max(env(safe-area-inset-top), 0.5rem) max(env(safe-area-inset-right), 0.5rem)
+      max(env(safe-area-inset-bottom), 0.5rem) max(env(safe-area-inset-left), 0.5rem);
   }
 
   .welcome-page .welcome-illustration {
-    flex: 0 1 42%;
-    max-width: 42%;
+    --art-width: clamp(10rem, calc(100svh - 5rem), 20rem);
+    flex: 1 1 42%;
+    min-width: 0;
   }
 
   .welcome-page .welcome-actions {
     flex: 1 1 58%;
-    min-width: 0;
     padding-inline: 0.5rem;
   }
 }

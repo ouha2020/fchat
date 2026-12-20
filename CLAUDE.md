@@ -16,16 +16,15 @@ npm test                 # vitest run — unit tests, colocated as lib/*.test.ts
 Unit tests (Vitest, node environment, `@` alias via `vitest.config.ts`) cover the
 pure logic in `lib/` — linkify, mediaRefs, security, effects. UI verification is
 still manual through the running app. CI (`.github/workflows/ci.yml`) runs
-typecheck + lint + tests on every PR and push to main. When touching `lib/`
-logic, extend the colocated test file; DB/RPC behavior has no test harness — it
-is verified against the live project via MCP `execute_sql`.
+only on manual dispatch. When touching `lib/` logic, extend the colocated test
+file. Use an isolated local database and synthetic fixtures for permission tests.
 
 `.env.local` must define `NEXT_PUBLIC_SUPABASE_URL` and either `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (preferred, new naming) or `NEXT_PUBLIC_SUPABASE_ANON_KEY`. `lib/supabaseClient.ts` reads either.
 
 ## Branch / deploy workflow
 
 - Develop on **`claude/family-chat-webapp-AYGTc`** (per harness instructions). Never push to `main` directly.
-- Open a PR (`gh pr create`) and **stop there — never merge it yourself**. The user reviews and merges personally; `main` is wired to Vercel auto-deploy, so merging is deploying.
+- Follow [the release policy](AGENTS.md#分支与部署). When the user explicitly requests a release or merge, commit and push the requested changes, open or reuse a PR and merge it into `main` without running or waiting for checks. The user accepts automatic Vercel deployments and related charges for those requests. A commit-only request stays local.
 - `vercel.json` pins `framework: nextjs` so Vercel doesn't fall back to a static-site preset that hunts for a `build/` directory.
 
 ## Supabase project

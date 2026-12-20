@@ -60,9 +60,11 @@
 
    打开 <http://localhost:3000>。
 
-## 验证与发布
+## 发布与手动验证
 
-本地验证：
+明确要求发布或合并时，在工作分支提交并推送，创建或复用 PR，直接合并到 `main`。默认不运行或等待检查。`main` 连接 Vercel 自动部署，可能产生费用。详细授权范围见 [分支与部署](./AGENTS.md#分支与部署)。
+
+需要验证时，可在 GitHub Actions 的 CI 页面手动选择 **Run workflow**，或按需执行本地命令。
 
 ```bash
 npm run lint
@@ -73,9 +75,7 @@ npm run build
 git diff --check
 ```
 
-CI 执行生产依赖安全审计、类型检查、lint、Vitest、Playwright 浏览器回归和生产构建。浏览器测试安装、合成数据隔离及手动验收步骤见 [`docs/browser-regression.md`](./docs/browser-regression.md)。真实键盘、录音、Push 和 HTTP 媒体权限仍需另行验收；完成证据和剩余准入项见 [`商用首版台账`](./docs/commercial-readiness.md)。
-
-数据库改动先同步 migration 与 schema，在生产应用并通过系统健康检查对账后，再发布前端。`main` 连接 Vercel 自动部署；推送、PR 或合并前须遵守 [`AGENTS.md`](./AGENTS.md) 的部署计费确认规则。
+CI 仅手动运行，包含依赖审计、类型检查、lint、Vitest、Playwright 和生产构建。安装及隔离要求见[浏览器回归](./docs/browser-regression.md)。实网和真机验收单独记录在[商用首版台账](./docs/commercial-readiness.md)，不作为合并条件。
 
 ## 安全说明
 

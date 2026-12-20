@@ -6,6 +6,7 @@
 - **implement**　next.config.mjs、app/api/media/sign/route.ts 设置来源、类型与缓存策略，补充媒体签名和响应头测试。package-lock.json 在既有范围内更新依赖。package.json、scripts/check-local-permissions.mjs、.github/workflows/ci.yml、AGENTS.md、SECURITY.md 和 docs/browser-regression.md 分别落实本地权限、CI、发布与核实要求。
 - **validate / review**　基于 df3c207 工作区，隔离安装后分项执行，全依赖 npm audit 为 0，267 项单测、193 项 Chromium、lint、typecheck、build、git diff --check 通过。另核对本机生产构建的聊天页和三个 API 响应头、5 种本地环境异常、错误目标时发布命令停止。本地目录 261 项无失败或警告，18 项权限用例通过并回滚。未改数据库、接口契约、RPC、Push 或 Service Worker。
 - **发布限制**　托管扫描、远端 CI 与强制合并限制未核实。S38 保持阻断，生产 Auth、Storage、部署配置、真实投递与真机待验。回滚时单独处理响应策略、锁文件或检查脚本，仍须完成等效检查。
+- **发布复核**　PR #127 增加 Playwright 的 GitHub 错误标注，定位到 R38 的三档屏宽测试在视口切换完成前记录旧位置。tests/browser/important-notices.spec.ts 等待聊天页适配目标高度并连续两次处于相同的底部位置，再打开通知。关闭时仍立即核对高度、滚动位置和焦点。隔离复跑 360、390、430px 各 3 次通过，未修改产品行为或放宽断言。
 
 ## 2026-12-20 · R47 撤回内容与消息缓存隔离
 

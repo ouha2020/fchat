@@ -24,6 +24,9 @@ for (const [width, language] of [[360, "ja"], [390, "zh"], [430, "en"]] as const
     await expect(log.locator("[data-message-id]")).toHaveCount(16);
     for (const size of [{ width, height: 820 }, { width, height: 410 }, { width: 780, height: width }]) {
       await page.setViewportSize(size);
+      // Chat applies visualViewport.height on the next frame. The previous
+      // viewport can still satisfy both the toolbar and bottom checks.
+      await expect(page.locator(".chat-scene")).toHaveCSS("height", `${size.height}px`);
       await expect.poll(() => page.evaluate(() => {
         const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
         const bell = rect(".chat-notice-trigger");
@@ -35,9 +38,16 @@ for (const [width, language] of [[360, "ja"], [390, "zh"], [430, "en"]] as const
           Math.abs(mascot.left + mascot.width / 2 - innerWidth / 2) < 2 &&
           document.documentElement.scrollWidth <= innerWidth;
       })).toBe(true);
-      // A viewport resize schedules a follow-to-bottom before opening the panel.
-      await expect.poll(() => log.evaluate(el =>
-        Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop))).toBeLessThanOrEqual(1);
+      // Wait for text reflow and the ResizeObserver's follow-to-bottom before
+      // recording a baseline. A single bottom reading can precede a second layout.
+      let previous: number[] = [];
+      await expect.poll(async () => {
+        const current = await log.evaluate(el => [el.clientHeight, el.scrollHeight, el.scrollTop]);
+        const [height, content, top] = current;
+        const stable = current.every((value, index) => value === previous[index]);
+        previous = current;
+        return stable && Math.abs(content - height - top) <= 1;
+      }, { message: "chat log settles at the bottom of the resized viewport" }).toBe(true);
       if (size.width > width) {
         await log.evaluate(el => { el.scrollTop = 350; });
         await expect.poll(() => log.evaluate(el => el.scrollTop)).toBe(350);

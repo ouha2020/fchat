@@ -88,3 +88,41 @@ test("Android push diagnostics can recover from a temporary server failure", asy
   await expect(page.getByText("通知诊断", { exact: true })).toBeVisible();
   await expect(page.getByText("状态待确认")).toHaveCount(0);
 });
+
+test("Android settings distinguish a blocked permission from a stopped subscription and refresh once on wake", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "Notification", {
+      value: { permission: "denied", requestPermission: () => { throw new Error("unexpected prompt"); } },
+    });
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: Object.assign(new EventTarget(), {
+        getRegistration: async () => ({ pushManager: { getSubscription: async () => null } }),
+      }),
+    });
+  });
+  let lookups = 0;
+  await page.route("**/api/push/diagnostics", route => {
+    lookups++;
+    return route.fulfill({ json: { ok: true, subscriptions: [], presence: null } });
+  });
+  await page.goto("/settings");
+  const enable = page.getByRole("button", { name: "开启通知", exact: true });
+  const localTest = page.getByRole("button", { name: "测试本机通知" });
+  await page.getByText("通知诊断", { exact: true }).click();
+  await expect(enable).toBeDisabled();
+  await expect(localTest).toBeDisabled();
+  await expect(page.getByRole("status").filter({ hasText: "权限已关闭" })).toBeVisible();
+  const before = lookups;
+  await page.evaluate(async () => {
+    Object.defineProperty(Notification, "permission", { value: "granted" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise(resolve => window.setTimeout(resolve, 15));
+    window.dispatchEvent(new Event("focus"));
+    await new Promise(resolve => window.setTimeout(resolve, 15));
+    window.dispatchEvent(new Event("online"));
+  });
+  await expect(page.getByRole("status").filter({ hasText: "未开启" })).toBeVisible();
+  await expect(enable).toBeEnabled();
+  await expect(localTest).toBeEnabled();
+  expect(lookups - before).toBe(1);
+});

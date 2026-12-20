@@ -127,6 +127,48 @@ describe("push subscription health", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it("coalesces simultaneous resume checks for one opted-in device and retries after failure", async () => {
+    const { fetcher } = androidPush();
+    savePushPreferences(session, DEFAULT_PUSH_PREFERENCES);
+    let offline = true;
+    fetcher.mockImplementation(async url => {
+      if (offline) throw new Error("offline");
+      return Response.json(url === "/api/push/diagnostics" ? { ok: true, subscriptions: [] } : { ok: true });
+    });
+    const wake = () => Promise.allSettled(Array.from({ length: 3 }, () => checkPushSubscriptionHealth(session)));
+    expect((await wake()).every(result => result.status === "rejected")).toBe(true);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    offline = false;
+    expect((await wake()).every(result => result.status === "fulfilled" && result.value === "ok")).toBe(true);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      "/api/push/diagnostics", "/api/push/diagnostics", "/api/push/subscribe",
+    ]);
+  });
+
+  it("manual stop overrides cached health even when the browser retains the endpoint", async () => {
+    const { fetcher, disabled, unsubscribe } = androidPush();
+    savePushPreferences(session, DEFAULT_PUSH_PREFERENCES);
+    fetcher.mockResolvedValueOnce(Response.json({ ok: true, subscriptions: [
+      { ...disabled, enabled: true, disabled_at: null, disabled_reason: null },
+    ] }));
+    await expect(checkPushSubscriptionHealth(session)).resolves.toBe("ok");
+    unsubscribe.mockRejectedValueOnce(new Error("local browser failure"));
+    await unsubscribePush(session);
+    await expect(checkPushSubscriptionHealth(session)).resolves.toBe("disabled");
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(["/api/push/diagnostics", "/api/push/unsubscribe"]);
+  });
+
+  it("a full device cannot prevent stopping or leave an old opt-in for automatic registration", async () => {
+    const { fetcher, unsubscribe, pushManager, fresh } = androidPush();
+    savePushPreferences(session, DEFAULT_PUSH_PREFERENCES);
+    local.localStorage.setItem.mockImplementation(() => { throw new Error("QuotaExceededError"); });
+    await unsubscribePush(session);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    pushManager.getSubscription.mockResolvedValueOnce(fresh);
+    await expect(checkPushSubscriptionHealth(session, { force: true })).resolves.toBe("disabled");
+    expect(fetcher.mock.calls.some(([url]) => url === "/api/push/subscribe")).toBe(false);
+  });
+
   it("does not request permission or auto-enable after a manual stop, even if the endpoint rotates", async () => {
     const { fetcher, pushManager, fresh } = androidPush();
     savePushPreferences(session, DEFAULT_PUSH_PREFERENCES);

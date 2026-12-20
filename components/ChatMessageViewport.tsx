@@ -38,7 +38,7 @@ export default function ChatMessageViewport({
       ref={attachNode}
       data-message-id={messageId}
       tabIndex={-1}
-      className="rounded-3xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+      className="[overflow-clip-margin:4px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
       onFocusCapture={() => setNearViewport(true)}
       style={measuredHeight !== null && !forceActive ? {
         contentVisibility: "auto",

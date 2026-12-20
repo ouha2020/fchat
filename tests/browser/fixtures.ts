@@ -87,6 +87,7 @@ export class AppFixture {
   avatar: string | null = null;
   album: AlbumItem[] = [];
   messages: Message[] = [];
+  notices: { id: string; messageId: string }[] = [];
   contexts: ScheduleContextEvent[] = [];
   calls: string[] = [];
   unexpected: string[] = [];
@@ -167,8 +168,29 @@ export class AppFixture {
         (body.p_message_ids as string[]).includes(message.id)) };
       case "list_messages_after_seq": return { data: this.messages.filter((message) =>
         (message.family_seq ?? 0) > Number(body.p_after_seq)).slice(0, Number(body.p_limit)) };
-      case "list_messages_delta":
-      case "list_important_notifications_for_member": return { data: [] };
+      case "list_messages_delta": return { data: [] };
+      case "list_important_notifications_for_member": return { data: this.notices.flatMap(notice => {
+        const message = this.messages.find(row => row.id === notice.messageId);
+        if (!message) return [];
+        return [{
+          id: notice.id, family_id: session.family_id, created_by_member_id: session.member_id,
+          created_at: message.created_at, removed_at: null, removed_by_member_id: null,
+          ...Object.fromEntries(Object.entries(message).map(([key, value]) =>
+            [key === "message_type" ? key : "message_" + key, value])),
+        }];
+      }) };
+      case "add_important_notification": {
+        const notice = { id: crypto.randomUUID(), messageId: String(body.p_message_id) };
+        this.notices.unshift(notice);
+        return { data: notice.id };
+      }
+      case "remove_important_notification":
+        this.notices = this.notices.filter(notice => notice.id !== body.p_notification_id);
+        return { data: null };
+      case "get_important_notification_read_state": return { data: this.members.map(member => ({
+        notification_id: body.p_notification_id, member_id: member.id, nickname: member.nickname,
+        role: member.role, is_read: member.id === body.p_member_id,
+      })) };
       case "list_assistant_action_cards_for_member": return { data: this.assistantCards };
       case "create_assistant_action_cards_batch": {
         const drafts = body.p_cards as Record<string, unknown>[];

@@ -1,5 +1,55 @@
 # UI Iteration Latest
 
+## 2026-12-20 · R45 补齐通知与最近消息之间的历史
+
+- **audit / select**　Codex，TASKS_UI.md P1。128 条记录只加载最近 100 条后，跳到第 1 条使搜索误报已到最早，第 2 至 28 条无法加载。
+- **implement**　app/chat/page.tsx 单独记录通知跳转后的分页位置，聊天和搜索共用按页补载。复用 listMessagesBefore、可见性过滤与消息去重。同步 lib/i18n.ts、DESIGN_SYSTEM.md、tests/browser/important-notices.spec.ts。
+- **validate / review**　原搜索用例复现后通过。修正测试按钮类型，隔离 typecheck、lint、253 项单测、构建、git diff --check 和 32 项 Chromium 专项通过。覆盖冷启动、224 条跨页、请求失败、连续点击和私聊草稿。个人云预览在 360、390、430px 常规及短屏大字体复核。未改数据库、RPC、消息同步、Push 载荷或 Service Worker。可独立回滚本轮补载逻辑及文案，后续真机复核锁屏回流。
+
+## 2026-12-20 · R44 重要通知按需读取与定位
+
+- **audit / select**　Codex，TASKS_UI.md P1。打开 24 条通知时会同时查询全部已读状态，旧消息的定位依赖固定延迟。
+- **implement**　components/ImportantNoticeBar.tsx 按列表可视范围加载已读和媒体，重新打开时重新查询。app/chat/page.tsx 过滤非当前家庭及私聊通知，等原消息渲染后定位。仅主动选择重要通知时将焦点移至消息，同步 tests/browser/important-notices.spec.ts。
+- **validate / review**　隔离 typecheck、lint、253 项单测、构建、git diff --check 和 29 项浏览器专项通过。个人预览构建在 360、390、430px 下核对时间、通知定位、草稿、本机恢复。保留家庭取消确认，未改 RPC。回滚限通知面板和定位处理，继续检查跨页跳转后的历史记录。
+
+## 2026-12-20 · R43 本机推送状态
+
+- **audit / select**　Codex，TASKS_UI.md P1。恢复前台时事件可能重复触发查询，停止通知后仍可能命中旧状态。
+- **implement**　lib/pushNotificationService.ts、lib/usePushNotificationControls.ts 按身份和设备合并并发检查，停用优先于缓存，存储失败仍继续取消订阅。app/settings/page.tsx、lib/i18n.ts 区分停用、系统拦截、需续订及诊断失败。同步 lib/pushNotificationService.test.ts 和 tests/browser/android-push.spec.ts。
+- **validate / review**　修正诊断失败时的提示优先级，5 项模拟 Android 和 19 项订阅测试复测通过，工程检查同 R44。保留主动停用和成员隔离，不改推送载荷或 Service Worker。回滚限设置提示和客户端订阅检查。系统权限及真实订阅需另验。
+
+## 2026-12-20 · R42 后台消息回执
+
+- **audit / select**　Codex，TASKS_UI.md P0。模拟锁屏 65 秒后后台仍能收到同步信号，过早上报送达可能使服务端跳过推送。
+- **implement**　app/chat/page.tsx 在页面隐藏时暂停送达和已读计时，恢复可见后按当前身份补报。tests/browser/chat-receipts.spec.ts 覆盖锁屏后收到群聊及悄悄话、回执发出前锁屏。
+- **validate / review**　两种情形均先复现再修复。隔离工程检查、250 项单测及 47 项浏览器专项通过。回滚限客户端回执调度，未改同步、服务端筛选或权限。待 Android 和 iOS 真机锁屏验收。
+
+## 2026-12-20 · R41 聊天消息与时间对齐
+
+- **audit / select**　Codex，TASKS_UI.md P1。补验 R40，390px 下复现首行相册入口高度只有 28px。
+- **implement**　components/ChatMessage.tsx、components/ChatMessageRow.tsx 和 app/globals.css 将头像放在边缘、时间靠内，统一 44px 触控高度和日期分隔，私聊收件人贴近气泡。同步 DESIGN_SYSTEM.md 和 tests/browser/chat-row-layout.spec.ts。
+- **validate / review**　隔离 typecheck、lint、250 项单测、构建、git diff --check 和 21 项 Chromium 用例通过。360、390、430px 使用三语、16 与 22px 根字号，检查时间边界、相册链接、长昵称、换行、分组和私聊。保留消息与授权逻辑，真机字体待复核。回滚限消息组件和对应样式。
+
+## 2026-12-20 · R40 聊天消息时间留白
+
+- **audit / select**　Codex，TASKS_UI.md P1。用户反馈聊天时间仍被遮挡。
+- **implement**　components/ChatMessage.tsx 为时分保留单行宽度，自己发送的消息首行向内留出半个 rem。昵称优先收缩，连续消息单独保留时间的宽度。
+- **validate / review / record**　按用户要求未运行测试或构建。已实现，待验证。保留原时间格式、分组、气泡和相册链接，未改数据或权限。后续复核窄屏长昵称和连续消息，回滚仅需恢复本轮消息行样式。
+
+## 2026-12-20 · R39 本机恢复重要通知
+
+- **audit / select**　Codex，TASKS_UI.md P1。点开通知后，原消息菜单误显示“设为重要通知”。设备偏好写入失败时，连续查看两条会重新显示第一条。
+- **implement**　app/chat/page.tsx 根据家庭通知状态生成菜单，本机恢复不请求设置或移除。lib/importantNotificationPreference.ts 写入失败时保留当前会话的收起状态。同步 lib/i18n.ts 和 tests/browser/important-notices.spec.ts。
+- **validate**　隔离 typecheck、lint、test（250 项）、build、git diff --check 通过。模拟存储已满的连续查看用例先失败，修复后连同恢复、取消和私聊等 10 项 Chromium 专项全部通过。个人云预览复核本机恢复和长按菜单。
+- **review / record**　按家庭和成员隔离，切换身份后丢弃旧请求结果。设备禁止写入时重载可能再次显示通知。无数据库、接口、RPC 或推送改动。回滚可单独恢复本机偏好及菜单逻辑。待真机长按复核。
+
+## 2026-12-20 · R38 聊天页头重要通知
+
+- **audit / select**　Codex，TASKS_UI.md P1。常驻横条遮挡聊天并显示位置坐标，右侧消息时间被外层圆角裁切。
+- **implement**　app/chat/page.tsx、components/ImportantNoticeBar.tsx、app/globals.css 将通知收在搜索旁，点开原生对话框，定位时聚焦原消息。位置只标明类型，已读状态失败可重试，取消全家通知需确认。components/ChatMessageViewport.tsx 移除外层圆角裁切。同步 lib/i18n.ts、DESIGN_SYSTEM.md 和 tests/browser 下的 fixtures.ts、important-notices.spec.ts。
+- **validate**　隔离 typecheck、lint、test（250 项）、build 和 git diff --check 通过。430px 用例改为先等待视口变化后的滚动稳定，再检查开关通知的阅读位置，59 项相关 Chromium 回归通过。合成预览复核 320、360、390、430、768px 和短屏，手机宽度另测大字体。
+- **review / record**　保留透明页头、小芽、搜索、私聊收件人与草稿、离线及刷新失败提示。无数据库、接口、RPC 或推送改动。仅更新个人云预览。回滚时一并恢复原通知栏和页头布局。待真机复核软键盘与系统返回。
+
 ## 2026-12-20 · R37 失效的日程负责人和详情键盘焦点
 
 - **audit / select**　Codex，TASKS_UI.md P1。预览中不存在的负责人被自动改为全部，详情刚出现时按 Esc 有 1/6 次未关闭。

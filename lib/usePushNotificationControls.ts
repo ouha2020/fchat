@@ -45,14 +45,13 @@ export function usePushNotificationControls(
     setSupport(nextSupport);
     setPreferences(getPushPreferences(session));
     try {
-      const subscription = await getCurrentPushSubscription();
-      if (!current()) return;
-      setEnabled(Boolean(subscription));
-      if (subscription && syncOnResume) {
-        const status = await checkPushSubscriptionHealth(session).catch(() => null);
-        if (current() && status && status !== "ok" && status !== "resubscribed") {
-          setEnabled(false);
-        }
+      if (syncOnResume) {
+        const status = await checkPushSubscriptionHealth(session);
+        if (current()) setEnabled(status === "ok" || status === "resubscribed");
+      } else {
+        // Settings must still offer Stop for an existing but rejected subscription.
+        const subscription = await getCurrentPushSubscription();
+        if (current()) setEnabled(Boolean(subscription));
       }
     } catch {
       if (current()) setEnabled(false);
@@ -61,19 +60,30 @@ export function usePushNotificationControls(
 
   useEffect(() => {
     const requests = refreshRequests.current;
+    let wakeTimer: number | undefined;
     const handleFocus = () => {
-      if (!document.hidden) void refresh();
+      window.clearTimeout(wakeTimer);
+      if (document.hidden) return;
+      wakeTimer = window.setTimeout(() => {
+        if (!document.hidden) void refresh();
+      }, 100);
+    };
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) handleFocus();
     };
 
     if (busy) return;
     void refresh();
     window.addEventListener("focus", handleFocus);
     window.addEventListener("online", handleFocus);
+    window.addEventListener("pageshow", handlePageShow);
     document.addEventListener("visibilitychange", handleFocus);
     return () => {
       requests.invalidate();
+      window.clearTimeout(wakeTimer);
       window.removeEventListener("focus", handleFocus);
       window.removeEventListener("online", handleFocus);
+      window.removeEventListener("pageshow", handlePageShow);
       document.removeEventListener("visibilitychange", handleFocus);
     };
   }, [refresh, busy]);

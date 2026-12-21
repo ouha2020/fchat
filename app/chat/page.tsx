@@ -12,18 +12,16 @@ import {
   Bars2Icon, CalendarDaysIcon, CheckCircleIcon, Cog6ToothIcon, UserCircleIcon, UsersIcon,
   ClipboardDocumentIcon, InformationCircleIcon, LockClosedIcon, MagnifyingGlassIcon, PhotoIcon, RectangleStackIcon, TrashIcon, XMarkIcon,
 } from "@heroicons/react/24/outline";
+import dynamic from "next/dynamic";
 import { foregroundInterval, inForeground, trackPresence } from "@/lib/foreground";
-import ChatSearch from "@/components/ChatSearch";
 import Xiaoya, { XiaoyaGreeting } from "@/components/ui/Xiaoya";
 import ChatInput, { type ChatComposerHandle } from "@/components/ChatInput";
 import type { ChatTextDraft } from "@/lib/chatInputDraft";
 import ChatMessageRow, { type ChatMessageActions } from "@/components/ChatMessageRow";
 import MemberAvatarCircle from "@/components/MemberAvatarCircle";
 import type { AssistantCardEdit } from "@/components/AssistantActionCard";
-import EffectOverlay from "@/components/EffectOverlay";
 import EnvWarning from "@/components/EnvWarning";
 import ImportantNoticeBar from "@/components/ImportantNoticeBar";
-import KeeperRequestSheet from "@/components/KeeperRequestSheet";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useDialog } from "@/components/Dialog";
 import { useToast } from "@/components/Toast";
@@ -85,6 +83,7 @@ import {
   forceRefreshMessages,
   getMessageById,
   getMessagesByIds,
+  hasCompletedTabFullSync,
   listMessagesBefore,
   loadCachedMessagesForSession,
   markMessagesDelivered,
@@ -97,6 +96,7 @@ import {
   uploadChatAudio,
   uploadChatImage,
 } from "@/lib/messageRepository";
+import type { TranslationKey } from "@/lib/i18n";
 import { addAlbumItem } from "@/lib/albumService";
 import { cacheImageBlob, useCachedImage } from "@/lib/imageCache";
 import { getCurrentLocation, createGoogleMapUrl } from "@/lib/locationService";
@@ -133,6 +133,10 @@ import type { CreateKeeperRequestInput } from "@/types/keeper";
 import type { FamilyMember } from "@/types/member";
 import type { Message } from "@/types/message";
 import type { ScheduleItem } from "@/types/schedule";
+
+const ChatSearch = dynamic(() => import("@/components/ChatSearch"), { ssr: false });
+const EffectOverlay = dynamic(() => import("@/components/EffectOverlay"), { ssr: false });
+const KeeperRequestSheet = dynamic(() => import("@/components/KeeperRequestSheet"), { ssr: false });
 
 const MESSAGE_FALLBACK_POLL_MS = 15_000;
 const MESSAGE_FULL_VERIFY_POLL_MS = 180_000;
@@ -781,7 +785,22 @@ function ChatContent() {
   const [firstNewId, setFirstNewId] = useState<string | null>(null);
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [sending, setSending] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadErrorSource, setLoadErrorSource] = useState<
+    | { kind: "key"; key: TranslationKey }
+    | { kind: "error"; error: unknown }
+    | null
+  >(null);
+  const loadError = loadErrorSource
+    ? loadErrorSource.kind === "key"
+      ? t(loadErrorSource.key)
+      : humanizeError(loadErrorSource.error, language) || t("chatLoadFailed")
+    : null;
+  const setLoadError = useCallback(
+    (source: { kind: "key"; key: TranslationKey } | { kind: "error"; error: unknown } | null) => {
+      setLoadErrorSource(source);
+    },
+    [],
+  );
   const [retryNonce, setRetryNonce] = useState(0);
   const [wallpaper, setWallpaper] = useState<{
     family: string;
@@ -1466,7 +1485,7 @@ function ChatContent() {
         setLoading(false);
       },
     }),
-    [handleSyncedMessages, noteSingleMessage],
+    [handleSyncedMessages, noteSingleMessage, setLoadError],
   );
 
   useEffect(() => {
@@ -1855,6 +1874,13 @@ function ChatContent() {
         return;
       }
       const context = captureMessageCacheContext(local);
+      // Start IndexedDB preload alongside remote validation, but never commit
+      // cached rows to state until validate_member confirms active membership.
+      const cachedPromise = loadCachedMessagesForSession(
+        local,
+        INITIAL_CACHED_MESSAGE_LIMIT,
+        context,
+      ).catch(() => [] as Message[]);
       let fresh: LocalSession | null = null;
       try {
         const restored = await safeRestoreSession(local.member_id, local.member_token);
@@ -1862,14 +1888,12 @@ function ChatContent() {
         if (restored.status === "expired") {
           clearSession();
           setSession(null);
-          setLoadError(t("chatSessionExpired"));
+          setLoadError({ kind: "key", key: "chatSessionExpired" });
           setLoading(false);
           return;
         }
         if (restored.status === "recoverable_error") {
-          setLoadError(
-            humanizeError(restored.error, language) || t("chatLoadFailed"),
-          );
+          setLoadError({ kind: "error", error: restored.error });
           setLoading(false);
           return;
         }
@@ -1880,7 +1904,7 @@ function ChatContent() {
         noteMessageCacheOpen(fresh).catch(() => undefined);
       } catch (err) {
         if (!cancelled && isMessageContextCurrent(context)) {
-          setLoadError(humanizeError(err, language) || t("chatLoadFailed"));
+          setLoadError({ kind: "error", error: err });
           setLoading(false);
         }
         return;
@@ -1888,7 +1912,7 @@ function ChatContent() {
 
       let hadCachedMessages = false;
       try {
-        const cached = await loadCachedMessagesForSession(fresh, INITIAL_CACHED_MESSAGE_LIMIT, context).catch(() => []);
+        const cached = await cachedPromise;
         if (cancelled || !isMessageContextCurrent(context)) return;
         hadCachedMessages = cached.length > 0;
         if (hadCachedMessages) {
@@ -1903,7 +1927,9 @@ function ChatContent() {
         setDismissedImportantIds(getDismissedImportantIds(fresh.family_id, fresh.member_id));
         const [syncResult] = await withTimeout(
           Promise.all([
-            syncMessages(fresh, { forceFullRefresh: true }),
+            syncMessages(fresh, {
+              forceFullRefresh: !hasCompletedTabFullSync(fresh, context),
+            }),
             refreshMemberList(fresh, active),
             refreshImportantNotifications(fresh, active),
             refreshAssistantCards(fresh, active).catch(() => undefined),
@@ -1913,7 +1939,7 @@ function ChatContent() {
         );
         if (cancelled || !isMessageContextCurrent(context)) return;
         if (syncResult.status === "failed" && !hadCachedMessages && !syncResult.messages.length) {
-          setLoadError(t("chatLoadFailed"));
+          setLoadError({ kind: "key", key: "chatLoadFailed" });
           return;
         }
         if (syncResult.messages.length > 0) {
@@ -1934,7 +1960,7 @@ function ChatContent() {
       } catch (err) {
         if (!cancelled && isMessageContextCurrent(context)) {
           if (!hadCachedMessages && messagesRef.current.length === 0) {
-            setLoadError(humanizeError(err, language) || t("chatLoadFailed"));
+            setLoadError({ kind: "error", error: err });
           }
         }
       } finally {
@@ -1948,7 +1974,7 @@ function ChatContent() {
       cancelled = true;
       manualRefreshRef.current = null;
     };
-  }, [language, retryNonce, router, t, refreshMemberList, refreshImportantNotifications, refreshAssistantCards]);
+  }, [retryNonce, router, setLoadError, refreshMemberList, refreshImportantNotifications, refreshAssistantCards]);
 
   // Realtime subscription for lightweight message events.
   useEffect(() => {
@@ -3873,15 +3899,17 @@ function ChatContent() {
           </div>
         </>
       ) : null}
-      <KeeperRequestSheet
-        open={keeperDraftText !== null}
-        initialText={keeperDraftText ?? ""}
-        members={members}
-        currentMemberId={session.member_id}
-        submitting={keeperSubmitting}
-        onCancel={() => setKeeperDraftText(null)}
-        onSubmit={handleCreateKeeperRequest}
-      />
+      {keeperDraftText !== null ? (
+        <KeeperRequestSheet
+          open
+          initialText={keeperDraftText}
+          members={members}
+          currentMemberId={session.member_id}
+          submitting={keeperSubmitting}
+          onCancel={() => setKeeperDraftText(null)}
+          onSubmit={handleCreateKeeperRequest}
+        />
+      ) : null}
       <div ref={chatHeadRef} className="chat-head-layer relative z-20 shrink-0">
         <header
           className={finding ? "chat-topbar chat-paper-bg" : "chat-topbar"}

@@ -11,11 +11,69 @@ import {
   mediaCacheGeneration,
   mediaCacheGenerationKey,
   mediaCacheOwner,
+  onMediaCacheOwnerCleared,
   readCachedImageBlob,
   writeCachedImageBlob,
+  type MediaCacheGeneration,
 } from "@/lib/mediaCacheStore";
 import { subscribeImage } from "@/lib/imageTransfers";
 export { mediaCacheKey } from "@/lib/mediaCacheStore";
+
+const MAX_READY_OBJECT_URLS = 32;
+
+interface ReadyObjectUrlEntry {
+  owner: string;
+  generation: MediaCacheGeneration;
+  session: LocalSession;
+  url: string;
+  activeRefs: number;
+}
+
+const readyObjectUrls = new Map<string, ReadyObjectUrlEntry>();
+let ownerClearUnsubscribed = true;
+
+function ensureOwnerClearListener(): void {
+  if (!ownerClearUnsubscribed) return;
+  ownerClearUnsubscribed = false;
+  onMediaCacheOwnerCleared((owner) => {
+    for (const [key, entry] of readyObjectUrls) {
+      if (entry.owner === owner && !isMediaCacheGenerationCurrent(entry.session, entry.generation)) {
+        URL.revokeObjectURL(entry.url);
+        readyObjectUrls.delete(key);
+      }
+    }
+  });
+}
+
+function evictOverflowObjectUrls(): void {
+  if (readyObjectUrls.size <= MAX_READY_OBJECT_URLS) return;
+  for (const [key, entry] of readyObjectUrls) {
+    if (readyObjectUrls.size <= MAX_READY_OBJECT_URLS) break;
+    if (entry.activeRefs <= 0) {
+      URL.revokeObjectURL(entry.url);
+      readyObjectUrls.delete(key);
+    }
+  }
+}
+
+function getReadyObjectUrl(
+  key: string,
+  session: LocalSession,
+  generation: MediaCacheGeneration,
+): ReadyObjectUrlEntry | null {
+  ensureOwnerClearListener();
+  const entry = readyObjectUrls.get(key);
+  if (!entry) return null;
+  if (!isMediaCacheGenerationCurrent(session, generation) || !isMediaCacheGenerationCurrent(entry.session, entry.generation)) {
+    URL.revokeObjectURL(entry.url);
+    readyObjectUrls.delete(key);
+    return null;
+  }
+  // Refresh LRU order.
+  readyObjectUrls.delete(key);
+  readyObjectUrls.set(key, entry);
+  return entry;
+}
 
 // Chat images live in Supabase Storage and are fetched through short-lived
 // signed URLs that rotate every few minutes. Without a persistent copy the
@@ -118,19 +176,57 @@ export function useCachedImage(
     [session, ref, messageId, contextEventId, enabled]);
   const [result, setResult] = useState<{ request: typeof request; media: CachedImage } | null>(null);
 
+  const isStorageRef = Boolean(session && ref && isStorageBackedMediaRef(ref));
+  const generation = enabled && isStorageRef && session ? mediaCacheGeneration(session) : null;
+  const cacheKey = enabled && isStorageRef && session && ref && generation
+    ? JSON.stringify([mediaCacheOwner(session), mediaCacheGenerationKey(generation),
+        generation.context.generation, messageId, contextEventId, ref])
+    : null;
+  const readyEntry = cacheKey && session && generation
+    ? getReadyObjectUrl(cacheKey, session, generation)
+    : null;
+  const readyUrl = readyEntry?.url ?? null;
+
   useEffect(() => {
-    if (!enabled || !session || !ref || !isStorageBackedMediaRef(ref)) return;
-    const generation = mediaCacheGeneration(session);
-    const current = () => isMediaCacheGenerationCurrent(session, generation);
+    if (!enabled || !session || !ref || !isStorageBackedMediaRef(ref) || !cacheKey) return;
+    ensureOwnerClearListener();
+    const activeGeneration = mediaCacheGeneration(session);
+    const current = () => isMediaCacheGenerationCurrent(session, activeGeneration);
     if (!current()) return;
-    let objectUrl: string | null = null;
-    // Separate different permission contexts even for an identical storage path.
-    const key = JSON.stringify([mediaCacheOwner(session), mediaCacheGenerationKey(generation),
-      generation.context.generation, messageId, contextEventId, ref]);
-    const release = subscribeImage(key, async (signal, progress) => {
+
+    let retainedEntry: ReadyObjectUrlEntry | null = null;
+    let entryReleased = false;
+    const retain = (entry: ReadyObjectUrlEntry) => {
+      if (retainedEntry === entry) return;
+      entry.activeRefs += 1;
+      retainedEntry = entry;
+      entryReleased = false;
+    };
+    const releaseRetained = () => {
+      if (!retainedEntry || entryReleased) return;
+      entryReleased = true;
+      retainedEntry.activeRefs = Math.max(0, retainedEntry.activeRefs - 1);
+      if (!isMediaCacheGenerationCurrent(retainedEntry.session, retainedEntry.generation)) {
+        if (readyObjectUrls.get(cacheKey) === retainedEntry) {
+          URL.revokeObjectURL(retainedEntry.url);
+          readyObjectUrls.delete(cacheKey);
+        }
+      } else {
+        evictOverflowObjectUrls();
+      }
+    };
+
+    const hit = getReadyObjectUrl(cacheKey, session, activeGeneration);
+    if (hit) {
+      retain(hit);
+      return releaseRetained;
+    }
+
+    const owner = mediaCacheOwner(session);
+    const release = subscribeImage(cacheKey, async (signal, progress) => {
       const cancelled = () => signal.aborted || !current();
       if (cancelled()) return null;
-      const cached = await readCachedImageBlob(session, ref, generation);
+      const cached = await readCachedImageBlob(session, ref, activeGeneration);
       if (cancelled()) return null;
       if (cached) return cached;
 
@@ -151,7 +247,7 @@ export function useCachedImage(
           if (!response.ok) return response.status >= 500 ? signed : null;
           const blob = await downloadBlobWithProgress(response, progress, cancelled);
           if (cancelled()) return null;
-          await writeCachedImageBlob(session, ref, blob, generation);
+          await writeCachedImageBlob(session, ref, blob, activeGeneration);
           return cancelled() ? null : blob;
         } catch {
           // Some browsers can display signed images but disallow reading their bytes.
@@ -165,17 +261,45 @@ export function useCachedImage(
       },
       complete: source => {
         if (!current()) return;
-        if (source instanceof Blob) objectUrl = URL.createObjectURL(source);
-        const url = typeof source === "string" ? source : objectUrl;
+        let url: string | null = null;
+        if (source instanceof Blob) {
+          const existing = getReadyObjectUrl(cacheKey, session, activeGeneration);
+          if (existing) {
+            retain(existing);
+            url = existing.url;
+          } else {
+            const created = URL.createObjectURL(source);
+            const entry: ReadyObjectUrlEntry = {
+              owner,
+              generation: activeGeneration,
+              session,
+              url: created,
+              activeRefs: 0,
+            };
+            readyObjectUrls.set(cacheKey, entry);
+            retain(entry);
+            evictOverflowObjectUrls();
+            url = created;
+          }
+        } else if (typeof source === "string") {
+          url = source;
+        }
         setResult({ request, media: { url, status: url ? "ready" : "error", progress: null } });
       },
     });
     return () => {
       release();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      releaseRetained();
     };
-  }, [request, session, ref, messageId, contextEventId, enabled]);
+  }, [request, session, ref, messageId, contextEventId, enabled, cacheKey]);
 
+  // Offscreen storage tiles must keep url null so the browser drops <img> bitmaps.
+  if (!enabled && isStorageRef) {
+    return { url: null, status: "loading", progress: null };
+  }
+  if (readyUrl) {
+    return { url: readyUrl, status: "ready", progress: null };
+  }
   // Never give a new consumer the previous image, even for one render.
   return result?.request === request ? result.media : initialCachedMedia(ref);
 }

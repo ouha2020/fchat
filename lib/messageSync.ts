@@ -28,6 +28,20 @@ const LOCK_RETRY_DELAYS_MS = [140, 360, 720] as const;
 const FULL_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const STALE_CURSOR_MS = 7 * 24 * 60 * 60 * 1000;
 const FULL_REFRESH_OPEN_COUNT = 10;
+const MAX_TAB_FULL_SYNC_KEYS = 16;
+const completedTabFullSyncs = new Set<string>();
+
+function tabFullSyncKey(session: LocalSession, context: MessageCacheContext): string {
+  return `${session.family_id}:${session.member_id}:${context.version ?? ""}:${context.generation}`;
+}
+
+export function hasCompletedTabFullSync(
+  session: LocalSession,
+  context = captureMessageCacheContext(session),
+): boolean {
+  if (!isMessageContextCurrent(context)) return false;
+  return completedTabFullSyncs.has(tabFullSyncKey(session, context));
+}
 
 interface SyncOptions {
   forceFullRefresh?: boolean;
@@ -274,6 +288,14 @@ async function runFullRefresh(
     isHistoryPartial,
   }, context, []);
   assertMessageContext(context);
+  const key = tabFullSyncKey(session, context);
+  completedTabFullSyncs.delete(key);
+  completedTabFullSyncs.add(key);
+  while (completedTabFullSyncs.size > MAX_TAB_FULL_SYNC_KEYS) {
+    const oldest = completedTabFullSyncs.values().next().value;
+    if (oldest === undefined) break;
+    completedTabFullSyncs.delete(oldest);
+  }
   const sorted = messages.sort(compareCreatedAtAsc);
   onMessages?.(sorted);
   return { status: "synced", messages: sorted, isHistoryPartial };

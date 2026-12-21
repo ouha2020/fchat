@@ -42,8 +42,8 @@ export default function RootLayout({
             <ToastProvider>
               <MemberSessionBoundary><DialogProvider>
                 {children}
-                <ScheduleReminderNotifier />
               </DialogProvider></MemberSessionBoundary>
+              <ScheduleReminderNotifier />
             </ToastProvider>
           </LanguageProvider>
         </div>

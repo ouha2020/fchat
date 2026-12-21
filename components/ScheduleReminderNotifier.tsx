@@ -1,12 +1,11 @@
 "use client";
 
-import { usePathname } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useLanguage } from "@/components/LanguageProvider";
 import { useToast } from "@/components/Toast";
-import { loadSession, type LocalSession } from "@/lib/authLocal";
-import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
+import { loadSession, subscribeSessionChanges, type LocalSession } from "@/lib/authLocal";
+import { captureMessageCacheContext, isMessageContextCurrent, watchMessageContext } from "@/lib/messageCacheLifecycle";
 import { isSupabaseConfigured } from "@/lib/supabaseConfig";
 import type { ScheduleReminderDelivery } from "@/types/schedule";
 
@@ -29,16 +28,31 @@ interface ScheduleRealtimeEventRow {
   event_type?: string | null;
 }
 
+function getSessionKey(session: LocalSession | null): string | null {
+  return session ? `${session.family_id}:${session.member_id}:${session.member_token}` : null;
+}
+
 export default function ScheduleReminderNotifier() {
-  const pathname = usePathname();
   const { t } = useLanguage();
   const { info } = useToast();
+  const callbacksRef = useRef({ info, t });
+  useLayoutEffect(() => {
+    callbacksRef.current = { info, t };
+  });
+  const [sessionKey, setSessionKey] = useState<string | null>(null);
   const notifiedRef = useRef<Map<string, number>>(new Map());
   const seenRealtimeEventsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    const sync = () => setSessionKey(getSessionKey(loadSession()));
+    sync();
+    return subscribeSessionChanges(sync);
+  }, []);
+
+  useEffect(() => {
+    if (!sessionKey) return;
     const session = loadSession();
-    if (!session) return;
+    if (!session || getSessionKey(session) !== sessionKey) return;
 
     const context = captureMessageCacheContext(session);
     let cancelled = false;
@@ -48,7 +62,7 @@ export default function ScheduleReminderNotifier() {
       if (cancelled || !isMessageContextCurrent(context)) return;
       const key = `${session.family_id}:${scheduleItemId ?? "unknown"}`;
       if (!markNotified(notifiedRef.current, key)) return;
-      info(t("scheduleReminderForegroundToast"));
+      callbacksRef.current.info(callbacksRef.current.t("scheduleReminderForegroundToast"));
     };
 
     const handleServiceWorkerMessage = (event: MessageEvent) => {
@@ -62,6 +76,22 @@ export default function ScheduleReminderNotifier() {
       "message",
       handleServiceWorkerMessage,
     );
+
+    const teardown = () => {
+      if (cancelled) return;
+      cancelled = true;
+      navigator.serviceWorker?.removeEventListener(
+        "message",
+        handleServiceWorkerMessage,
+      );
+      cleanupRealtime?.();
+      cleanupRealtime = null;
+    };
+
+    const unwatch = watchMessageContext(context, () => {
+      teardown();
+      setSessionKey(getSessionKey(loadSession()));
+    });
 
     const startRealtime = async () => {
       const [{ getSupabase }, { getScheduleReminderStatus }] = await Promise.all([
@@ -90,7 +120,7 @@ export default function ScheduleReminderNotifier() {
             if (!markRealtimeSeen(seenRealtimeEventsRef.current, eventId)) return;
 
             void (async () => {
-              if (!row.schedule_item_id || cancelled) return;
+              if (!row.schedule_item_id || cancelled || !isMessageContextCurrent(context)) return;
               try {
                 const status = await getScheduleReminderStatus(
                   session,
@@ -98,6 +128,7 @@ export default function ScheduleReminderNotifier() {
                 );
                 if (
                   !cancelled &&
+                  isMessageContextCurrent(context) &&
                   shouldNotifyForDelivery(status.current_member_delivery)
                 ) {
                   showReminderNotice(row.schedule_item_id);
@@ -110,6 +141,10 @@ export default function ScheduleReminderNotifier() {
         )
         .subscribe();
 
+      if (cancelled) {
+        void sb.removeChannel(channel);
+        return;
+      }
       cleanupRealtime = () => {
         void sb.removeChannel(channel);
       };
@@ -117,14 +152,10 @@ export default function ScheduleReminderNotifier() {
     if (isSupabaseConfigured()) void startRealtime().catch(() => undefined);
 
     return () => {
-      cancelled = true;
-      navigator.serviceWorker?.removeEventListener(
-        "message",
-        handleServiceWorkerMessage,
-      );
-      cleanupRealtime?.();
+      unwatch();
+      teardown();
     };
-  }, [info, pathname, t]);
+  }, [sessionKey]);
 
   return null;
 }

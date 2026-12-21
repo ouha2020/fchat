@@ -48,3 +48,32 @@ test("offline and background stop fallback reads, returning compensates missed c
   });
   await expect(page.locator("[data-message-id]")).toHaveCount(4);
 });
+
+test("navigating across member routes emits no inactive presence and keeps one reminder channel", async ({ app, page }) => {
+  const presence: { currentPage?: string; isActive?: boolean }[] = [];
+  await page.route("**/api/push/presence", async route => {
+    presence.push(route.request().postDataJSON() ?? {});
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.goto("/me");
+  await expect(page.locator('a[href="/schedule?from=me"]')).toBeVisible();
+  const reminderChannels = () => app.channels.filter(c => c.topic.includes("schedule-reminder-notifier"));
+  await expect.poll(() => reminderChannels().length).toBe(1);
+  const initialChannel = reminderChannels()[0];
+
+  await page.locator('a[href="/schedule?from=me"]').click();
+  await expect(page).toHaveURL(/\/schedule\?from=me/);
+  await expect.poll(() => presence.some(p => p.currentPage === "schedule" && p.isActive === true)).toBe(true);
+  expect(reminderChannels()).toHaveLength(1);
+  expect(reminderChannels()[0]).toBe(initialChannel);
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/me$/);
+  await expect(page.locator('a[href="/members?from=me"]')).toBeVisible();
+  await page.locator('a[href="/members?from=me"]').click();
+  await expect(page).toHaveURL(/\/members\?from=me/);
+  await expect.poll(() => presence.some(p => p.currentPage === "members" && p.isActive === true)).toBe(true);
+  expect(reminderChannels()).toHaveLength(1);
+  expect(reminderChannels()[0]).toBe(initialChannel);
+  expect(presence.filter(p => p.isActive === false)).toEqual([]);
+});

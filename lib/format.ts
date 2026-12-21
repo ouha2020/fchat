@@ -42,10 +42,13 @@ export function formatRelative(iso: string, language: Language = "zh"): string {
 const calendarPatterns = {
   time: { hour: "2-digit", minute: "2-digit" },
   day: { month: "numeric", day: "numeric" },
+  dayShort: { month: "short", day: "numeric" },
   shortDate: { month: "2-digit", day: "2-digit" },
   dayTitle: { weekday: "short", month: "numeric", day: "numeric" },
   weekday: { weekday: "short" },
   month: { year: "numeric", month: "2-digit" },
+  monthLong: { year: "numeric", month: "long" },
+  weekdayLong: { weekday: "long" },
   fullDate: { year: "numeric", month: "2-digit", day: "2-digit" },
   chatDay: { year: "numeric", month: "short", day: "numeric", weekday: "short" },
 } satisfies Record<string, Intl.DateTimeFormatOptions>;

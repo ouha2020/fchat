@@ -69,10 +69,12 @@ export async function loadCachedMessages(
   assertMessageContext(context);
   const current = records.filter((record) =>
     record.cacheVersion === context.version && isMessageVisibleToSession(record, session));
+  // Normalization and recall redaction preserve both ordering keys.
+  // Copy only the requested window after filtering by identity and audience.
   return current
-    .map(recordToMessage)
     .sort(compareCreatedAtAsc)
-    .slice(Math.max(0, current.length - limit));
+    .slice(Math.max(0, current.length - limit))
+    .map(recordToMessage);
 }
 
 export async function getSyncState(session: LocalSession, context = captureMessageCacheContext(session)): Promise<MessageSyncState | null> {

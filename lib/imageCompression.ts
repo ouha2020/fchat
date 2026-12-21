@@ -1,6 +1,6 @@
 "use client";
 
-import { IMAGE_MIME_TYPES, MAX_UPLOAD_BYTES } from "@/lib/validation";
+import { IMAGE_MIME_TYPES, MAX_UPLOAD_BYTES } from "@/lib/mediaLimits";
 
 const MAX_IMAGE_DIMENSION = 1600;
 // Avatars render at 64px and below — 512px keeps retina headroom while

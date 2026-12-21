@@ -831,7 +831,7 @@ const AlbumThumb = memo(function AlbumThumb({
         />
       ) : (
         <span
-          className="block h-full w-full animate-pulse"
+          className={visible ? "block h-full w-full motion-safe:animate-pulse" : "hidden"}
         />
       )}
     </button>
@@ -1035,7 +1035,7 @@ function AlbumPhoto({ session, item, closeLabel, onClose, retry }: {
       className="flex h-full w-full items-center justify-center p-4">
       {media.url ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={media.url} alt="" onError={() => setBroken(true)} draggable={false}
+        <img src={media.url} decoding="async" alt="" onError={() => setBroken(true)} draggable={false}
           className="max-h-full max-w-full object-contain" />
       ) : <span className="text-sm text-white/90" role="status">{t("commonLoading")}</span>}
     </button>

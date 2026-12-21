@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import AppLoading from "@/components/AppLoading";
 import { ChatBubbleOvalLeftIcon } from "@heroicons/react/24/solid";
@@ -17,11 +17,10 @@ import { foregroundInterval, inForeground } from "@/lib/foreground";
 import Xiaoya, { XiaoyaGreeting } from "@/components/ui/Xiaoya";
 import ChatInput, { type ChatComposerHandle } from "@/components/ChatInput";
 import type { ChatTextDraft } from "@/lib/chatInputDraft";
-import ChatMessageRow, { type ChatMessageActions } from "@/components/ChatMessageRow";
+import ChatMessageRow, { type ChatMessageActions, useChatMessageActions } from "@/components/ChatMessageRow";
 import MemberAvatarCircle from "@/components/MemberAvatarCircle";
 import type { AssistantCardEdit } from "@/components/AssistantActionCard";
 import EnvWarning from "@/components/EnvWarning";
-import ImportantNoticeBar from "@/components/ImportantNoticeBar";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useDialog } from "@/components/Dialog";
 import { useToast } from "@/components/Toast";
@@ -35,11 +34,7 @@ import {
   listAssistantActionCards,
   updateAssistantActionCard,
 } from "@/lib/assistantActionService";
-import {
-  isAssistantCreateDraft,
-  parseAssistantIntents,
-  type ScheduleLookupIntent,
-} from "@/lib/assistantIntentParser";
+import type { ScheduleLookupIntent } from "@/lib/assistantIntentParser";
 import {
   CHAT_BACKGROUND_CHANGED,
   getChatBackground,
@@ -48,7 +43,7 @@ import {
 import { effectFromColumns, transformForSending, type Effect, detectEffect } from "@/lib/effects";
 import { calendarLabel } from "@/lib/format";
 import { humanizeError } from "@/lib/errors";
-import { safeRestoreSession } from "@/lib/familyService";
+import { safeRestoreSession } from "@/lib/memberRestore";
 import { createKeeperRequest } from "@/lib/keeperService";
 import {
   dismissImportantNotification,
@@ -114,12 +109,6 @@ import { isUuid, safeGoogleMapsUrl } from "@/lib/security";
 import type { RecordingResult } from "@/lib/recordingService";
 import { sendScheduleCollaborationNotification } from "@/lib/scheduleCollaborationClient";
 import { resolveScheduleCreationNotification } from "@/lib/scheduleCollaborationPolicy";
-import {
-  getScheduleReminderStatus,
-  searchScheduleItems,
-  setScheduleItemStatus,
-  snoozeScheduleReminder,
-} from "@/lib/scheduleService";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabaseClient";
 import { withTimeout } from "@/lib/timeout";
 import { usePushNotificationControls } from "@/lib/usePushNotificationControls";
@@ -134,6 +123,7 @@ import type { Message } from "@/types/message";
 import type { ScheduleItem } from "@/types/schedule";
 
 const ChatSearch = dynamic(() => import("@/components/ChatSearch"), { ssr: false });
+const ImportantNoticeBar = dynamic(() => import("@/components/ImportantNoticeBar"), { ssr: false });
 const EffectOverlay = dynamic(() => import("@/components/EffectOverlay"), { ssr: false });
 const KeeperRequestSheet = dynamic(() => import("@/components/KeeperRequestSheet"), { ssr: false });
 
@@ -142,6 +132,10 @@ const MESSAGE_FULL_VERIFY_POLL_MS = 180_000;
 const IMPORTANT_FALLBACK_POLL_MS = 30_000;
 const METADATA_FALLBACK_POLL_MS = 120_000;
 const INITIAL_CACHED_MESSAGE_LIMIT = 100;
+// Keep the latest bubbles fully mounted, including room beyond a tall phone
+// viewport. Older plain text can use the same anchors as paged history.
+const RECENT_FULL_ROWS = 20;
+const NEAR_BOTTOM_PX = 120;
 const CACHED_MESSAGE_PAGE_SIZE = 100;
 const REALTIME_BACKGROUND_DISCONNECT_MS = 120_000;
 const REALTIME_BATCH_FLUSH_MS = 150;
@@ -853,8 +847,11 @@ function ChatContent() {
   const reachedHistoryStartRef = useRef(false);
   const bottomScrollTimeoutsRef = useRef<number[]>([]);
   const bottomScrollRequestRef = useRef(0);
+  const firstLayoutRef = useRef<ResizeObserver | null>(null);
   const cancelBottomScroll = useCallback(() => {
     bottomScrollRequestRef.current += 1;
+    firstLayoutRef.current?.disconnect();
+    firstLayoutRef.current = null;
     bottomScrollTimeoutsRef.current.forEach((id) => window.clearTimeout(id));
     bottomScrollTimeoutsRef.current = [];
   }, []);
@@ -1902,32 +1899,41 @@ function ChatContent() {
       }
 
       let hadCachedMessages = false;
+      let loadingInitialPage = true;
       try {
-        const cached = await cachedPromise;
-        if (cancelled || !isMessageContextCurrent(context)) return;
-        hadCachedMessages = cached.length > 0;
-        if (hadCachedMessages) {
+        const active = () => loadingInitialPage && !cancelled;
+        // Membership is confirmed. The cache can paint first, but a late
+        // snapshot must not delay or overwrite a successful live page.
+        const showCached = cachedPromise.then(cached => {
+          if (!active() || !isMessageContextCurrent(context) || !cached.length) return;
           const visible = filterVisibleMessages(cached, fresh);
+          if (!visible.length) return;
+          hadCachedMessages = true;
           setMessages((current) => mergeMessagesById(visible, current));
           setLoading(false);
-        }
+        }).catch(() => undefined);
 
-        // One owner for each initial request. These four authorized reads
-        // are independent. Do not queue the message fetch behind metadata.
-        const active = () => !cancelled;
+        // Start all four authorized reads together. Only wait for the local
+        // fallback when the network cannot supply a usable first page.
         setDismissedImportantIds(getDismissedImportantIds(fresh.family_id, fresh.member_id));
-        const [syncResult] = await withTimeout(
-          Promise.all([
-            syncMessages(fresh, {
-              forceFullRefresh: !hasCompletedTabFullSync(fresh, context),
-            }),
-            refreshMemberList(fresh, active),
-            refreshImportantNotifications(fresh, active),
-            refreshAssistantCards(fresh, active).catch(() => undefined),
-          ]),
-          CHAT_DATA_TIMEOUT_MS,
-          "chat_bootstrap_timeout",
-        );
+        const loadLivePage = async () => {
+          try {
+            const [sync] = await Promise.all([
+              syncMessages(fresh, {
+                forceFullRefresh: !hasCompletedTabFullSync(fresh, context),
+              }),
+              refreshMemberList(fresh, active),
+              refreshImportantNotifications(fresh, active),
+              refreshAssistantCards(fresh, active).catch(() => undefined),
+            ]);
+            if (!sync.messages.length) await showCached;
+            return sync;
+          } catch (error) {
+            await showCached;
+            throw error;
+          }
+        };
+        const syncResult = await withTimeout(loadLivePage(), CHAT_DATA_TIMEOUT_MS, "chat_bootstrap_timeout");
         if (cancelled || !isMessageContextCurrent(context)) return;
         if (syncResult.status === "failed" && !hadCachedMessages && !syncResult.messages.length) {
           setLoadError({ kind: "key", key: "chatLoadFailed" });
@@ -1955,6 +1961,7 @@ function ChatContent() {
           }
         }
       } finally {
+        loadingInitialPage = false;
         if (!cancelled && isMessageContextCurrent(context)) setLoading(false);
       }
     }
@@ -2125,25 +2132,48 @@ function ChatContent() {
       behavior === "smooth" && (isIOSRef.current || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
         ? "auto" : behavior;
 
+    let lastTop = 0;
     const scroll = (mode: ScrollBehavior = "auto", follow = false) => {
       if (request !== bottomScrollRequestRef.current) return;
       if (follow && !isNearBottomRef.current) return;
       const scroller = scrollRef.current;
       if (!scroller) return;
+      // The scroll position changes before the browser delivers its event.
+      // Respect a move into history even if this timer wins that race.
+      // Content growing below the reader does not move scrollTop upwards.
+      if (follow && lastTop - scroller.scrollTop >= NEAR_BOTTOM_PX) return;
       scroller.scrollTo({
         top: scroller.scrollHeight,
         behavior: mode,
       });
+      lastTop = scroller.scrollTop;
     };
 
-    requestAnimationFrame(() => {
+    const position = () => {
+      if (request !== bottomScrollRequestRef.current) return;
       scroll(primaryBehavior);
       requestAnimationFrame(() => scroll("auto", true));
-    });
-    [180, 520].forEach((delay) => {
-      const id = window.setTimeout(() => scroll("auto", true), delay);
-      bottomScrollTimeoutsRef.current.push(id);
-    });
+      [180, 520].forEach((delay) => {
+        const id = window.setTimeout(() => scroll("auto", true), delay);
+        bottomScrollTimeoutsRef.current.push(id);
+      });
+    };
+
+    // The first animation frame runs before layout. Wait for the thread's
+    // actual size, still before paint, so scrollHeight doesn't force layout.
+    const thread = messagesContentRef.current;
+    if (!didInitialScrollRef.current && thread && typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(() => {
+        observer.disconnect();
+        if (firstLayoutRef.current !== observer) return;
+        firstLayoutRef.current = null;
+        position();
+      });
+      firstLayoutRef.current = observer;
+      observer.observe(thread);
+    } else {
+      requestAnimationFrame(position);
+    }
   }, [cancelBottomScroll]);
 
   function jumpToLatest() {
@@ -2152,21 +2182,6 @@ function ChatContent() {
     scrollToBottom("auto");
     scrollRef.current?.focus({ preventScroll: true });
   }
-
-  // Let the log scroll behind the controls. The same inset keeps the first
-  // row and scrollIntoView targets clear of the actual header and notices.
-  useLayoutEffect(() => {
-    const head = chatHeadRef.current;
-    const scroller = scrollRef.current;
-    if (!head || !scroller || typeof ResizeObserver === "undefined") return;
-    const measure = () => {
-      scroller.style.setProperty("--chat-head-height", head.getBoundingClientRect().height + "px");
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(head);
-    return () => observer.disconnect();
-  }, [loading, loadError, session?.member_id]);
 
   // Track how close the user is to the newest message. All auto-scroll
   // decisions below consult this so reading history is never interrupted.
@@ -2177,18 +2192,17 @@ function ChatContent() {
     const measure = () => {
       const distanceFromBottom =
         scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-      const near = distanceFromBottom < 120;
+      const near = distanceFromBottom < NEAR_BOTTOM_PX;
       isNearBottomRef.current = near;
       setAwayFromLatest(!near);
       if (near) setFirstNewId(null);
     };
-    measure();
+    // The initial position defaults to the bottom. Measure only after a
+    // scroll (including navigation to a notification or a search result).
     const handleScroll = () => {
       measure();
       if (isNearBottomRef.current) return;
       // Reading history supersedes every frame/timer from an earlier send.
-      // Do this on scroll events, not the initial measurement before the
-      // first forced bottom position has been applied.
       cancelBottomScroll();
     };
     scroller.addEventListener("scroll", handleScroll, { passive: true });
@@ -2224,6 +2238,22 @@ function ChatContent() {
     forceImmediateBottomScrollRef.current = false;
     didInitialScrollRef.current = true;
   }, [loading, messages.length, scrollToBottom]);
+
+  // Let the log scroll behind the controls. The same inset keeps the first
+  // row and scrollIntoView targets clear of the actual header and notices.
+  useLayoutEffect(() => {
+    const head = chatHeadRef.current;
+    const scroller = scrollRef.current;
+    if (!head || !scroller || typeof ResizeObserver === "undefined") return;
+    // Use the browser's first layout result. Reading the header in the mount
+    // effect would synchronously lay out the entire newly inserted thread.
+    const observer = new ResizeObserver(([entry]) => {
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? head.getBoundingClientRect().height;
+      scroller.style.setProperty("--chat-head-height", height + "px");
+    });
+    observer.observe(head);
+    return () => observer.disconnect();
+  }, [loading, loadError, session?.member_id]);
 
   // A late row and a history page may prepend in separate renders. A single
   // scroll-height delta can only cover the first. Keep the highlighted row
@@ -2867,12 +2897,16 @@ function ChatContent() {
     lookup: ScheduleLookupIntent,
   ) {
     if (!session) return false;
+    const context = captureMessageCacheContext(session);
+    const { searchScheduleItems } = await import("@/lib/scheduleService");
+    if (!isMessageContextCurrent(context)) return false;
     const matches = await searchScheduleItems(session, {
       rangeStart: new Date(lookup.rangeStart),
       rangeEnd: new Date(lookup.rangeEnd),
       query: lookup.query,
       limit: 5,
     });
+    if (!isMessageContextCurrent(context)) return false;
     const activeMatches = matches.filter((item) => item.status === "active");
     if (activeMatches.length === 0) {
       toast.info(t("assistantScheduleMatchMissing"));
@@ -2912,8 +2946,12 @@ function ChatContent() {
     action: "complete" | "snooze",
   ) {
     if (!session || !card.result_schedule_item_id) return;
+    const context = captureMessageCacheContext(session);
     setAssistantSubmittingCardId(card.id);
     try {
+      const { setScheduleItemStatus, getScheduleReminderStatus, snoozeScheduleReminder } =
+        await import("@/lib/scheduleService");
+      if (!isMessageContextCurrent(context)) return;
       if (action === "complete") {
         await setScheduleItemStatus(session, card.result_schedule_item_id, "done");
         toast.success(t("assistantTaskCompleted"));
@@ -2923,6 +2961,7 @@ function ChatContent() {
           card.result_schedule_item_id,
         );
         const delivery = status.current_member_delivery;
+        if (!isMessageContextCurrent(context)) return;
         if (!delivery) throw new Error("schedule_reminder_not_found");
         await snoozeScheduleReminder(session, delivery.id, 10);
         toast.success(t("assistantTaskSnoozed"));
@@ -3156,11 +3195,16 @@ function ChatContent() {
           return false;
         }
 
-        const assistantDrafts = parseAssistantIntents(draft.text, {
+        // Resolve "this message" against what the sender saw at submit time.
+        const parseContext = {
           members: membersRef.current,
           currentMemberId: session.member_id,
           latestVisibleMessage: latestOrdinaryVisibleMessage(messagesRef.current),
-        });
+          now: new Date(),
+        };
+        const { parseAssistantIntents, isAssistantCreateDraft } = await import("@/lib/assistantIntentParser");
+        if (!isMessageContextCurrent(context)) return false;
+        const assistantDrafts = parseAssistantIntents(draft.text, parseContext);
         const assistantDraft = assistantDrafts[0];
         const pendingKey = `assistant-${Date.now()}`;
         if (assistantDraft?.reason === "schedule_lookup") {
@@ -3613,6 +3657,7 @@ function ChatContent() {
     };
   });
 
+  const rowActions = useChatMessageActions(messageActionsRef);
   const newestBreak = useMemo(() => {
     if (!historyBreaks.size) return;
     for (let i = messages.length - 2; i >= 0; i--) {
@@ -3621,16 +3666,19 @@ function ChatContent() {
   }, [messages, historyBreaks]);
   const messageRows = useMemo(() => {
     if (!session) return null;
-    return messages.map((m, index) => {
+    // Once paging begins, even the last screen can be far from the reader.
+    // Permit compaction of those rows only after an actual measurement.
+    const recentMode = messages.length > INITIAL_CACHED_MESSAGE_LIMIT ? "measure" : "full";
+    return messages.flatMap((m, index) => {
       const isMine = m.sender_member_id === session.member_id;
       const canOpenActions = canOpenMessageActions(m);
       const previous = messages[index - 1];
       const row = (
         <ChatMessageRow
-          allowCompact={messages.length > INITIAL_CACHED_MESSAGE_LIMIT}
-          historical={index < messages.length - INITIAL_CACHED_MESSAGE_LIMIT}
+          key={m.id}
+          compactMode={index < messages.length - RECENT_FULL_ROWS ? "estimate" : recentMode}
           messageNodes={messageRefs}
-          actionsRef={messageActionsRef}
+          actions={rowActions}
           canOpenActions={canOpenActions}
           previous={previous && !historyBreaks.has(previous.id) ? previous : undefined}
           session={session}
@@ -3655,21 +3703,17 @@ function ChatContent() {
           currentMemberId={session.member_id}
         />
       );
-      return (
-        <Fragment key={m.id}>
-          {row}
-          {historyBreaks.has(m.id) && index + 1 < messages.length && (
-            <div className="flex justify-center">
-              <button type="button" className="native-press min-h-11 max-w-full rounded-full bg-white px-4 py-2 text-sm font-semibold text-brand-900 ring-1 ring-stone-200"
-                disabled={!!fillingAfter} onClick={() => void fillHistoryBreak(m.id)}>
-                {t(fillingAfter === m.id ? "commonLoading" : "chatLoadBetween")}
-              </button>
-            </div>
-          )}
-        </Fragment>
-      );
+      if (!historyBreaks.has(m.id) || index + 1 === messages.length) return row;
+      return [row, (
+        <div key={`gap-${m.id}`} className="flex justify-center">
+          <button type="button" className="native-press min-h-11 max-w-full rounded-full bg-white px-4 py-2 text-sm font-semibold text-brand-900 ring-1 ring-stone-200"
+            disabled={!!fillingAfter} onClick={() => void fillHistoryBreak(m.id)}>
+            {t(fillingAfter === m.id ? "commonLoading" : "chatLoadBetween")}
+          </button>
+        </div>
+      )];
     });
-  }, [session, messages, memberMap, canOpenMessageActions, highlightedMessageId,
+  }, [session, messages, memberMap, rowActions, canOpenMessageActions, highlightedMessageId,
     assistantCardsByMessageId, assistantSubmittingCardId, historyBreaks, fillHistoryBreak, fillingAfter, t]);
 
   if (!isSupabaseConfigured()) {
@@ -3932,13 +3976,15 @@ function ChatContent() {
           )}
           {!finding && (
             <div className="chat-header-actions">
-              <ImportantNoticeBar
-                session={session}
-                notifications={visibleImportantNotifications}
-                members={memberMap}
-                onSelect={handleSelectImportant}
-                onRemove={(notification) => handleRemoveImportant(notification.id)}
-              />
+              {visibleImportantNotifications.length > 0 && (
+                <ImportantNoticeBar
+                  session={session}
+                  notifications={visibleImportantNotifications}
+                  members={memberMap}
+                  onSelect={handleSelectImportant}
+                  onRemove={(notification) => handleRemoveImportant(notification.id)}
+                />
+              )}
               <button type="button" ref={findButtonRef} className="chat-search-trigger native-press"
                 aria-label={t("chatFind")} title={t("chatFind")} onClick={() => setFinding(true)}>
                 <MagnifyingGlassIcon className="h-5 w-5" aria-hidden />

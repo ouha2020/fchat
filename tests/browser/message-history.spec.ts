@@ -59,45 +59,55 @@ test("sending, recalling and duplicate realtime updates retain 1000 loaded messa
   expect(app.count("/api/push/send-message-notification")).toBe(1);
 });
 
-test("reading history cancels remaining bottom-follow callbacks after sending", async ({ page, app }) => {
-  app.makeMessages(100); await page.goto("/chat");
-  await expect(page.locator("[data-message-id]")).toHaveCount(100);
-  await expect(page.getByText("回归消息 100", { exact: true })).toBeInViewport();
-  await page.evaluate(() => {
-    // Hold only the final bottom-follow timer. Preserve clearTimeout semantics,
-    // then release it after history navigation to exercise the actual race.
-    const schedule = window.setTimeout.bind(window);
-    const cancel = window.clearTimeout.bind(window);
-    const pending = new Map<number, () => void>();
-    window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
-      if (delay !== 520 || typeof handler !== "function") return schedule(handler, delay, ...args);
-      const id = schedule(() => pending.delete(id), 60000);
-      pending.set(id, () => handler(...args));
-      return id;
-    }) as typeof window.setTimeout;
-    window.clearTimeout = (id) => { if (typeof id === "number") pending.delete(id); cancel(id); };
-    const controls = window as Window & { pendingBottomTimers?: () => number; flushBottomTimers?: () => void };
-    controls.pendingBottomTimers = () => pending.size;
-    controls.flushBottomTimers = () => {
-      const callbacks = [...pending.values()];
-      for (const id of pending.keys()) cancel(id);
-      pending.clear(); callbacks.forEach((callback) => callback());
-    };
+type BottomFollowWindow = Window & { pendingBottomTimers?: () => number; flushBottomTimers?: () => void };
+
+for (const timing of ["before", "after"]) {
+  test(`reading history cancels bottom follow ${timing} the scroll event after sending`, async ({ page, app }) => {
+    app.makeMessages(100); await page.goto("/chat");
+    await expect(page.locator("[data-message-id]")).toHaveCount(100);
+    await expect(page.getByText("回归消息 100", { exact: true })).toBeInViewport();
+    await page.evaluate(() => {
+      // Hold only the final bottom-follow timer. Preserve clearTimeout semantics,
+      // then release it after history navigation to exercise the actual race.
+      const schedule = window.setTimeout.bind(window);
+      const cancel = window.clearTimeout.bind(window);
+      const pending = new Map<number, () => void>();
+      window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+        if (delay !== 520 || typeof handler !== "function") return schedule(handler, delay, ...args);
+        const id = schedule(() => pending.delete(id), 60000);
+        pending.set(id, () => handler(...args));
+        return id;
+      }) as typeof window.setTimeout;
+      window.clearTimeout = (id) => { if (typeof id === "number") pending.delete(id); cancel(id); };
+      const controls = window as BottomFollowWindow;
+      controls.pendingBottomTimers = () => pending.size;
+      controls.flushBottomTimers = () => {
+        const callbacks = [...pending.values()];
+        for (const id of pending.keys()) cancel(id);
+        pending.clear(); callbacks.forEach((callback) => callback());
+      };
+    });
+    const input = page.getByPlaceholder("说点什么吧…");
+    await input.fill("发送后查看历史"); await input.press("Enter");
+    await expect(page.getByText("发送后查看历史", { exact: true })).toBeInViewport();
+    const history = page.getByText("回归消息 10", { exact: true });
+    // A visible bubble can precede the frame that schedules its follow-up.
+    // Scroll and release the early callback in one task, before the browser
+    // can deliver the scroll event and update the near-bottom flag.
+    await expect.poll(() => history.evaluate((element, when) => {
+      const controls = window as BottomFollowWindow;
+      if (!controls.pendingBottomTimers!()) return false;
+      element.scrollIntoView({ block: "center", behavior: "instant" });
+      if (when === "before") controls.flushBottomTimers!();
+      element.closest("[data-chat-scroll]")!.dispatchEvent(new Event("scroll"));
+      return true;
+    }, timing)).toBe(true);
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    if (timing === "after") await page.evaluate(() => (window as BottomFollowWindow).flushBottomTimers!());
+    await expect(history).toBeInViewport();
+    expect(app.count("send_message")).toBe(1);
   });
-  const input = page.getByPlaceholder("说点什么吧…");
-  await input.fill("发送后查看历史"); await input.press("Enter");
-  await expect(page.getByText("发送后查看历史", { exact: true })).toBeInViewport();
-  expect(await page.evaluate(() => (window as Window & { pendingBottomTimers?: () => number }).pendingBottomTimers!())).toBeGreaterThan(0);
-  const history = page.getByText("回归消息 10", { exact: true });
-  await history.evaluate((element) => {
-    element.scrollIntoView({ block: "center", behavior: "instant" });
-    element.closest("[data-chat-scroll]")!.dispatchEvent(new Event("scroll"));
-  });
-  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  await page.evaluate(() => (window as Window & { flushBottomTimers?: () => void }).flushBottomTimers!());
-  await expect(history).toBeInViewport();
-  expect(app.count("send_message")).toBe(1);
-});
+}
 
 test("a pending image and incoming realtime message survive a recent cache snapshot", async ({ page, app }) => {
   app.makeMessages(200); await page.goto("/chat"); await loadHistory(page, 200);

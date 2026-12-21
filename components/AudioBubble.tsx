@@ -214,7 +214,7 @@ export default function AudioBubble({
         {heights.map((h, i) => (
           <span
             key={i}
-            className={`inline-block w-[2px] rounded-full ${barColor}`}
+            className={`inline-block w-[2px] rounded-full motion-reduce:!animate-none ${barColor}`}
             style={{
               height: `${h}px`,
               opacity: i / BAR_COUNT < progress ? 1 : elapsed ? 0.35 : 0.65,

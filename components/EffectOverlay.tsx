@@ -117,12 +117,14 @@ export default function EffectOverlay({
       type="button"
       onClick={onDone}
       aria-label={t("effectCloseAnimation")}
-      className={`fixed inset-0 z-[60] flex items-center justify-center overflow-hidden ${cfg.background} backdrop-blur-[2px] transition-opacity`}
+      className={`fixed inset-0 z-[60] flex items-center justify-center overflow-hidden ${cfg.background}`}
     >
+      <span aria-hidden="true" className="hidden text-4xl motion-reduce:block">{cfg.emojis[0]}</span>
       {particles.map((p) => (
         <span
           key={p.key}
-          className="pointer-events-none absolute -bottom-16 select-none"
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-16 select-none motion-reduce:hidden"
           style={
             {
               left: `${p.left}%`,
@@ -138,7 +140,7 @@ export default function EffectOverlay({
       ))}
       {effect.caption ? (
         <div
-          className={`pointer-events-none rounded-full bg-white/90 px-7 py-4 text-3xl font-bold shadow-2xl backdrop-blur ${cfg.captionClass}`}
+          className={`pointer-events-none rounded-full bg-white/95 px-7 py-4 text-3xl font-bold shadow-md motion-reduce:!animate-none ${cfg.captionClass}`}
           style={{ animation: "effect-pop 0.6s ease-out both" }}
         >
           {effect.caption}

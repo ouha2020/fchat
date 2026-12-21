@@ -9,7 +9,7 @@ import type {
 } from "@/types/importantNotification";
 import { normalizeMessage } from "@/lib/messageService";
 import type { MessageType, SystemEventType } from "@/types/message";
-import { uuidSchema } from "@/lib/validation";
+import { uuidSchema } from "@/lib/clientValidation";
 
 interface ImportantNotificationRow {
   id: string;

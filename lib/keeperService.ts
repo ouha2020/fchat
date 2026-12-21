@@ -2,7 +2,7 @@
 
 import type { LocalSession } from "@/lib/authLocal";
 import { getSupabase } from "@/lib/supabaseClient";
-import { uuidSchema } from "@/lib/validation";
+import { uuidSchema } from "@/lib/clientValidation";
 import type {
   CreateKeeperRequestInput,
   CreateKeeperRequestResult,

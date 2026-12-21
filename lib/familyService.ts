@@ -2,7 +2,11 @@
 
 import { getSupabase } from "./supabaseClient";
 import type { FamilyRole } from "@/types/family";
-import { getOrCreateDeviceId, loadSession, subscribeSessionChanges, type LocalSession } from "./authLocal";
+import { getOrCreateDeviceId, loadSession, type LocalSession } from "./authLocal";
+import {
+  captureMessageCacheContext, isMessageContextCurrent, messageIdentityMatches,
+  watchMessageContext, type MessageCacheContext,
+} from "@/lib/messageCacheLifecycle";
 import { familyCodeSchema, nicknameSchema, roleSchema } from "@/lib/validation";
 import { withTimeout } from "@/lib/timeout";
 
@@ -112,78 +116,60 @@ export async function validateMember(
   };
 }
 
-const RESTORE_TTL_MS = 2_500;
-let recentRestore: { key: string; expiresAt: number; promise: Promise<RestoreSessionResult> } | null = null;
-let sessionListenerRegistered = false;
+// Share only an outstanding check. The sole exception is the immediate,
+// one-way handoff from the welcome page to chat after successful validation.
+type RestoreScope = { context: MessageCacheContext; device: string };
+let pending: (RestoreScope & { promise: Promise<RestoreSessionResult> }) | null = null;
+let handoff: (RestoreScope & { session: LocalSession; expires: number; clear: () => void }) | null = null;
+const HANDOFF_MS = 2_500;
 
-export function clearRecentRestoreSession(): void {
-  recentRestore = null;
-}
-
-function ensureSessionChangeListener(): void {
-  if (sessionListenerRegistered || typeof window === "undefined") return;
-  sessionListenerRegistered = true;
-  subscribeSessionChanges(clearRecentRestoreSession);
+export function prepareChatHandoff(session: LocalSession, context: MessageCacheContext): void {
+  handoff?.clear();
+  if (document.hidden || !context.version || !isMessageContextCurrent(context) ||
+      !messageIdentityMatches(session, context.identity)) return;
+  const clear = () => {
+    if (handoff?.clear !== clear) return;
+    handoff = null;
+    unsubscribe();
+    clearTimeout(timer);
+    window.removeEventListener("pagehide", clear);
+    document.removeEventListener("visibilitychange", clear);
+  };
+  const unsubscribe = watchMessageContext(context, clear);
+  const timer = setTimeout(clear, HANDOFF_MS);
+  window.addEventListener("pagehide", clear);
+  document.addEventListener("visibilitychange", clear);
+  handoff = { context, session, device: getOrCreateDeviceId(), expires: Date.now() + HANDOFF_MS, clear };
 }
 
 export async function safeRestoreSession(
   memberId: string,
   memberToken: string,
+  destination?: "chat",
 ): Promise<RestoreSessionResult> {
-  ensureSessionChangeListener();
-  const current = loadSession();
-  const matchesStored = Boolean(
-    current && current.member_id === memberId && current.member_token === memberToken,
+  const previous = handoff;
+  previous?.clear();
+  const local = loadSession();
+  const device = getOrCreateDeviceId();
+  const context = local && local.member_id === memberId && local.member_token === memberToken
+    ? captureMessageCacheContext(local) : null;
+  const matches = (scope: RestoreScope) => !!context?.version && scope.device === device &&
+    isMessageContextCurrent(scope.context) && scope.context.version === context.version;
+  if (destination === "chat" && previous && previous.expires > Date.now() && matches(previous)) {
+    return { status: "valid", session: previous.session };
+  }
+  if (pending && matches(pending)) return pending.promise;
+
+  const promise = validateMember(memberId, memberToken).then<RestoreSessionResult, RestoreSessionResult>(
+    session => session ? { status: "valid", session } : { status: "expired" },
+    error => ({ status: "recoverable_error", error }),
   );
-  if (!matchesStored) {
-    clearRecentRestoreSession();
-    try {
-      const session = await validateMember(memberId, memberToken);
-      return session ? { status: "valid", session } : { status: "expired" };
-    } catch (error) {
-      return { status: "recoverable_error", error };
-    }
+  if (context?.version) pending = { context, device, promise };
+  try {
+    return await promise;
+  } finally {
+    if (pending?.promise === promise) pending = null;
   }
-
-  const key = `${memberId}:${memberToken}:${getOrCreateDeviceId()}`;
-  const now = Date.now();
-  if (recentRestore && recentRestore.key === key && recentRestore.expiresAt > now) {
-    return recentRestore.promise;
-  }
-
-  const entry: { key: string; expiresAt: number; promise: Promise<RestoreSessionResult> } = {
-    key,
-    expiresAt: now + RESTORE_TTL_MS,
-    promise: Promise.resolve({ status: "expired" }),
-  };
-
-  entry.promise = (async (): Promise<RestoreSessionResult> => {
-    try {
-      const session = await validateMember(memberId, memberToken);
-      if (!session) {
-        if (recentRestore === entry) clearRecentRestoreSession();
-        return { status: "expired" };
-      }
-      const latest = loadSession();
-      if (
-        recentRestore === entry &&
-        latest &&
-        latest.member_id === memberId &&
-        latest.member_token === memberToken
-      ) {
-        entry.expiresAt = Date.now() + RESTORE_TTL_MS;
-      } else if (recentRestore === entry) {
-        clearRecentRestoreSession();
-      }
-      return { status: "valid", session };
-    } catch (error) {
-      if (recentRestore === entry) clearRecentRestoreSession();
-      return { status: "recoverable_error", error };
-    }
-  })();
-
-  recentRestore = entry;
-  return entry.promise;
 }
 
 export async function fetchFamilySettings(session: LocalSession) {

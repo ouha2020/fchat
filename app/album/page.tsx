@@ -693,8 +693,13 @@ function observeAlbumTile(element: Element, onVisible: (visible: boolean) => voi
     activePool.callbacks.delete(element);
     activePool.observer?.unobserve(element);
     if (activePool.callbacks.size === 0) {
-      activePool.observer?.disconnect();
-      albumTilePools.delete(container);
+      // Switching views removes the last old tile before mounting the new
+      // ones in the same React commit. Only retire an actually empty grid.
+      queueMicrotask(() => {
+        if (activePool.callbacks.size || albumTilePools.get(container) !== activePool) return;
+        activePool.observer?.disconnect();
+        albumTilePools.delete(container);
+      });
     }
   };
 }
@@ -725,7 +730,7 @@ const CalendarDayPhotoCell = memo(function CalendarDayPhotoCell({
   const [broken, setBroken] = useState(false);
   const { ref, visible } = useAlbumTileVisible();
   const cover = dayGroup.entries[0]?.item;
-  const media = useCachedImage(session, cover?.image_ref ?? null, { enabled: visible });
+  const media = useCachedImage(session, cover?.image_ref ?? null, { enabled: visible, thumbnail: true });
   const hasImage = Boolean(media.url) && !broken && media.status !== "error";
 
   return (
@@ -802,7 +807,7 @@ const AlbumThumb = memo(function AlbumThumb({
   const { t, language } = useLanguage();
   const [broken, setBroken] = useState(false);
   const { ref, visible } = useAlbumTileVisible();
-  const media = useCachedImage(session, item.image_ref, { enabled: visible });
+  const media = useCachedImage(session, item.image_ref, { enabled: visible, thumbnail: true });
   const number = index + 1;
   return (
     <button

@@ -2,6 +2,34 @@ import { test, expect, session, otherMemberId } from "./fixtures";
 
 const replacement = { ...session, member_id: otherMemberId, member_token: "replacement-synthetic-token", nickname: "新会话成员" };
 
+test("home validation is consumed once and a quick chat return waits for fresh authorization", async ({ page, app }) => {
+  await page.clock.setFixedTime(new Date("2026-10-05T00:00:00Z"));
+  app.makeMessages(3);
+  await page.goto("/");
+  await expect(page.locator("[data-message-id]")).toHaveCount(3);
+  expect(app.count("validate_member")).toBe(1);
+  await page.locator('a[href="/me"]').first().click();
+  await expect(page.locator('a[href="/settings?from=me"]').first()).toBeVisible();
+  const before = app.count("validate_member");
+  const expiry = app.hold("validate_member", { data: [] });
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      if (document.querySelector("[data-message-id]")) Reflect.set(window, "privateRowsRendered", true);
+    });
+    observer.observe(document.body, { subtree: true, childList: true });
+  });
+  await page.locator('a[href="/chat"]').first().click();
+  try {
+    await expect.poll(() => app.count("validate_member") - before).toBe(1);
+    await expect(page.locator("[data-message-id]")).toHaveCount(0);
+  } finally {
+    expiry.release();
+  }
+  await expect(page).toHaveURL(/\/$/);
+  expect(await page.evaluate(() => !!Reflect.get(window, "privateRowsRendered"))).toBe(false);
+  expect(app.count("list_messages_for_member")).toBe(1);
+});
+
 for (const path of ["/", "/join", "/members", "/settings", "/album", "/me", "/schedule"]) {
   test(`a delayed restore on ${path} cannot restore or erase a replacement identity`, async ({ page, context, app }) => {
     const stale = app.hold("validate_member", { data: [session] });

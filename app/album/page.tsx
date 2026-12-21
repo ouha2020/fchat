@@ -49,6 +49,27 @@ function AlbumContent() {
   const [retry, setRetry] = useState(0);
   const removingRef = useRef(false);
   const [removing, setRemoving] = useState(false);
+  const grid = useRef<HTMLDivElement>(null);
+  const [nearby, setNearby] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    const container = grid.current;
+    if (!container || typeof IntersectionObserver === "undefined") return;
+    const ids = new Map(Array.from(container.children, (cell, index) => [cell, items[index].id]));
+    const observer = new IntersectionObserver(entries => {
+      setNearby(previous => {
+        const next = new Set(previous);
+        for (const entry of entries) {
+          const id = ids.get(entry.target);
+          if (!id) continue;
+          if (entry.isIntersecting) next.add(id);
+          else next.delete(id);
+        }
+        return next;
+      });
+    }, { rootMargin: "180px 0px" });
+    ids.forEach((_, cell) => observer.observe(cell));
+    return () => observer.disconnect();
+  }, [items, loading, loadError]);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   useEffect(() => {
@@ -191,13 +212,14 @@ function AlbumContent() {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 sm:gap-2">
+        <div ref={grid} className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 sm:gap-2">
           {items.map((item, index) => (
             <AlbumThumb
               key={item.id}
               session={session}
               item={item}
               number={index + 1}
+              enabled={nearby?.has(item.id) ?? (typeof IntersectionObserver === "undefined")}
               onOpen={() => setLightboxIndex(index)}
             />
           ))}
@@ -226,16 +248,18 @@ function AlbumThumb({
   session,
   item,
   number,
+  enabled,
   onOpen,
 }: {
   session: LocalSession | null;
   item: AlbumItem;
   number: number;
+  enabled: boolean;
   onOpen: () => void;
 }) {
   const { t, language } = useLanguage();
   const [broken, setBroken] = useState(false);
-  const media = useCachedImage(session, item.image_ref);
+  const media = useCachedImage(session, item.image_ref, { enabled });
   return (
     <button
       type="button"

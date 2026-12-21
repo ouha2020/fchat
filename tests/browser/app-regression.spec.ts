@@ -298,10 +298,19 @@ test("memoized message rows preserve image preview, audio, location, whisper and
   await expect(page.getByText("回归消息 6", { exact: true })).toHaveCount(0);
   await expect(page.getByText("合成位置", { exact: true })).toBeVisible();
   const audio = page.getByRole("button", { name: /^播放语音消息/ });
+  await page.evaluate(() => {
+    const play = HTMLAudioElement.prototype.play;
+    HTMLAudioElement.prototype.play = function () {
+      Object.defineProperty(window, "__played", { value: this, configurable: true });
+      return play.call(this);
+    };
+  });
   await audio.click();
   const playing = page.getByRole("button", { name: /^暂停语音消息/ });
   await expect(playing).toHaveAttribute("aria-pressed", "true");
   await expect(audio).toHaveAttribute("aria-pressed", "false");
+  expect(await page.evaluate(() => !(window as unknown as { __played: HTMLAudioElement })
+    .__played.hasAttribute("src"))).toBe(true);
   const image = page.locator(`[data-message-id="${app.messages[1].id}"] img`);
   await expect(image).toBeVisible();
   await expect.poll(() => image.evaluate((element) => (element as HTMLImageElement).naturalWidth > 0)).toBe(true);

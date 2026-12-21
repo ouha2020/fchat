@@ -29,6 +29,8 @@ function releaseAudio(audio: HTMLAudioElement | null) {
   audio.onerror = null;
   audio.ontimeupdate = null;
   audio.pause();
+  audio.removeAttribute("src");
+  audio.load();
 }
 
 export default function AudioBubble({
@@ -104,9 +106,11 @@ export default function AudioBubble({
       onPlaybackError?.();
     };
     audio.onended = () => {
+      if (audioRef.current !== audio) return;
+      audioRef.current = null;
+      releaseAudio(audio);
       setPlaying(false);
       setElapsed(0);
-      if (activeVoice === audio) activeVoice = null;
     };
     audio.onpause = () => setPlaying(false);
     audio.ontimeupdate = () => {

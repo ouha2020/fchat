@@ -54,8 +54,13 @@ export async function syncMessages(
 ): Promise<MessageSyncResult> {
   const context = captureMessageCacheContext(session);
   if (!isMessageContextCurrent(context)) return { status: "cancelled", messages: [] };
-  const cached = await loadCachedMessagesForSession(session, FULL_REFRESH_LIMIT, context).catch(() => []);
-  if (!isMessageContextCurrent(context)) return { status: "cancelled", messages: [] };
+  // A successful sync already returns its merged page. Only read the separate
+  // fallback snapshot if we actually need it, with the original identity.
+  const fallback = async (status: "failed" | "locked"): Promise<MessageSyncResult> => {
+    if (!isMessageContextCurrent(context)) return { status: "cancelled", messages: [] };
+    const messages = await loadCachedMessagesForSession(session, FULL_REFRESH_LIMIT, context).catch(() => []);
+    return isMessageContextCurrent(context) ? { status, messages } : { status: "cancelled", messages: [] };
+  };
   let lock = acquireSyncLock(session, context);
   for (const delayMs of LOCK_RETRY_DELAYS_MS) {
     if (lock) break;
@@ -64,14 +69,16 @@ export async function syncMessages(
     lock = acquireSyncLock(session, context);
   }
   if (!lock) {
-    return { status: "locked", messages: cached };
+    return fallback("locked");
   }
 
   try {
+    if (options.forceFullRefresh) {
+      return await runFullRefresh(session, true, context, options.onMessages);
+    }
     const state = await getSyncState(session, context).catch(() => null);
     assertMessageContext(context);
     const shouldFullRefresh =
-      options.forceFullRefresh ||
       !state?.cursorUpdatedAt ||
       !state.cursorId ||
       !state.lastFullRefreshAt ||
@@ -86,7 +93,7 @@ export async function syncMessages(
     return result;
   } catch {
     if (!isMessageContextCurrent(context)) return { status: "cancelled", messages: [] };
-    return { status: "failed", messages: cached };
+    return fallback("failed");
   } finally {
     releaseSyncLock(session, lock);
   }

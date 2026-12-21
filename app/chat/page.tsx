@@ -670,6 +670,23 @@ function OlderMessagesLoadingIndicator() {
   );
 }
 
+const readChatMembers = (session: LocalSession) => listMembers(session, { includeRemoved: true });
+
+// Independent per-list sequence numbers prevent a delayed bootstrap or polling
+// response from undoing a newer membership, notice or assistant refresh.
+function useChatRead<T>(load: (session: LocalSession) => Promise<T>, apply: (value: T) => void) {
+  const sequence = useRef(0);
+  return useCallback(async (session: LocalSession, stillWanted?: () => boolean) => {
+    const context = captureMessageCacheContext(session);
+    if (!isMessageContextCurrent(context)) return;
+    const request = ++sequence.current;
+    const rows = await load(session);
+    if (sequence.current === request && isMessageContextCurrent(context) && (!stillWanted || stillWanted())) {
+      apply(rows);
+    }
+  }, [load, apply]);
+}
+
 export default function ChatPage() {
   return (
     <Suspense fallback={<ChatLoadingState />}>
@@ -705,6 +722,9 @@ function ChatContent() {
     ImportantNotification[]
   >([]);
   const [assistantCards, setAssistantCards] = useState<AssistantActionCard[]>([]);
+  const refreshMemberList = useChatRead(readChatMembers, setMembers);
+  const refreshImportantNotifications = useChatRead(listImportantNotifications, setImportantNotifications);
+  const refreshAssistantCards = useChatRead(listAssistantActionCards, setAssistantCards);
   const [assistantSubmittingCardId, setAssistantSubmittingCardId] =
     useState<string | null>(null);
   const [assistantReplyPending, setAssistantReplyPending] =
@@ -1022,9 +1042,7 @@ function ChatContent() {
 
     const refreshMembers = () => {
       if (document.visibilityState !== "visible") return;
-      listMembers(session, { includeRemoved: true })
-        .then(setMembers)
-        .catch(() => undefined);
+      refreshMemberList(session).catch(() => undefined);
     };
 
     const applyProfileChange = (detail: unknown): boolean => {
@@ -1069,7 +1087,7 @@ function ChatContent() {
       if (document.visibilityState === "visible") syncStoredProfileChange();
     };
 
-    syncStoredProfileChange();
+    // The validated bootstrap owns the initial read. Only re-read on changes or resume.
     window.addEventListener(MEMBER_PROFILE_CHANGED_EVENT, handleProfileChange);
     window.addEventListener("focus", syncStoredProfileChange);
     window.addEventListener("pageshow", syncStoredProfileChange);
@@ -1085,7 +1103,7 @@ function ChatContent() {
       window.removeEventListener("storage", handleStorage);
       document.removeEventListener("visibilitychange", handleVisible);
     };
-  }, [pathname, session]);
+  }, [pathname, session, refreshMemberList]);
   useEffect(() => {
     if (!session) {
       setScheduleAttentionDot(false);
@@ -1129,12 +1147,7 @@ function ChatContent() {
         incoming.sender_member_id &&
         !membersRef.current.some((m) => m.id === incoming.sender_member_id)
       ) {
-        const context = captureMessageCacheContext(activeSession);
-        listMembers(activeSession, { includeRemoved: true })
-          .then((rows) => {
-            if (sessionRef.current && isMessageContextCurrent(context)) setMembers(rows);
-          })
-          .catch(() => undefined);
+        refreshMemberList(activeSession).catch(() => undefined);
       }
 
       if (
@@ -1154,7 +1167,7 @@ function ChatContent() {
         }
       }
     },
-    [tryTriggerEffect],
+    [tryTriggerEffect, refreshMemberList],
   );
 
   const applyMessageRows = useCallback((next: Message[], context: MessageCacheContext) => {
@@ -1177,12 +1190,10 @@ function ChatContent() {
       applyMessageRows(visible, context);
       unseenMessages.forEach(handleIncomingMessageSideEffects);
       if (activeSession && hasAssistantCardMessage(visible)) {
-        listAssistantActionCards(activeSession)
-          .then((cards) => { if (isMessageContextCurrent(context)) setAssistantCards(cards); })
-          .catch(() => undefined);
+        refreshAssistantCards(activeSession).catch(() => undefined);
       }
     },
-    [applyMessageRows, handleIncomingMessageSideEffects],
+    [applyMessageRows, handleIncomingMessageSideEffects, refreshAssistantCards],
   );
 
   const cacheMessage = useCallback((owner: LocalSession, message: Message, context: MessageCacheContext) => {
@@ -1603,18 +1614,6 @@ function ChatContent() {
     };
   }, []);
 
-  const refreshImportantNotifications = useCallback(async (activeSession: LocalSession) => {
-    const context = captureMessageCacheContext(activeSession);
-    const rows = await listImportantNotifications(activeSession);
-    if (!isMessageContextCurrent(context)) return;
-    setImportantNotifications(rows);
-  }, []);
-
-  const refreshAssistantCards = useCallback(async (activeSession: LocalSession) => {
-    const rows = await listAssistantActionCards(activeSession);
-    setAssistantCards(rows);
-  }, []);
-
   useEffect(() => {
     if (!session) {
       setRealtimeConnected(true);
@@ -1656,7 +1655,10 @@ function ChatContent() {
       }, REALTIME_BACKGROUND_DISCONNECT_MS);
     };
 
-    scheduleBackgroundDisconnect();
+    // Mounting in a visible tab is not a resume. Bootstrap already loads
+    // the full page, notices and cards for this exact session.
+    if (document.visibilityState !== "visible") scheduleBackgroundDisconnect();
+    else setRealtimeConnected(true);
     document.addEventListener("visibilitychange", scheduleBackgroundDisconnect);
     window.addEventListener("focus", activateRealtime);
     window.addEventListener("online", activateRealtime);
@@ -1700,11 +1702,7 @@ function ChatContent() {
     );
     const metadataPoll = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
-      listMembers(session, { includeRemoved: true })
-        .then((mems) => {
-          setMembers(mems);
-        })
-        .catch(() => undefined);
+      refreshMemberList(session).catch(() => undefined);
     }, METADATA_FALLBACK_POLL_MS);
 
     return () => {
@@ -1717,6 +1715,7 @@ function ChatContent() {
     handleSyncedMessages,
     refreshAssistantCards,
     refreshImportantNotifications,
+    refreshMemberList,
     session,
   ]);
 
@@ -1745,9 +1744,9 @@ function ChatContent() {
     const results = await withTimeout(
       Promise.allSettled([
         forceRefreshMessages(session, applyCurrent(handleSyncedMessages)),
-        listMembers(session, { includeRemoved: true }).then(applyCurrent(setMembers)),
-        listImportantNotifications(session).then(applyCurrent(setImportantNotifications)),
-        listAssistantActionCards(session).then(applyCurrent(setAssistantCards)),
+        refreshMemberList(session, () => manualRefreshRef.current === context),
+        refreshImportantNotifications(session, () => manualRefreshRef.current === context),
+        refreshAssistantCards(session, () => manualRefreshRef.current === context),
       ]),
       CHAT_DATA_TIMEOUT_MS,
     ).catch(() => null);
@@ -1764,7 +1763,7 @@ function ChatContent() {
     } else {
       setRefreshState(results[0].value.status === "locked" ? "locked" : "failed");
     }
-  }, [handleSyncedMessages, session]);
+  }, [handleSyncedMessages, session, refreshMemberList, refreshImportantNotifications, refreshAssistantCards]);
 
   const fillHistoryBreak = useCallback(async (afterId: string) => {
     const activeSession = sessionRef.current;
@@ -1936,37 +1935,25 @@ function ChatContent() {
           setLoading(false);
         }
 
-        const [mems, important, cards] = await withTimeout(
+        // One owner for each initial request. These four authorized reads
+        // are independent. Do not queue the message fetch behind metadata.
+        const active = () => !cancelled;
+        setDismissedImportantIds(getDismissedImportantIds(fresh.family_id, fresh.member_id));
+        const [syncResult] = await withTimeout(
           Promise.all([
-            listMembers(fresh, { includeRemoved: true }),
-            listImportantNotifications(fresh),
-            listAssistantActionCards(fresh).catch(() => []),
+            syncMessages(fresh, { forceFullRefresh: true }),
+            refreshMemberList(fresh, active),
+            refreshImportantNotifications(fresh, active),
+            refreshAssistantCards(fresh, active).catch(() => undefined),
           ]),
           CHAT_DATA_TIMEOUT_MS,
           "chat_bootstrap_timeout",
         );
         if (cancelled || !isMessageContextCurrent(context)) return;
-        setMembers(mems);
-        setImportantNotifications(important);
-        setAssistantCards(cards);
-        setDismissedImportantIds(
-          getDismissedImportantIds(fresh.family_id, fresh.member_id),
-        );
-
-        const syncResult = await withTimeout(
-          syncMessages(fresh, {
-            forceFullRefresh: true,
-            onMessages: (next) => {
-              if (!cancelled && isMessageContextCurrent(context)) {
-                const visible = filterVisibleMessages(next, fresh);
-                setMessages((current) => mergeMessagesById(current, visible));
-              }
-            },
-          }),
-          CHAT_DATA_TIMEOUT_MS,
-          "chat_bootstrap_timeout",
-        );
-        if (cancelled || !isMessageContextCurrent(context)) return;
+        if (syncResult.status === "failed" && !hadCachedMessages && !syncResult.messages.length) {
+          setLoadError(t("chatLoadFailed"));
+          return;
+        }
         if (syncResult.messages.length > 0) {
           const visible = filterVisibleMessages(syncResult.messages, fresh);
           // A cold-start notification may also belong to the first full page.
@@ -1997,7 +1984,7 @@ function ChatContent() {
       cancelled = true;
       manualRefreshRef.current = null;
     };
-  }, [language, retryNonce, router, t]);
+  }, [language, retryNonce, router, t, refreshMemberList, refreshImportantNotifications, refreshAssistantCards]);
 
   // Realtime subscription for lightweight message events.
   useEffect(() => {
@@ -2095,9 +2082,7 @@ function ChatContent() {
         },
         (payload) => {
           if (!active) return;
-          listMembers(session, { includeRemoved: true })
-            .then(setMembers)
-            .catch(() => undefined);
+          refreshMemberList(session).catch(() => undefined);
           // If my own row got flipped to status='removed', kick myself out.
           const newRow = payload.new as FamilyMember | undefined;
           if (
@@ -2118,9 +2103,7 @@ function ChatContent() {
           isRealtimeProblemStatus(status) &&
           document.visibilityState === "visible"
         ) {
-          listMembers(session, { includeRemoved: true })
-            .then(setMembers)
-            .catch(() => undefined);
+          refreshMemberList(session).catch(() => undefined);
         }
       });
 
@@ -2143,6 +2126,7 @@ function ChatContent() {
     markScheduleAttention,
     refreshAssistantCards,
     refreshImportantNotifications,
+    refreshMemberList,
     realtimeConnected,
     router,
     scheduleRealtimeBatchFetch,

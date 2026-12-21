@@ -10,13 +10,28 @@ function worker() {
   const windows: Array<{ url: string; visibilityState: string; focus: ReturnType<typeof vi.fn>;
     navigate: ReturnType<typeof vi.fn>; postMessage: ReturnType<typeof vi.fn> }> = [];
   const notifications: Array<{ data: Record<string, unknown>; tag?: string; close: ReturnType<typeof vi.fn> }> = [];
-  const clients = { matchAll: vi.fn(async () => windows), openWindow: vi.fn(async (url: string) => url) };
+  const clients = { matchAll: vi.fn(async () => windows), openWindow: vi.fn(async (url: string) => url), claim: vi.fn() };
+  const cacheNames = new Set<string>();
+  const precached: string[] = [];
+  const caches = {
+    keys: async () => [...cacheNames],
+    delete: async (name: string) => cacheNames.delete(name),
+    open: async (name: string) => {
+      cacheNames.add(name);
+      return { add: async (request: Request) => precached.push(new URL(request.url).pathname) };
+    },
+  };
+  class WorkerRequest extends Request {
+    constructor(path: string, init?: RequestInit) {
+      super(new URL(path, origin), init);
+    }
+  }
   const registration = { showNotification: vi.fn(async () => undefined), getNotifications: vi.fn(async () => notifications) };
-  runInNewContext(workerSource, { URL, Request, Response, AbortController, setTimeout, clearTimeout,
-    clients, self: { location: { origin }, clients, registration,
+  runInNewContext(workerSource, { URL, Request: WorkerRequest, Response, AbortController, setTimeout, clearTimeout,
+    caches, clients, self: { location: { origin }, clients, registration, skipWaiting: vi.fn(),
       addEventListener: (name: string, handler: (event: Record<string, unknown>) => void) => handlers.set(name, handler) } });
   return {
-    clients, registration, notifications,
+    clients, registration, notifications, cacheNames, precached,
     addWindow(path: string, visibilityState = "visible") {
       const client = { url: new URL(path, origin).href, visibilityState, focus: vi.fn(), navigate: vi.fn(), postMessage: vi.fn() };
       client.focus.mockImplementation(async () => client);
@@ -30,6 +45,24 @@ function worker() {
     },
   };
 }
+
+it("precaches the offline page and active icons, retiring only old worker caches", async () => {
+  const app = worker();
+  app.cacheNames.add("family-chat-precache-v15");
+  app.cacheNames.add("family-chat-runtime-v15");
+  app.cacheNames.add("family-chat-media-v3");
+  app.cacheNames.add("unrelated");
+
+  await app.emit("install", {});
+  expect(app.precached.sort()).toEqual([
+    "/apple-icon.png", "/icon.png", "/offline", "/ui-icons/location.png", "/ui-icons/voice.png",
+  ]);
+  app.cacheNames.add("family-chat-runtime-v16");
+  await app.emit("activate", {});
+  expect(app.cacheNames).toEqual(new Set([
+    "family-chat-precache-v16", "family-chat-runtime-v16", "family-chat-media-v3", "unrelated",
+  ]));
+});
 
 describe("shipped Service Worker notification paths", () => {
   it("navigates an existing chat to each different message and forwards only the safe signal", async () => {

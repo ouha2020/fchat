@@ -34,7 +34,7 @@
 - [x] P2：定义图标资产规则，决定是否继续使用 `public/ui-icons` 或引入统一图标库。完成：`DESIGN_SYSTEM.md` 图标资产规则，当前继续使用 `public/ui-icons`，图标库作为后续独立评估。
 - [x] P2：定义颜色使用矩阵，明确 schedule tone 中 `fuchsia` / `cyan` 是否纳入系统色，避免页面漂移为单一蓝紫色或企业后台风。完成：`DESIGN_SYSTEM.md` 颜色使用矩阵；`fuchsia` / `cyan` 仅限 `/schedule` 类型 tone，不纳入全局状态色。
 - [x] P2：定义 `info-note`、`warning-note`、tone chip / status badge 的语义和长文本策略，并完成低风险基础实现。完成：`DESIGN_SYSTEM.md` 语义规则、`app/globals.css` 语义类、账号/设置低风险提示替换。
-- [ ] P3：整理动效准则，统一 `native-press`、toast/dialog 入场、重要高亮、mood-tree 动效边界。
+- [ ] P3：整理动效准则，统一 `native-press`、toast/dialog 入场和重要高亮的动效边界。
 
 ## Phase 3 — 组件任务
 
@@ -64,7 +64,8 @@
 - [x] P1：`/members` 审计：成员列表、角色、移除/守护入口、长昵称。完成：`docs/agent-reports/20260525-phase4-members-orchestrator.md`；成员行拆为身份区和操作区，360px/390px 保持上下布局、430px 起回到左右布局；长昵称、管家名、最近活跃文案和 badge 可收缩/换行；移除按钮提升到 `min-h-10`，守护/悄悄话入口保留可读标签；临时 `/members-layout-smoke` 在 360px/390px/430px 验证无横向溢出；未改成员 RPC、移除 API、owner Auth、Realtime、Push、Service Worker、权限或数据库逻辑；临时 smoke route 已删除。
 - [ ] P2：账号与家庭流程页面审计：`/`、`/verify-family-code`、`/create-family`、`/join`、`/login`、`/register`、`/forgot-password`、`/reset-password`。
 - [ ] P2：`/admin/system-health` 审计：保持运维清晰，summary 在 360px 不拥挤，但不要扩展为大面积企业 dashboard。
-- [ ] P3：`/offline`、`/image-preview`、`/mood-tree` 审计：完善边界状态、图片预览顶部按钮换行和视觉一致性。
+- [x] P3：移除未接入的心情树原型、旧日程悬浮按钮样式和 9 张闲置图标，同步清理离线预缓存。
+- [ ] P3：`/offline`、`/image-preview` 审计：完善边界状态、图片预览顶部按钮换行和视觉一致性。
 
 ## Phase 5 — A11y 任务
 

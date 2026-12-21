@@ -1,5 +1,5 @@
-const PRECACHE = "family-chat-precache-v15";
-const RUNTIME = "family-chat-runtime-v15";
+const PRECACHE = "family-chat-precache-v16";
+const RUNTIME = "family-chat-runtime-v16";
 
 const PUSH_RECEIVED = "family-chat:push-received";
 const SCHEDULE_REMINDER_RECEIVED = "family-chat:schedule-reminder";
@@ -9,12 +9,7 @@ const PRECACHE_URLS = [
   "/offline",
   "/icon.png",
   "/apple-icon.png",
-  "/ui-icons/image.png",
   "/ui-icons/location.png",
-  "/ui-icons/me.png",
-  "/ui-icons/members.png",
-  "/ui-icons/plus.png",
-  "/ui-icons/schedule.png",
   "/ui-icons/voice.png",
 ];
 
@@ -40,6 +35,8 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
+            // Media caches have their own lifecycle in lib/mediaCacheStore.ts.
+            .filter((key) => /^family-chat-(precache|runtime)-v\d+$/.test(key))
             .filter((key) => key !== PRECACHE && key !== RUNTIME)
             .map((key) => caches.delete(key)),
         ),

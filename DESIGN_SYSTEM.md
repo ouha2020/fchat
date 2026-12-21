@@ -15,7 +15,7 @@
 ## 样式来源
 
 - `tailwind.config.ts` 定义 `brand` 色阶和系统字体栈。
-- `app/globals.css` 定义全局基础样式、滚动辅助、原生按压动效、输入栏、按钮、表单、卡片、页面容器、toast/dialog/mood-tree 动效等。
+- `app/globals.css` 定义全局基础样式、滚动辅助、原生按压动效、输入栏、按钮、表单、卡片、页面容器、toast/dialog 动效等。
 - 页面内仍有大量局部 Tailwind class；后续重构应逐步收敛到可复用语义，而不是一次性全局替换。
 
 ## 色彩
@@ -165,12 +165,12 @@
 
 - 家庭助理统一复用 `components/ui/Xiaoya` 和 `public/xiaoya-poses.webp` 的待机、挥手、捧脸三帧。仅聊天页顶部角色播放进场，历史消息用静态表情。减少动态效果时保留点按换表情与文字回应。
 
-当前项目没有引入 lucide、heroicons、react-icons 等图标库；运行时图标主要来自 `public/ui-icons/` 的 512px PNG、少量内联 SVG、少量文字符号和 PWA `icon.png`。Phase 2 的决策是：继续使用 `public/ui-icons` 作为当前产品图标来源，不在本阶段引入新图标库。引入图标库必须作为单独任务评估包体、风格一致性、可访问性和迁移范围。
+系统操作图标使用 Heroicons，彩色图标和角色插图使用 `public/ui-icons/` 中的本地 PNG。新增图标库前需评估包体、风格一致性、可访问性和迁移范围。
 
 ### 当前资产范围
 
-- `public/ui-icons/image.png`、`location.png`、`voice.png`、`plus.png`、`whisper-lock.png`：聊天输入、消息预览和悄悄话相关动作。
-- `public/ui-icons/notify-on.png`、`notify-off.png`、`schedule.png`、`me.png`、`members.png`、`settings.png`：聊天顶部/底部导航和通知入口。
+- `components/ui/FamilyIcons.tsx` 按名称加载 `public/ui-icons/sprout/` 下的导航和工具图标。
+- 重要通知使用 `public/ui-icons/location.png` 和 `public/ui-icons/voice.png`。调整这些图片时同步更新 `public/sw.js` 的预缓存清单。
 - `public/ui-icons/role-father.png`、`role-mother.png`、`role-child.png`：角色选择与成员身份展示。
 - PWA 图标 `icon.png` / `apple-icon.png` 不属于 `public/ui-icons` 体系，修改时必须按 PWA 发布规则单独验证。
 
@@ -196,7 +196,6 @@
 - P2：审计并压缩 `public/ui-icons` 现有 PNG，记录压缩前后大小和视觉差异。
 - P2：为 `IconAsset` 或局部 icon map 建立类型化清单，避免手写路径漂移。
 - P2：补齐私密/锁/播放/状态类内联 SVG 的可访问文本策略，尤其是日程紧凑入口。
-- P3：评估是否需要图标库；若需要，先在低风险页面试点，不触碰聊天输入、Push、日程详情等高风险路径。
 
 ## app/globals.css 语义类分类
 
@@ -220,7 +219,6 @@
 - `chat-paper-bg`：仅用于聊天路由背景，不作为全站页面背景。
 - `important-message-highlight`、`important-message-focus`：仅用于聊天重要消息高亮和定位反馈。
 - `animate-toast-in`、`animate-dialog-in`：仅用于 toast/dialog 入场；后续动效任务需补齐 reduced-motion 边界。
-- `mood-*`：心情树 feature-owned 全局类，不作为通用语义类复用。
 
 ### extraction candidate
 
@@ -243,8 +241,7 @@
 - `card`、`card-compact`：语义过泛；冻结新增直接使用，优先选择 `section-card`、`action-card`、`empty-state` 或 `components/ui/Card.tsx` 的明确 variant。
 - `native-icon-button`、`native-input-bar`：保留兼容别名，后续用 `chat-icon-button`、`tool-icon-button`、`chat-input-shell` 等角色化名称逐步替换。
 - `meta-chip`：保留为中性元信息 chip；不要直接改色或扩展 ring，后续由 tone chip 家族承接状态表达。
-- `mood-*`：保持 feature-owned，不进入通用设计系统词表；未来如采用 CSS module 或 feature CSS，可再迁移。
-- 未覆盖 reduced-motion 的动效类：后续动效任务需审查 `native-press`、重要消息高亮、toast/dialog、`audio-wave` 和心情树动效。
+- 后续动效任务需审查 `native-press`、重要消息高亮、toast/dialog 和 `audio-wave` 对减弱动态效果的支持。
 
 ## 浮层层级与视口策略
 
@@ -338,7 +335,7 @@
 - `/members`：家庭成员管理；当前基线是成员行 360px/390px 上下布局、430px 起左右布局，长昵称和最近活跃文案可换行，移除按钮 `min-h-10`，守护/悄悄话 icon-only 入口保留 `aria-label` / `title`。
 - `/settings`：设置、Push、家庭管理、健康入口；当前使用 `settings-row-*` 处理长家庭名、家庭代码、Push 诊断值和健康入口在 360px/390px/430px 下的收缩与换行。
 - `/admin/system-health`：系统健康检查 UI。
-- `/image-preview`、`/offline`、`/mood-tree`：图片预览、离线页、心情树。
+- `/image-preview` 用于聊天图片预览，`/offline` 用于离线回退。
 
 ## 演进原则
 

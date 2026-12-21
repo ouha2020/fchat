@@ -1,5 +1,6 @@
 "use client";
 
+import { ArrowLeftIcon, ArrowTopRightOnSquareIcon, PhotoIcon } from "@heroicons/react/24/outline";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
@@ -8,6 +9,7 @@ import { useLanguage } from "@/components/LanguageProvider";
 import { useDialog } from "@/components/Dialog";
 import { loadSession, type LocalSession } from "@/lib/authLocal";
 import { setChatBackground } from "@/lib/chatBackground";
+import { calendarLabel } from "@/lib/format";
 import { getMessageById } from "@/lib/messageService";
 import { useCachedImage } from "@/lib/imageCache";
 import { safeHttpUrl } from "@/lib/security";
@@ -17,7 +19,7 @@ export default function ImagePreviewPage() {
   return (
     <Suspense
       fallback={
-        <main className="fixed inset-0 z-50 bg-black" aria-label="Loading image preview" />
+        <main className="fixed inset-0 z-50 bg-[#0b0c0b]" aria-label="Loading image preview" />
       }
     >
       <ImagePreviewContent />
@@ -33,7 +35,7 @@ function ImagePreviewContent() {
 
 function ImageViewer({ onRetry }: { onRetry: () => void }) {
   const router = useRouter();
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
   const dialog = useDialog();
   const searchParams = useSearchParams();
   const messageId = searchParams.get("mid")?.trim() ?? null;
@@ -42,6 +44,7 @@ function ImageViewer({ onRetry }: { onRetry: () => void }) {
   const confirming = useRef(false);
   const [session, setSession] = useState<LocalSession | null>(null);
   const [mediaRef, setMediaRef] = useState<string | null>(messageId ? null : legacySrc);
+  const [messageDate, setMessageDate] = useState<string | null>(null);
   const [privatePhoto, setPrivatePhoto] = useState(false);
   // Distinguishes "still figuring out which image to show" from "there is
   // conclusively nothing to show" so the error screen doesn't flash while
@@ -60,6 +63,7 @@ function ImageViewer({ onRetry }: { onRetry: () => void }) {
     setSession(currentSession);
     if (!messageId || !currentSession) {
       setMediaRef(messageId ? null : legacySrc);
+      setMessageDate(null);
       if (messageId || !legacySrc) setRefMissing(true);
       return;
     }
@@ -73,12 +77,14 @@ function ImageViewer({ onRetry }: { onRetry: () => void }) {
             ? message.image_url
             : null;
         setPrivatePhoto(!!message?.recipient_member_id);
+        setMessageDate(ref ? message?.created_at ?? null : null);
         setMediaRef(ref);
         if (!ref) setRefMissing(true);
       })
       .catch(() => {
         if (cancelled || !isMessageContextCurrent(context)) return;
         setMediaRef(null);
+        setMessageDate(null);
         setRefMissing(true);
       });
     return () => {
@@ -141,64 +147,70 @@ function ImageViewer({ onRetry }: { onRetry: () => void }) {
   }
 
   return (
-    <main className="fixed inset-0 z-50 flex h-[100dvh] w-screen flex-col bg-black text-white">
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 bg-gradient-to-b from-black/70 to-transparent px-4 pb-12 pt-4">
-        <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 pt-[env(safe-area-inset-top)]">
-          <button
-            type="button"
-            onClick={handleBack}
-            className="inline-flex min-h-11 items-center rounded-full bg-white/15 px-3 py-2 text-sm font-medium text-white backdrop-blur transition hover:bg-white/20 active:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
-            aria-label={t("previewBack")}
-          >
-            {t("previewBack")}
-          </button>
-          {src ? (
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleSetBackground}
-                className="inline-flex min-h-11 items-center rounded-full bg-white/15 px-3 py-2 text-sm font-medium text-white backdrop-blur transition hover:bg-white/20 active:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
-                aria-label={t("previewSetBackground")}
-              >
-                {t("previewSetBackground")}
-              </button>
-              <a
-                href={src}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex min-h-11 items-center rounded-full bg-white/15 px-3 py-2 text-sm font-medium text-white backdrop-blur transition hover:bg-white/20 active:bg-white/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
-                aria-label={t("previewOpenOriginal")}
-              >
-                {t("previewOpenOriginal")}
-              </a>
-            </div>
-          ) : null}
-        </div>
+    <main className="fixed inset-0 z-50 flex h-[100dvh] w-screen flex-col justify-between bg-[#0b0c0b] text-white">
+      <div className="flex shrink-0 items-center justify-between gap-3 px-4 pb-2 pt-[max(env(safe-area-inset-top),0.875rem)]">
+        <button
+          type="button"
+          onClick={handleBack}
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/15 text-white backdrop-blur-md transition hover:bg-white/25 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+          aria-label={t("previewBack")}
+        >
+          <ArrowLeftIcon className="h-5 w-5" aria-hidden="true" />
+        </button>
+        <span className="truncate text-sm font-medium tabular-nums text-white/90">
+          {messageDate ? calendarLabel(messageDate, language, "dayShort") : ""}
+        </span>
+        <div className="h-11 w-11 shrink-0" aria-hidden="true" />
       </div>
 
       {notice ? (
-        <div className="pointer-events-none absolute inset-x-0 top-20 z-10 flex justify-center px-4">
-          <div role="status" className="max-w-full break-words rounded-xl bg-black/70 px-4 py-2 text-sm font-medium text-white">
+        <div className="pointer-events-none absolute inset-x-0 top-[max(calc(env(safe-area-inset-top)+4rem),4.5rem)] z-10 flex justify-center px-4">
+          <div role="status" className="max-w-full break-words rounded-xl border border-white/10 bg-zinc-900/80 px-4 py-2 text-sm font-medium text-white backdrop-blur">
             {notice}
           </div>
         </div>
       ) : null}
 
       {src ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center p-0">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={src}
-            onError={() => setDecodeFailed(true)}
-            alt={t("previewAlt")}
-            className="max-h-[100dvh] max-w-[100vw] object-contain"
-            draggable={false}
-            onDoubleClick={handleSetBackground}
-            onTouchEnd={handlePreviewTouchEnd}
-          />
-        </div>
+        <>
+          <div className="flex min-h-0 flex-1 items-center justify-center px-3 py-2">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={src}
+              onError={() => setDecodeFailed(true)}
+              alt={t("previewAlt")}
+              className="max-h-full max-w-full object-contain"
+              draggable={false}
+              onDoubleClick={handleSetBackground}
+              onTouchEnd={handlePreviewTouchEnd}
+            />
+          </div>
+          <div className="shrink-0 px-4 pb-[max(env(safe-area-inset-bottom),1.25rem)] pt-2">
+            <div className="mx-auto flex w-full max-w-md items-center gap-2 rounded-2xl border border-white/15 bg-zinc-900/75 p-1.5 backdrop-blur-md">
+              <button
+                type="button"
+                onClick={handleSetBackground}
+                className="inline-flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-brand-500 px-3 py-2 text-sm font-semibold text-brand-950 transition hover:bg-brand-400 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300"
+                aria-label={t("previewSetBackground")}
+              >
+                <PhotoIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{t("previewSetBackground")}</span>
+              </button>
+              <a
+                href={src}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-white/15 px-3 py-2 text-sm font-medium text-white transition hover:bg-white/20 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+                aria-label={t("previewOpenOriginal")}
+              >
+                <ArrowTopRightOnSquareIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{t("previewOpenOriginal")}</span>
+              </a>
+            </div>
+          </div>
+        </>
       ) : decodeFailed || refMissing || (mediaRef !== null && media.status === "error") ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+        <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 pb-16 text-center">
           <div>
             <h1 className="text-lg font-semibold">{t("previewErrorTitle")}</h1>
             <p className="mt-2 text-sm text-white/70">{t("previewErrorBody")}</p>
@@ -206,13 +218,13 @@ function ImageViewer({ onRetry }: { onRetry: () => void }) {
           <button type="button" className="btn-primary" onClick={onRetry}>{t("chatRetry")}</button>
           <Link
             href="/chat"
-            className="rounded-full bg-white px-5 py-2.5 text-sm font-medium text-slate-900 transition hover:bg-white/90"
+            className="inline-flex min-h-11 items-center justify-center rounded-full bg-white px-5 py-2.5 text-sm font-medium text-slate-900 transition hover:bg-white/90"
           >
             {t("previewBackChat")}
           </Link>
         </div>
       ) : (
-        <div className="flex flex-1 items-center justify-center px-6">
+        <div className="flex flex-1 items-center justify-center px-6 pb-16">
           <p className="text-sm text-white/70">{t("commonLoading")}</p>
         </div>
       )}

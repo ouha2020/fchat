@@ -1,11 +1,11 @@
 "use client";
 
-import { ArrowLeftIcon } from "@heroicons/react/24/outline";
+import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/24/outline";
+import Link from "next/link";
 import { pageOrigin } from "@/lib/pageOrigin";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { PhotoIcon } from "@/components/ui/FamilyIcons";
 import PageHeader from "@/components/ui/PageHeader";
 import { calendarLabel } from "@/lib/format";
 import AppLoading from "@/components/AppLoading";
@@ -23,6 +23,95 @@ import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messa
 import { isSupabaseConfigured } from "@/lib/supabaseClient";
 import type { AlbumItem } from "@/types/album";
 import type { FamilyMember } from "@/types/member";
+
+type AlbumViewMode = "timeline" | "calendar";
+
+interface IndexedAlbumEntry {
+  item: AlbumItem;
+  index: number;
+  date: Date;
+  year: number;
+  monthIndex: number;
+  dayOfMonth: number;
+  monthKey: string;
+  dayKey: string;
+}
+
+interface DayGroup {
+  dayKey: string;
+  dayOfMonth: number;
+  date: Date;
+  entries: IndexedAlbumEntry[];
+}
+
+interface MonthGroup {
+  monthKey: string;
+  year: number;
+  monthIndex: number;
+  monthDate: Date;
+  serial: number;
+  entries: IndexedAlbumEntry[];
+  daysMap: Map<number, DayGroup>;
+  recordedDaysCount: number;
+}
+
+const WEEKDAY_LABELS = {
+  zh: ["一", "二", "三", "四", "五", "六", "日"],
+  ja: ["月", "火", "水", "木", "金", "土", "日"],
+  en: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+} as const;
+
+function toMonthKey(year: number, monthIndex: number): string {
+  return `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
+}
+
+function toDayKey(year: number, monthIndex: number, dayOfMonth: number): string {
+  return `${toMonthKey(year, monthIndex)}-${String(dayOfMonth).padStart(2, "0")}`;
+}
+
+function parseLocalDate(iso: string): Date {
+  const parsed = new Date(iso);
+  return Number.isFinite(parsed.getTime()) ? parsed : new Date(0);
+}
+
+function parseMonthKey(key: string): { year: number; monthIndex: number; serial: number; date: Date } | null {
+  const parts = key.split("-");
+  if (parts.length !== 2) return null;
+  const year = Number(parts[0]);
+  const month = Number(parts[1]);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return null;
+  const monthIndex = month - 1;
+  return {
+    year,
+    monthIndex,
+    serial: year * 12 + monthIndex,
+    date: new Date(year, monthIndex, 1),
+  };
+}
+
+function fromMonthSerial(serial: number): { year: number; monthIndex: number; key: string; date: Date } {
+  const year = Math.floor(serial / 12);
+  const monthIndex = serial % 12;
+  return {
+    year,
+    monthIndex,
+    key: toMonthKey(year, monthIndex),
+    date: new Date(year, monthIndex, 1),
+  };
+}
+
+function newestDayInMonth(group: MonthGroup | undefined): string | null {
+  if (!group || group.daysMap.size === 0) return null;
+  let maxDay = -1;
+  let result: string | null = null;
+  group.daysMap.forEach((dayGroup, dayNum) => {
+    if (dayNum > maxDay) {
+      maxDay = dayNum;
+      result = dayGroup.dayKey;
+    }
+  });
+  return result;
+}
 
 export default function AlbumPage() {
   return (
@@ -50,6 +139,9 @@ function AlbumContent() {
   const removingRef = useRef(false);
   const [removing, setRemoving] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [viewMode, setViewMode] = useState<AlbumViewMode>("timeline");
+  const [activeMonthKey, setActiveMonthKey] = useState<string | null>(null);
+  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -112,6 +204,120 @@ function AlbumContent() {
     };
   }, [ownerParam, router, t, language, retry]);
 
+  const { monthGroups, monthGroupMap, earliestSerial, latestSerial } = useMemo(() => {
+    const groups = new Map<string, MonthGroup>();
+    items.forEach((item, index) => {
+      const date = parseLocalDate(item.created_at);
+      const year = date.getFullYear();
+      const monthIndex = date.getMonth();
+      const dayOfMonth = date.getDate();
+      const monthKey = toMonthKey(year, monthIndex);
+      const dayKey = toDayKey(year, monthIndex, dayOfMonth);
+      const entry: IndexedAlbumEntry = {
+        item,
+        index,
+        date,
+        year,
+        monthIndex,
+        dayOfMonth,
+        monthKey,
+        dayKey,
+      };
+      let group = groups.get(monthKey);
+      if (!group) {
+        group = {
+          monthKey,
+          year,
+          monthIndex,
+          monthDate: new Date(year, monthIndex, 1),
+          serial: year * 12 + monthIndex,
+          entries: [],
+          daysMap: new Map<number, DayGroup>(),
+          recordedDaysCount: 0,
+        };
+        groups.set(monthKey, group);
+      }
+      group.entries.push(entry);
+      let dayGroup = group.daysMap.get(dayOfMonth);
+      if (!dayGroup) {
+        dayGroup = { dayKey, dayOfMonth, date: new Date(year, monthIndex, dayOfMonth), entries: [] };
+        group.daysMap.set(dayOfMonth, dayGroup);
+      }
+      dayGroup.entries.push(entry);
+    });
+
+    groups.forEach((group) => {
+      group.recordedDaysCount = group.daysMap.size;
+    });
+    const sorted = Array.from(groups.values()).sort((a, b) => b.serial - a.serial);
+
+    return {
+      monthGroups: sorted,
+      monthGroupMap: groups,
+      earliestSerial: sorted.length > 0 ? sorted[sorted.length - 1].serial : null,
+      latestSerial: sorted.length > 0 ? sorted[0].serial : null,
+    };
+  }, [items]);
+
+  const resolvedMonthInfo = useMemo(() => {
+    if (monthGroups.length === 0 || earliestSerial === null || latestSerial === null) {
+      return null;
+    }
+    const parsed = activeMonthKey ? parseMonthKey(activeMonthKey) : null;
+    if (parsed && parsed.serial >= earliestSerial && parsed.serial <= latestSerial) {
+      return {
+        year: parsed.year,
+        monthIndex: parsed.monthIndex,
+        serial: parsed.serial,
+        key: activeMonthKey as string,
+        date: parsed.date,
+      };
+    }
+    const fallback = monthGroups[0];
+    return {
+      year: fallback.year,
+      monthIndex: fallback.monthIndex,
+      serial: fallback.serial,
+      key: fallback.monthKey,
+      date: fallback.monthDate,
+    };
+  }, [activeMonthKey, earliestSerial, latestSerial, monthGroups]);
+
+  const activeMonthGroup = resolvedMonthInfo ? monthGroupMap.get(resolvedMonthInfo.key) : undefined;
+
+  const selectedDayGroup = useMemo(() => {
+    if (!activeMonthGroup || activeMonthGroup.daysMap.size === 0) return null;
+    if (selectedDayKey) {
+      for (const group of activeMonthGroup.daysMap.values()) {
+        if (group.dayKey === selectedDayKey) return group;
+      }
+    }
+    const fallbackKey = newestDayInMonth(activeMonthGroup);
+    if (!fallbackKey) return null;
+    for (const group of activeMonthGroup.daysMap.values()) {
+      if (group.dayKey === fallbackKey) return group;
+    }
+    return null;
+  }, [activeMonthGroup, selectedDayKey]);
+
+  const handleOpenMonthCalendar = useCallback((group: MonthGroup) => {
+    setActiveMonthKey(group.monthKey);
+    setSelectedDayKey(newestDayInMonth(group));
+    setViewMode("calendar");
+  }, []);
+
+  const handleShiftMonth = useCallback(
+    (delta: number) => {
+      if (!resolvedMonthInfo || earliestSerial === null || latestSerial === null) return;
+      const targetSerial = resolvedMonthInfo.serial + delta;
+      if (targetSerial < earliestSerial || targetSerial > latestSerial) return;
+      const target = fromMonthSerial(targetSerial);
+      setActiveMonthKey(target.key);
+      setSelectedDayKey(newestDayInMonth(monthGroupMap.get(target.key)));
+    },
+    [earliestSerial, latestSerial, monthGroupMap, resolvedMonthInfo],
+  );
+
   const isOwn = !!session && !!owner && owner.id === session.member_id;
 
   const handleRemove = useCallback(
@@ -154,6 +360,18 @@ function AlbumContent() {
     ? t("albumMineTitle")
     : t("albumOfTitle", { nickname: owner?.nickname ?? "" });
 
+  const weekdayLabels = WEEKDAY_LABELS[language] ?? WEEKDAY_LABELS.zh;
+  const leadingBlanks = resolvedMonthInfo
+    ? (new Date(resolvedMonthInfo.year, resolvedMonthInfo.monthIndex, 1).getDay() + 6) % 7
+    : 0;
+  const daysInMonth = resolvedMonthInfo
+    ? new Date(resolvedMonthInfo.year, resolvedMonthInfo.monthIndex + 1, 0).getDate()
+    : 0;
+  const canPrevMonth =
+    resolvedMonthInfo !== null && earliestSerial !== null && resolvedMonthInfo.serial > earliestSerial;
+  const canNextMonth =
+    resolvedMonthInfo !== null && latestSerial !== null && resolvedMonthInfo.serial < latestSerial;
+
   return (
     <div className="app-page">
       <PageHeader
@@ -170,7 +388,7 @@ function AlbumContent() {
           />
         )}
         action={items.length > 0 && (
-          <span className="shrink-0 text-sm tabular-nums text-slate-600">
+          <span className="shrink-0 whitespace-nowrap text-sm tabular-nums text-slate-600">
             {t("albumSize", { count: items.length })}
           </span>
         )}
@@ -182,25 +400,238 @@ function AlbumContent() {
           <button type="button" className="btn-secondary mt-3" onClick={() => setRetry((n) => n + 1)}>{t("chatRetry")}</button>
         </div>
       ) : items.length === 0 ? (
-        <div className="section-card text-center">
-          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-50 text-2xl">
-            <PhotoIcon className="h-8 w-8" aria-hidden />
-          </div>
-          <p className="text-sm leading-relaxed text-slate-500">
-            {isOwn ? t("albumEmptyOwn") : t("albumEmptyOther")}
-          </p>
+        <div className="flex flex-1 items-center justify-center py-8">
+          <section className="flex w-full max-w-md flex-col items-center rounded-2xl bg-white px-6 py-10 text-center ring-1 ring-slate-200/70">
+            <div
+              className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-brand-50 text-brand-700"
+              aria-hidden="true"
+            >
+              <svg
+                className="h-8 w-8"
+                xmlns="http://www.w3.org/2000/svg"
+                fill="none"
+                viewBox="0 0 32 32"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <rect x="4.5" y="7.5" width="20" height="17" rx="3.5" />
+                <path d="M5 20.5l4.8-4.5a1.5 1.5 0 0 1 2.1.1l3.6 3.7" />
+                <circle cx="10.5" cy="12.5" r="1.4" />
+                <path d="M22.5 14.5c3.5-.4 5.5-2.6 5.5-6-3.4 0-5.6 2-5.5 6Z" fill="#eaf5d5" />
+                <path d="M22.5 14.5v4.5" />
+              </svg>
+            </div>
+            <h2 className="text-base font-bold text-ink">{t("albumEmptyTitle")}</h2>
+            <p className="mt-2 max-w-[260px] text-sm leading-relaxed text-slate-600">
+              {isOwn ? t("albumEmptyOwn") : t("albumEmptyOther")}
+            </p>
+            <Link href="/chat" className="btn-primary mx-auto mt-6 w-full max-w-[220px]">
+              {t("previewBackChat")}
+            </Link>
+          </section>
         </div>
       ) : (
-        <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 sm:gap-2">
-          {items.map((item, index) => (
-            <AlbumThumb
-              key={item.id}
-              session={session}
-              item={item}
-              number={index + 1}
-              onOpen={() => setLightboxIndex(index)}
-            />
-          ))}
+        <div className="flex flex-col gap-5">
+          {/* Two-mode switcher: Timeline vs Calendar */}
+          <div
+            role="group"
+            aria-label={t("albumViewSwitchAria")}
+            className="grid min-h-11 grid-cols-2 gap-1 rounded-2xl bg-[#efede6] p-1"
+          >
+            <button
+              type="button"
+              aria-pressed={viewMode === "timeline"}
+              onClick={() => setViewMode("timeline")}
+              className={`min-h-10 rounded-xl px-2 text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 ${
+                viewMode === "timeline"
+                  ? "bg-brand-100 font-semibold text-brand-950 shadow-[0_1px_2px_rgba(41,48,41,0.06)] ring-1 ring-inset ring-brand-500/35"
+                  : "font-medium text-slate-600 hover:text-ink"
+              }`}
+            >
+              {t("albumViewTimeline")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === "calendar"}
+              onClick={() => setViewMode("calendar")}
+              className={`min-h-10 rounded-xl px-2 text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 ${
+                viewMode === "calendar"
+                  ? "bg-brand-100 font-semibold text-brand-950 shadow-[0_1px_2px_rgba(41,48,41,0.06)] ring-1 ring-inset ring-brand-500/35"
+                  : "font-medium text-slate-600 hover:text-ink"
+              }`}
+            >
+              {t("albumViewCalendar")}
+            </button>
+          </div>
+
+          {viewMode === "timeline" ? (
+            <div className="flex flex-col gap-6">
+              {monthGroups.map((group) => {
+                const monthTitle = calendarLabel(group.monthDate, language, "monthLong");
+                return (
+                  <section
+                    key={group.monthKey}
+                    aria-labelledby={`album-month-${group.monthKey}`}
+                    className="flex flex-col gap-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                      <h2
+                        id={`album-month-${group.monthKey}`}
+                        className="text-[15px] font-bold text-ink"
+                      >
+                        {monthTitle}
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenMonthCalendar(group)}
+                        aria-label={t("albumMonthOpenCalendarAria", { month: monthTitle })}
+                        className="inline-flex min-h-11 items-center gap-0.5 rounded-lg px-2 text-xs font-medium tabular-nums text-slate-600 transition hover:bg-brand-50 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                      >
+                        <span>
+                          {t("albumMonthStats", {
+                            days: group.recordedDaysCount,
+                            count: group.entries.length,
+                          })}
+                        </span>
+                        <ChevronRightIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                      {group.entries.map((entry) => (
+                        <AlbumThumb
+                          key={entry.item.id}
+                          session={session}
+                          item={entry.item}
+                          number={entry.index + 1}
+                          onOpen={() => setLightboxIndex(entry.index)}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          ) : resolvedMonthInfo ? (
+            <div className="flex flex-col gap-4">
+              {/* Calendar Life month switcher & summary */}
+              <section aria-label={calendarLabel(resolvedMonthInfo.date, language, "monthLong")} className="flex flex-col gap-3">
+                <div className="flex flex-col items-center gap-0.5">
+                  <div className="flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!canPrevMonth}
+                      onClick={() => handleShiftMonth(-1)}
+                      aria-label={t("albumPrevMonth")}
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-[#efede6] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
+                    >
+                      <ChevronLeftIcon className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                    <h2 className="min-w-[8rem] text-center text-base font-bold tabular-nums text-ink">
+                      {calendarLabel(resolvedMonthInfo.date, language, "monthLong")}
+                    </h2>
+                    <button
+                      type="button"
+                      disabled={!canNextMonth}
+                      onClick={() => handleShiftMonth(1)}
+                      aria-label={t("albumNextMonth")}
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-slate-600 transition hover:bg-[#efede6] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
+                    >
+                      <ChevronRightIcon className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                  </div>
+                  <p className="text-xs tabular-nums text-slate-500">
+                    {activeMonthGroup
+                      ? t("albumCalendarSummary", {
+                          days: activeMonthGroup.recordedDaysCount,
+                          count: activeMonthGroup.entries.length,
+                        })
+                      : t("albumCalendarMonthEmpty")}
+                  </p>
+                </div>
+
+                {/* Weekday row */}
+                <div className="grid grid-cols-7 gap-1 px-0.5 text-center sm:gap-1.5" aria-hidden="true">
+                  {weekdayLabels.map((label) => (
+                    <div key={label} className="py-1 text-xs font-medium text-slate-500">
+                      {label}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Photo calendar grid */}
+                <div className="grid grid-cols-7 gap-1 px-0.5 py-0.5 sm:gap-1.5">
+                  {Array.from({ length: leadingBlanks }).map((_, i) => (
+                    <div key={`blank-${i}`} className="aspect-[4/5]" aria-hidden="true" />
+                  ))}
+                  {Array.from({ length: daysInMonth }).map((_, idx) => {
+                    const dayNum = idx + 1;
+                    const dayGroup = activeMonthGroup?.daysMap.get(dayNum);
+                    if (!dayGroup) {
+                      return (
+                        <div
+                          key={dayNum}
+                          className="flex aspect-[4/5] min-h-11 items-center justify-center rounded-xl bg-[#f1efe8] text-xs font-medium tabular-nums text-slate-500"
+                        >
+                          {dayNum}
+                        </div>
+                      );
+                    }
+                    const selected = selectedDayGroup?.dayKey === dayGroup.dayKey;
+                    return (
+                      <CalendarDayPhotoCell
+                        key={dayGroup.dayKey}
+                        session={session}
+                        dayGroup={dayGroup}
+                        selected={selected}
+                        onSelect={() => setSelectedDayKey(dayGroup.dayKey)}
+                      />
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Selected day linked photo card */}
+              {selectedDayGroup ? (
+                <section
+                  aria-labelledby="album-selected-day-title"
+                  className="flex flex-col gap-3 rounded-2xl bg-white p-3.5 ring-1 ring-slate-200/70"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full bg-brand-500 ring-2 ring-brand-100"
+                        aria-hidden="true"
+                      />
+                      <h3 id="album-selected-day-title" className="truncate text-[15px] font-bold text-ink">
+                        {calendarLabel(selectedDayGroup.date, language, "dayShort")} ·{" "}
+                        {calendarLabel(selectedDayGroup.date, language, "weekdayLong")}
+                      </h3>
+                    </div>
+                    <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-slate-500">
+                      {t("albumDayCount", { count: selectedDayGroup.entries.length })}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                    {selectedDayGroup.entries.map((entry) => (
+                      <AlbumThumb
+                        key={entry.item.id}
+                        session={session}
+                        item={entry.item}
+                        number={entry.index + 1}
+                        onOpen={() => setLightboxIndex(entry.index)}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ) : (
+                <div className="rounded-2xl bg-white px-4 py-6 text-center text-sm text-slate-500 ring-1 ring-slate-200/70">
+                  {t("albumCalendarMonthEmpty")}
+                </div>
+              )}
+            </div>
+          ) : null}
         </div>
       )}
 
@@ -219,6 +650,81 @@ function AlbumContent() {
         />
       ) : null}
     </div>
+  );
+}
+
+function CalendarDayPhotoCell({
+  session,
+  dayGroup,
+  selected,
+  onSelect,
+}: {
+  session: LocalSession | null;
+  dayGroup: DayGroup;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const { language, t } = useLanguage();
+  const [broken, setBroken] = useState(false);
+  const cover = dayGroup.entries[0]?.item;
+  const media = useCachedImage(session, cover?.image_ref ?? null);
+  const hasImage = Boolean(media.url) && !broken && media.status !== "error";
+
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-pressed={selected}
+      aria-label={t("albumCalendarDayAria", {
+        date: calendarLabel(dayGroup.date, language, "fullDate"),
+        count: dayGroup.entries.length,
+      })}
+      className={`group relative aspect-[4/5] min-h-11 transition duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 ${
+        selected
+          ? "z-10 -translate-y-0.5 rounded-[14px] bg-[#fffdf9] p-[2.5px] shadow-[0_6px_14px_rgba(41,61,29,0.16)] ring-[1.5px] ring-brand-700/80 motion-reduce:translate-y-0"
+          : "rounded-xl p-0 hover:brightness-95"
+      }`}
+    >
+      <span
+        className={`relative block h-full w-full overflow-hidden ${
+          selected ? "rounded-[10.5px]" : "rounded-xl ring-1 ring-inset ring-black/[0.06]"
+        } ${hasImage ? "bg-slate-200/70" : "bg-brand-100"}`}
+      >
+        {hasImage ? (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={media.url ?? undefined}
+              loading="lazy"
+              decoding="async"
+              onError={() => setBroken(true)}
+              alt=""
+              draggable={false}
+              className="h-full w-full object-cover"
+            />
+            <span
+              className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/65 via-black/20 to-transparent"
+              aria-hidden="true"
+            />
+          </>
+        ) : null}
+        <span
+          className={`absolute left-1.5 top-1 text-xs font-semibold tabular-nums leading-4 ${
+            hasImage ? "text-white" : "text-brand-950"
+          }`}
+        >
+          {dayGroup.dayOfMonth}
+        </span>
+        {dayGroup.entries.length > 1 ? (
+          <span
+            className={`absolute bottom-1.5 right-1.5 h-1.5 w-1.5 rounded-full ${
+              hasImage ? "bg-white shadow-sm" : "bg-brand-700"
+            }`}
+            aria-hidden="true"
+          />
+        ) : null}
+      </span>
+    </button>
   );
 }
 
@@ -241,7 +747,7 @@ function AlbumThumb({
       type="button"
       onClick={onOpen}
       aria-label={t("albumPhoto", { number, date: calendarLabel(item.created_at, language, "fullDate") })}
-      className="group relative aspect-square overflow-hidden rounded-xl bg-slate-200/70 ring-1 ring-black/5 transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-300"
+      className="group relative aspect-square overflow-hidden rounded-xl bg-slate-200/70 ring-1 ring-inset ring-black/5 transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
     >
       {broken || media.status === "error" ? (
         <span className="text-sm font-semibold text-slate-700">{t("chatRetryLoad")}</span>
@@ -292,7 +798,7 @@ function AlbumLightbox({
   const [attempt, setAttempt] = useState(0);
   const closeButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    const album = panel.current?.parentElement;
+    const album = panel.current?.closest(".app-page") ?? panel.current?.parentElement;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -359,40 +865,40 @@ function AlbumLightbox({
   }
 
   const arrowClass =
-    "absolute top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/12 text-white backdrop-blur transition hover:bg-white/20 active:bg-white/25 disabled:opacity-0";
+    "absolute top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/10 bg-white/10 text-white backdrop-blur transition hover:bg-white/20 active:bg-white/25 disabled:opacity-0";
 
   return (
     <div
       ref={panel}
       aria-label={t("albumPhoto", { number: index + 1, date: calendarLabel(item.created_at, language, "fullDate") })}
-      className="fixed inset-0 z-50 flex h-[100dvh] w-screen flex-col bg-black/95 pb-[env(safe-area-inset-bottom)]"
+      className="fixed inset-0 z-50 flex h-[100dvh] w-screen flex-col bg-[#0b0c0b]/95"
       role="dialog"
       aria-modal="true"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-[max(env(safe-area-inset-top),0.75rem)]">
+      <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-[max(env(safe-area-inset-top),0.875rem)]">
         <button
           ref={closeButton}
           type="button"
           onClick={onClose}
           aria-label={closeLabel}
-          className="tool-icon-button !bg-white/15 !text-white backdrop-blur hover:!bg-white/20 active:!bg-white/25"
+          className="tool-icon-button border border-white/15 !bg-white/15 !text-white backdrop-blur hover:!bg-white/25 active:!bg-white/30"
         >
           <ArrowLeftIcon className="tool-icon" aria-hidden="true" />
         </button>
-        <span className="text-sm font-medium tabular-nums text-white/90" role="status">
-          {index + 1} / {items.length}
+        <span className="truncate text-sm font-medium tabular-nums text-white/90" role="status">
+          {calendarLabel(item.created_at, language, "dayShort")} · {index + 1} / {items.length}
         </span>
         {canRemove ? (
           <button
             type="button"
             disabled={removing}
             onClick={onRemove}
-            className="min-h-11 rounded-full bg-white/15 px-4 py-2 text-sm font-medium text-rose-200 backdrop-blur transition hover:bg-white/20 active:bg-white/25"
+            className="min-h-11 shrink-0 whitespace-nowrap rounded-full border border-white/10 bg-white/10 px-3.5 py-2 text-xs font-medium text-rose-200 backdrop-blur transition hover:bg-white/20 active:bg-white/25"
           >
             {removing ? t("commonLoading") : removeLabel}
           </button>
         ) : (
-          <span className="min-h-10 w-16" aria-hidden />
+          <span className="h-11 w-11 shrink-0" aria-hidden="true" />
         )}
       </div>
 
@@ -415,9 +921,7 @@ function AlbumLightbox({
             className={`${arrowClass} left-3`}
             aria-label={t("albumPrevious")}
           >
-            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M15 18l-6-6 6-6" />
-            </svg>
+            <ChevronLeftIcon className="h-6 w-6" aria-hidden="true" />
           </button>
         ) : null}
         {hasNext ? (
@@ -427,11 +931,13 @@ function AlbumLightbox({
             className={`${arrowClass} right-3`}
             aria-label={t("albumNext")}
           >
-            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M9 18l6-6-6-6" />
-            </svg>
+            <ChevronRightIcon className="h-6 w-6" aria-hidden="true" />
           </button>
         ) : null}
+      </div>
+
+      <div className="px-4 pb-[max(env(safe-area-inset-bottom),1.25rem)] pt-2 text-center">
+        <p className="text-xs text-white/60">{t("albumLightboxHint")}</p>
       </div>
     </div>
   );

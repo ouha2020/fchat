@@ -12,6 +12,7 @@ import {
   Bars2Icon, CalendarDaysIcon, CheckCircleIcon, Cog6ToothIcon, UserCircleIcon, UsersIcon,
   ClipboardDocumentIcon, InformationCircleIcon, LockClosedIcon, MagnifyingGlassIcon, PhotoIcon, RectangleStackIcon, TrashIcon, XMarkIcon,
 } from "@heroicons/react/24/outline";
+import { foregroundInterval, inForeground, trackPresence } from "@/lib/foreground";
 import ChatSearch from "@/components/ChatSearch";
 import Xiaoya, { XiaoyaGreeting } from "@/components/ui/Xiaoya";
 import ChatInput, { type ChatComposerHandle } from "@/components/ChatInput";
@@ -1041,7 +1042,7 @@ function ChatContent() {
     let lastAppliedProfileChange = "";
 
     const refreshMembers = () => {
-      if (document.visibilityState !== "visible") return;
+      if (!inForeground()) return;
       refreshMemberList(session).catch(() => undefined);
     };
 
@@ -1084,13 +1085,13 @@ function ChatContent() {
     };
 
     const handleVisible = () => {
-      if (document.visibilityState === "visible") syncStoredProfileChange();
+      if (document.visibilityState === "visible") applyProfileChange(readMemberProfileChanged(session.family_id));
     };
 
     // The validated bootstrap owns the initial read. Only re-read on changes or resume.
     window.addEventListener(MEMBER_PROFILE_CHANGED_EVENT, handleProfileChange);
-    window.addEventListener("focus", syncStoredProfileChange);
-    window.addEventListener("pageshow", syncStoredProfileChange);
+    window.addEventListener("focus", handleVisible);
+    window.addEventListener("pageshow", handleVisible);
     window.addEventListener("storage", handleStorage);
     document.addEventListener("visibilitychange", handleVisible);
     return () => {
@@ -1098,8 +1099,8 @@ function ChatContent() {
         MEMBER_PROFILE_CHANGED_EVENT,
         handleProfileChange,
       );
-      window.removeEventListener("focus", syncStoredProfileChange);
-      window.removeEventListener("pageshow", syncStoredProfileChange);
+      window.removeEventListener("focus", handleVisible);
+      window.removeEventListener("pageshow", handleVisible);
       window.removeEventListener("storage", handleStorage);
       document.removeEventListener("visibilitychange", handleVisible);
     };
@@ -1529,45 +1530,9 @@ function ChatContent() {
   useEffect(() => {
     if (!session) return;
 
-    const markCurrentPresence = (keepalive = false) => {
-      updatePushPresence(
-        session,
-        document.visibilityState === "visible",
-        keepalive,
-        "chat",
-      );
-    };
-    const markActive = () => {
-      if (document.visibilityState !== "visible") return;
-      updatePushPresence(session, true, false, "chat");
-    };
-
-    markCurrentPresence();
-    const interval = window.setInterval(() => {
-      markCurrentPresence();
-    }, 30_000);
-
-    const markVisibility = () => {
-      markCurrentPresence(document.visibilityState !== "visible");
-    };
-    const markInactive = () => {
-      updatePushPresence(session, false, true, "chat");
-    };
-
-    document.addEventListener("visibilitychange", markVisibility);
-    window.addEventListener("focus", markActive);
-    window.addEventListener("online", markActive);
-    window.addEventListener("pagehide", markInactive);
-    window.addEventListener("beforeunload", markInactive);
-    return () => {
-      window.clearInterval(interval);
-      markInactive();
-      document.removeEventListener("visibilitychange", markVisibility);
-      window.removeEventListener("focus", markActive);
-      window.removeEventListener("online", markActive);
-      window.removeEventListener("pagehide", markInactive);
-      window.removeEventListener("beforeunload", markInactive);
-    };
+    return trackPresence((active, keepalive) => {
+      updatePushPresence(session, active, keepalive, "chat");
+    });
   }, [session]);
 
   useEffect(() => {
@@ -1620,96 +1585,75 @@ function ChatContent() {
       return;
     }
 
-    let disconnectTimer = 0;
-    const clearDisconnectTimer = () => {
-      if (!disconnectTimer) return;
-      window.clearTimeout(disconnectTimer);
-      disconnectTimer = 0;
+    let disconnectTimer: number | undefined;
+    let pendingResume: number | undefined;
+    let lastFull = Date.now();
+    let lastImportant = lastFull;
+    let lastMetadata = lastFull;
+    const refresh = (resuming: boolean) => {
+      if (!inForeground()) return;
+      const now = Date.now();
+      if (now - lastFull >= MESSAGE_FULL_VERIFY_POLL_MS) {
+        lastFull = now;
+        forceRefreshMessages(session, handleSyncedMessages).catch(() => undefined);
+      } else {
+        syncMessages(session, { onMessages: handleSyncedMessages }).catch(() => undefined);
+      }
+      if (resuming || now - lastImportant >= IMPORTANT_FALLBACK_POLL_MS) {
+        lastImportant = now;
+        refreshImportantNotifications(session).catch(() => undefined);
+        refreshAssistantCards(session).catch(() => undefined);
+      }
+      if (resuming || now - lastMetadata >= METADATA_FALLBACK_POLL_MS) {
+        lastMetadata = now;
+        refreshMemberList(session).catch(() => undefined);
+      }
     };
-
-    const syncVisibleChatData = () => {
-      if (document.visibilityState !== "visible") return;
-      syncMessages(session, { onMessages: handleSyncedMessages }).catch(
-        () => undefined,
-      );
-      refreshImportantNotifications(session).catch(() => undefined);
-      refreshAssistantCards(session).catch(() => undefined);
-    };
-
-    const activateRealtime = () => {
-      clearDisconnectTimer();
-      setRealtimeConnected(true);
-      syncVisibleChatData();
-    };
-
-    const scheduleBackgroundDisconnect = () => {
-      clearDisconnectTimer();
-      if (document.visibilityState === "visible") {
-        activateRealtime();
+    const updateConnection = () => {
+      window.clearTimeout(pendingResume);
+      pendingResume = undefined;
+      if (!navigator.onLine) {
+        setRealtimeConnected(false);
         return;
       }
-      disconnectTimer = window.setTimeout(() => {
-        if (document.visibilityState !== "visible") {
-          setRealtimeConnected(false);
-        }
-      }, REALTIME_BACKGROUND_DISCONNECT_MS);
+      if (document.visibilityState !== "visible") {
+        disconnectTimer ??= window.setTimeout(() => {
+          disconnectTimer = undefined;
+          if (document.visibilityState !== "visible") setRealtimeConnected(false);
+        }, REALTIME_BACKGROUND_DISCONNECT_MS);
+        return;
+      }
+      window.clearTimeout(disconnectTimer);
+      disconnectTimer = undefined;
+      setRealtimeConnected(true);
+      // A single transition can dispatch visibility, focus, pageshow and online.
+      pendingResume = window.setTimeout(() => {
+        pendingResume = undefined;
+        refresh(true);
+      }, 60);
     };
 
-    // Mounting in a visible tab is not a resume. Bootstrap already loads
-    // the full page, notices and cards for this exact session.
-    if (document.visibilityState !== "visible") scheduleBackgroundDisconnect();
-    else setRealtimeConnected(true);
-    document.addEventListener("visibilitychange", scheduleBackgroundDisconnect);
-    window.addEventListener("focus", activateRealtime);
-    window.addEventListener("online", activateRealtime);
+    // Bootstrap owns the first read. Keep the full verification deadline
+    // across short background stays, even if every stay interrupts a poll.
+    if (inForeground()) setRealtimeConnected(true);
+    else updateConnection();
+    const poll = foregroundInterval(() => {
+      if (pendingResume === undefined) refresh(false);
+    }, MESSAGE_FALLBACK_POLL_MS);
+    document.addEventListener("visibilitychange", updateConnection);
+    window.addEventListener("online", updateConnection);
+    window.addEventListener("offline", updateConnection);
+    window.addEventListener("focus", updateConnection);
+    window.addEventListener("pageshow", updateConnection);
     return () => {
-      clearDisconnectTimer();
-      document.removeEventListener(
-        "visibilitychange",
-        scheduleBackgroundDisconnect,
-      );
-      window.removeEventListener("focus", activateRealtime);
-      window.removeEventListener("online", activateRealtime);
-    };
-  }, [handleSyncedMessages, refreshAssistantCards, refreshImportantNotifications, session]);
-
-  useEffect(() => {
-    if (!session) return;
-
-    const syncVisibleMessages = () => {
-      if (document.visibilityState !== "visible") return;
-      syncMessages(session, { onMessages: handleSyncedMessages }).catch(
-        () => undefined,
-      );
-    };
-    const refreshVisibleImportantNotifications = () => {
-      if (document.visibilityState !== "visible") return;
-      refreshImportantNotifications(session).catch(() => undefined);
-      refreshAssistantCards(session).catch(() => undefined);
-    };
-
-    const messagePoll = window.setInterval(
-      syncVisibleMessages,
-      MESSAGE_FALLBACK_POLL_MS,
-    );
-    const messageFullVerifyPoll = window.setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      forceRefreshMessages(session, handleSyncedMessages).catch(() => undefined);
-    }, MESSAGE_FULL_VERIFY_POLL_MS);
-    const importantPoll = window.setInterval(
-      refreshVisibleImportantNotifications,
-      IMPORTANT_FALLBACK_POLL_MS,
-    );
-    const metadataPoll = window.setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      refreshMemberList(session).catch(() => undefined);
-    }, METADATA_FALLBACK_POLL_MS);
-
-    return () => {
-      window.clearInterval(messagePoll);
-      window.clearInterval(messageFullVerifyPoll);
-      window.clearInterval(importantPoll);
-      window.clearInterval(metadataPoll);
+      window.clearTimeout(pendingResume);
+      window.clearTimeout(disconnectTimer);
+      poll();
+      document.removeEventListener("visibilitychange", updateConnection);
+      window.removeEventListener("online", updateConnection);
+      window.removeEventListener("offline", updateConnection);
+      window.removeEventListener("focus", updateConnection);
+      window.removeEventListener("pageshow", updateConnection);
     };
   }, [
     handleSyncedMessages,

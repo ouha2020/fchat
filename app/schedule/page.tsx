@@ -1,5 +1,6 @@
 "use client";
 
+import { foregroundInterval, inForeground } from "@/lib/foreground";
 import { calendarLabel } from "@/lib/format";
 import { ArrowLeftIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, MagnifyingGlassIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { CalendarDaysIcon, MapPinIcon, LockClosedIcon, PlusIcon, MicrophoneIcon } from "@/components/ui/FamilyIcons";
@@ -795,7 +796,7 @@ export default function SchedulePage() {
     if (!session) return;
 
     const refreshVisiblePage = () => {
-      if (document.visibilityState === "visible") scheduleRefresh(true);
+      if (inForeground()) scheduleRefresh(true);
     };
     const handleOnline = () => {
       refreshRetryRef.current.retryAt = 0;
@@ -880,10 +881,7 @@ export default function SchedulePage() {
 
   useEffect(() => {
     if (!session) return;
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === "visible") scheduleRefresh(false);
-    }, SCHEDULE_FALLBACK_POLL_MS);
-    return () => window.clearInterval(interval);
+    return foregroundInterval(() => scheduleRefresh(false), SCHEDULE_FALLBACK_POLL_MS);
   }, [scheduleRefresh, session]);
 
   useEffect(() => {

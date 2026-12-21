@@ -824,9 +824,9 @@ function ChatContent() {
     };
   }, [session?.member_id]);
   const audioDownloadingRef = useRef(false);
-  const cachedMessageLimitRef = useRef(INITIAL_CACHED_MESSAGE_LIMIT);
+  const cachedMessageLimitRef = useRef<number | null>(INITIAL_CACHED_MESSAGE_LIMIT);
   const loadingOlderMessagesRef = useRef(false);
-  const preserveScrollRef = useRef<{ scrollTop: number; scrollHeight: number } | null>(null);
+  const preserveScrollRef = useRef<{ row: HTMLElement; top: number } | null>(null);
   const suppressBottomScrollUntilRef = useRef(0);
   // Whether the user is within ~120px of the newest message. Auto-scroll to
   // bottom must not fire while they are reading history further up.
@@ -1806,26 +1806,42 @@ function ChatContent() {
     if (!activeSession || !scroller || loadingOlderMessagesRef.current || reachedHistoryStartRef.current) return;
     const context = captureMessageCacheContext(activeSession);
 
-    const nextLimit = cachedMessageLimitRef.current + CACHED_MESSAGE_PAGE_SIZE;
+    const limit = cachedMessageLimitRef.current;
     loadingOlderMessagesRef.current = true;
     setLoadingOlderMessages(true);
-    preserveScrollRef.current = {
-      scrollTop: scroller.scrollTop,
-      scrollHeight: scroller.scrollHeight,
-    };
     suppressBottomScrollUntilRef.current = Date.now() + 1200;
 
-    try {
-      const currentMessages = messagesRef.current;
-      const cached = await loadCachedMessagesForSession(activeSession, nextLimit, context).catch(() => []);
-      if (!isMessageContextCurrent(context)) return;
-      const visible = filterVisibleMessages(cached, activeSession);
-      let merged = mergeMessagesById(visible, currentMessages);
-      if (merged.length > currentMessages.length) {
-        cachedMessageLimitRef.current = nextLimit;
-        setMessages((current) => mergeMessagesById(current, merged));
-        return;
+    // Record the first row before the loading indicator changes its position.
+    // Publish the anchor only at prepend so a live event cannot consume it.
+    const first = messagesRef.current[0];
+    const row = first && messageRefs.current.get(first.id);
+    const offset = row ? row.getBoundingClientRect().top + scroller.scrollTop : 0;
+    function prepend(batch: Message[]) {
+      const snapshot = messagesRef.current;
+      const merged = mergeMessagesById(batch, snapshot);
+      if (merged.length <= snapshot.length) return false;
+      if (row && scrollRef.current && scrollRef.current === scroller) {
+        preserveScrollRef.current = { row, top: offset - scrollRef.current.scrollTop };
       }
+      setMessages(current => current === snapshot ? merged : mergeMessagesById(batch, current));
+      return true;
+    }
+
+    try {
+      // The cache reader sorts all records of this owner. Once exhausted,
+      // advance by server cursor until the next session bootstrap. A failed
+      // cache read remains retryable, including while offline.
+      if (limit !== null) {
+        const nextLimit = limit + CACHED_MESSAGE_PAGE_SIZE;
+        const cached = await loadCachedMessagesForSession(activeSession, nextLimit, context).catch(() => null);
+        if (!isMessageContextCurrent(context)) return;
+        if (cached) {
+          const added = prepend(filterVisibleMessages(cached, activeSession));
+          cachedMessageLimitRef.current = added && cached.length >= nextLimit ? nextLimit : null;
+          if (added) return;
+        }
+      }
+      const currentMessages = messagesRef.current;
 
       // The local cache is exhausted (it only retains recent messages) —
       // back-fill older history from the server, keyset-paged from the
@@ -1846,15 +1862,7 @@ function ChatContent() {
         reachedHistoryStartRef.current = true;
         setHistoryEnded(true);
       }
-      merged = mergeMessagesById(
-        filterVisibleMessages(older, activeSession),
-        messagesRef.current,
-      );
-      if (merged.length <= messagesRef.current.length) {
-        preserveScrollRef.current = null;
-        return;
-      }
-      setMessages((current) => mergeMessagesById(current, merged));
+      prepend(filterVisibleMessages(older, activeSession));
     } catch {
       if (isMessageContextCurrent(context)) {
         preserveScrollRef.current = null;
@@ -2228,9 +2236,8 @@ function ChatContent() {
     if (preserve) {
       preserveScrollRef.current = null;
       const scroller = scrollRef.current;
-      if (scroller) {
-        scroller.scrollTop =
-          scroller.scrollHeight - preserve.scrollHeight + preserve.scrollTop;
+      if (scroller && scroller.contains(preserve.row)) {
+        scroller.scrollTop += preserve.row.getBoundingClientRect().top - preserve.top;
       }
       didInitialScrollRef.current = true;
       return;
@@ -3649,6 +3656,8 @@ function ChatContent() {
       const previous = messages[index - 1];
       const row = (
         <ChatMessageRow
+          allowCompact={messages.length > INITIAL_CACHED_MESSAGE_LIMIT}
+          historical={index < messages.length - INITIAL_CACHED_MESSAGE_LIMIT}
           messageNodes={messageRefs}
           actionsRef={messageActionsRef}
           canOpenActions={canOpenActions}

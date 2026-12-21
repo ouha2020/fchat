@@ -255,6 +255,13 @@ test("1000 chat messages share observers, retain anchors and release observers o
     await page.locator("[data-chat-scroll]").evaluate((element) => { element.scrollTop = 0; element.dispatchEvent(new Event("scroll")); });
     await expect(rows).toHaveCount(count);
   }
+  await expect.poll(() => page.locator("*").count()).toBeLessThan(3000);
+  const far = rows.nth(800);
+  await far.locator("a").first().evaluate((el) => (el as HTMLElement).focus({ preventScroll: true }));
+  await expect(far.locator(".chat-row-time")).toHaveCount(1);
+  await expect(far.locator("a").first()).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(rows.nth(801).locator("a").first()).toBeFocused();
   const metrics = () => page.evaluate(() =>
     (window as unknown as { __chatObservers: () => { intersection: number; resize: number } }).__chatObservers());
   await expect.poll(metrics).toEqual({ intersection: 1, resize: 1 });

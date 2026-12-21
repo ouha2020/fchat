@@ -1,5 +1,6 @@
 "use client";
 
+import { registerAppWorker } from "@/lib/serviceWorkerRegistration";
 import type { LocalSession } from "@/lib/authLocal";
 import type { TranslationKey } from "@/lib/i18n";
 import { assertMessageContext, captureMessageCacheContext } from "@/lib/messageCacheLifecycle";
@@ -403,7 +404,7 @@ export function isStandalonePwa(): boolean {
 async function ensureServiceWorker(): Promise<ServiceWorkerRegistration> {
   const existing = await navigator.serviceWorker.getRegistration("/");
   if (existing) return existing;
-  await navigator.serviceWorker.register("/sw.js");
+  await registerAppWorker();
   return navigator.serviceWorker.ready;
 }
 

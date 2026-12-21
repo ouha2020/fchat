@@ -10,6 +10,7 @@ function worker() {
   const windows: Array<{ url: string; visibilityState: string; focus: ReturnType<typeof vi.fn>;
     navigate: ReturnType<typeof vi.fn>; postMessage: ReturnType<typeof vi.fn> }> = [];
   const notifications: Array<{ data: Record<string, unknown>; tag?: string; close: ReturnType<typeof vi.fn> }> = [];
+  const skipWaiting = vi.fn();
   const clients = { matchAll: vi.fn(async () => windows), openWindow: vi.fn(async (url: string) => url), claim: vi.fn() };
   const cacheNames = new Set<string>();
   const precached: string[] = [];
@@ -28,10 +29,10 @@ function worker() {
   }
   const registration = { showNotification: vi.fn(async () => undefined), getNotifications: vi.fn(async () => notifications) };
   runInNewContext(workerSource, { URL, Request: WorkerRequest, Response, AbortController, setTimeout, clearTimeout,
-    caches, clients, self: { location: { origin }, clients, registration, skipWaiting: vi.fn(),
+    caches, clients, self: { location: { origin }, clients, registration, skipWaiting,
       addEventListener: (name: string, handler: (event: Record<string, unknown>) => void) => handlers.set(name, handler) } });
   return {
-    clients, registration, notifications, cacheNames, precached,
+    clients, registration, notifications, cacheNames, precached, skipWaiting,
     addWindow(path: string, visibilityState = "visible") {
       const client = { url: new URL(path, origin).href, visibilityState, focus: vi.fn(), navigate: vi.fn(), postMessage: vi.fn() };
       client.focus.mockImplementation(async () => client);
@@ -48,19 +49,20 @@ function worker() {
 
 it("precaches the offline page and active icons, retiring only old worker caches", async () => {
   const app = worker();
-  app.cacheNames.add("family-chat-precache-v16");
-  app.cacheNames.add("family-chat-runtime-v16");
+  app.cacheNames.add("family-chat-precache-v17");
+  app.cacheNames.add("family-chat-runtime-v17");
   app.cacheNames.add("family-chat-media-v3");
   app.cacheNames.add("unrelated");
 
   await app.emit("install", {});
+  expect(app.skipWaiting).not.toHaveBeenCalled();
   expect(app.precached.sort()).toEqual([
     "/apple-icon.png", "/icon.png", "/offline", "/ui-icons/location.png", "/ui-icons/voice.png",
   ]);
-  app.cacheNames.add("family-chat-runtime-v17");
+  app.cacheNames.add("family-chat-runtime-v18");
   await app.emit("activate", {});
   expect(app.cacheNames).toEqual(new Set([
-    "family-chat-precache-v17", "family-chat-runtime-v17", "family-chat-media-v3", "unrelated",
+    "family-chat-precache-v18", "family-chat-runtime-v18", "family-chat-media-v3", "unrelated",
   ]));
 });
 

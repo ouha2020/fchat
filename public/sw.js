@@ -1,5 +1,5 @@
-const PRECACHE = "family-chat-precache-v17";
-const RUNTIME = "family-chat-runtime-v17";
+const PRECACHE = "family-chat-precache-v18";
+const RUNTIME = "family-chat-runtime-v18";
 
 const PUSH_RECEIVED = "family-chat:push-received";
 const SCHEDULE_REMINDER_RECEIVED = "family-chat:schedule-reminder";
@@ -13,6 +13,8 @@ const PRECACHE_URLS = [
   "/ui-icons/voice.png",
 ];
 
+// Let updates wait until the last old tab closes. Immediately taking over
+// would mix versions and could trigger reload handlers in older clients.
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
@@ -23,8 +25,7 @@ self.addEventListener("install", (event) => {
             cache.add(new Request(url, { cache: "reload" })),
           ),
         ),
-      )
-      .then(() => self.skipWaiting()),
+      ),
   );
 });
 
@@ -246,13 +247,18 @@ function sleep(ms) {
 }
 
 async function cacheFirst(request) {
-  const cached = await caches.match(request);
+  // Next adds a content query to these two generated icons. Their
+  // unversioned forms are already in this worker's versioned precache.
+  const url = new URL(request.url);
+  const isIcon = url.pathname === "/icon.png" || url.pathname === "/apple-icon.png";
+  const key = isIcon ? url.pathname : request;
+  const cached = await caches.match(key);
   if (cached) return cached;
 
   const response = await fetch(request);
   if (response && response.ok) {
     const cache = await caches.open(RUNTIME);
-    cache.put(request, response.clone());
+    void cache.put(key, response.clone()).catch(() => undefined);
   }
   return response;
 }

@@ -65,6 +65,7 @@
 - [ ] P2：账号与家庭流程页面审计：`/`、`/verify-family-code`、`/create-family`、`/join`、`/login`、`/register`、`/forgot-password`、`/reset-password`。
 - [ ] P2：`/admin/system-health` 审计：保持运维清晰，summary 在 360px 不拥挤，但不要扩展为大面积企业 dashboard。
 - [x] P3：移除未接入的心情树原型、旧日程悬浮按钮样式和 9 张闲置图标，同步清理离线预缓存。
+- [x] P3 移除未接入的底部导航和卡片组件，清理闲置样式、旧客户端封装及不再使用的三语文案。
 - [ ] P3：`/offline`、`/image-preview` 审计：完善边界状态、图片预览顶部按钮换行和视觉一致性。
 
 ## Phase 5 — A11y 任务

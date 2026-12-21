@@ -1,6 +1,6 @@
 "use client";
 
-// Notification helpers: in-app sound (Web Audio), vibration, browser notification.
+// Notification helpers: in-app sound (Web Audio) and vibration.
 // All entry points are no-ops in unsupported environments.
 
 let audioCtx: AudioContext | null = null;
@@ -114,49 +114,6 @@ export function vibrate(pattern: number | number[]): void {
   if (!v) return;
   try {
     v.call(navigator, pattern);
-  } catch {
-    // ignore
-  }
-}
-
-export type NotificationPerm = "default" | "granted" | "denied" | "unsupported";
-
-export function getNotificationPermission(): NotificationPerm {
-  if (typeof Notification === "undefined") return "unsupported";
-  return Notification.permission as NotificationPerm;
-}
-
-export async function requestNotificationPermission(): Promise<NotificationPerm> {
-  if (typeof Notification === "undefined") return "unsupported";
-  if (Notification.permission === "granted") return "granted";
-  if (Notification.permission === "denied") return "denied";
-  try {
-    const perm = await Notification.requestPermission();
-    return perm as NotificationPerm;
-  } catch {
-    return "denied";
-  }
-}
-
-export function showBrowserNotification(title: string, body: string): void {
-  if (typeof Notification === "undefined") return;
-  if (Notification.permission !== "granted") return;
-  // Only fire when the tab isn't visible — the in-app sound covers the
-  // foreground case.
-  if (typeof document !== "undefined" && !document.hidden) return;
-  try {
-    const n = new Notification(title, {
-      body,
-      tag: "family-chat",
-    });
-    n.onclick = () => {
-      try {
-        window.focus();
-      } catch {
-        // ignore
-      }
-      n.close();
-    };
   } catch {
     // ignore
   }

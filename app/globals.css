@@ -47,7 +47,6 @@ body {
   transform: translateY(1px) scale(0.985);
 }
 
-.native-icon-button { box-shadow: none; }
 .native-input-bar {
   background: #ffffff;
   box-shadow: 0 -4px 18px rgba(42, 48, 37, 0.04);
@@ -113,14 +112,6 @@ body {
 
 .label {
   @apply mb-1.5 block break-words text-sm font-medium text-slate-700;
-}
-
-.card {
-  @apply rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-100;
-}
-
-.card-compact {
-  @apply p-4;
 }
 
 .app-page {
@@ -540,47 +531,6 @@ body {
   @apply rounded-[18px] bg-white p-4 sm:p-5;
 }
 
-.action-card {
-  @apply min-w-0 rounded-2xl bg-white p-4 text-left shadow-sm ring-1 ring-slate-100 transition hover:bg-white/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-200 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60;
-}
-
-.icon-action {
-  @apply inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white text-slate-700 shadow-sm ring-1 ring-slate-200 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-200;
-}
-
-.bottom-tab-bar {
-  @apply fixed inset-x-0 bottom-0 z-40 mx-auto w-full max-w-3xl border-t border-slate-200/80 bg-white/95 px-3 pt-2 shadow-[0_-12px_28px_rgba(15,23,42,0.08)] backdrop-blur-xl;
-  padding-bottom: max(env(safe-area-inset-bottom), 0.5rem);
-}
-
-.bottom-tab-list {
-  @apply grid grid-cols-4 gap-1;
-}
-
-.bottom-tab-item {
-  @apply flex min-h-12 min-w-0 touch-manipulation flex-col items-center justify-center gap-1 rounded-2xl px-2 py-1.5 text-xs font-semibold leading-4 text-slate-500 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-200;
-}
-
-.bottom-tab-item-active {
-  @apply bg-brand-50 text-brand-700;
-}
-
-.bottom-tab-icon-wrap {
-  @apply relative flex h-6 w-6 items-center justify-center;
-}
-
-.bottom-tab-icon {
-  @apply h-6 w-6 object-contain;
-}
-
-.bottom-tab-label {
-  @apply max-w-full truncate;
-}
-
-.bottom-tab-badge {
-  @apply absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white;
-}
-
 .meta-chip {
   @apply inline-flex min-h-6 max-w-full items-center rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600;
 }
@@ -593,20 +543,12 @@ body {
   @apply bg-slate-100 text-slate-600 ring-slate-200;
 }
 
-.tone-chip-info {
-  @apply bg-sky-50 text-sky-700 ring-sky-100;
-}
-
 .tone-chip-success {
   @apply bg-emerald-50 text-emerald-700 ring-emerald-100;
 }
 
 .tone-chip-warning {
   @apply bg-amber-50 text-amber-700 ring-amber-100;
-}
-
-.tone-chip-danger {
-  @apply bg-rose-50 text-rose-700 ring-rose-100;
 }
 
 .tone-chip-private {
@@ -621,24 +563,8 @@ body {
   @apply bg-slate-100 text-slate-600 ring-slate-200;
 }
 
-.status-badge-info {
-  @apply bg-sky-50 text-sky-700 ring-sky-100;
-}
-
 .status-badge-success {
   @apply bg-emerald-50 text-emerald-700 ring-emerald-100;
-}
-
-.status-badge-warning {
-  @apply bg-amber-50 text-amber-700 ring-amber-100;
-}
-
-.status-badge-danger {
-  @apply bg-rose-50 text-rose-700 ring-rose-100;
-}
-
-.status-badge-private {
-  @apply bg-violet-50 text-violet-700 ring-violet-100;
 }
 
 .empty-state {

@@ -7,13 +7,6 @@ let configured = false;
 
 export const WEB_PUSH_DELIVERY_OPTIONS = deliveryOptions satisfies RequestOptions;
 
-export interface PushPayload {
-  title: string;
-  body: string;
-  url: string;
-  tag?: string;
-}
-
 export interface StoredPushSubscription {
   endpoint: string;
   p256dh: string;

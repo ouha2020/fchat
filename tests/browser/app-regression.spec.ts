@@ -1,4 +1,4 @@
-import { test, expect, itemA, itemB, avatarRef, testPng, session, otherMemberId } from "./fixtures";
+import { test, expect, itemA, avatarRef, testPng, session, otherMemberId } from "./fixtures";
 import type { Page } from "@playwright/test";
 
 const scheduleUrl = "/schedule?view=day&date=2026-10-05";

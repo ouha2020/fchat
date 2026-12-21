@@ -6,7 +6,6 @@ import { rejectMismatchedOrigin } from "@/lib/apiSecurity";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import type { AdminPermission, AdminRole, AdminSession } from "@/lib/admin/permissions";
 
-const COOLDOWN_MS = 10_000;
 const MAX_REASON_LENGTH = 500;
 
 export class AdminRequestError extends Error {
@@ -146,22 +145,6 @@ export function adminErrorResponse(error: unknown): NextResponse {
   return NextResponse.json({ error: "admin_request_failed" }, { status: 500 });
 }
 
-export async function readAdminJson<T>(request: Request): Promise<T> {
-  const contentType = request.headers.get("content-type") ?? "";
-  if (!contentType.toLowerCase().includes("application/json")) {
-    throw new AdminRequestError("invalid_content_type", 415);
-  }
-  const raw = await request.text();
-  if (new TextEncoder().encode(raw).byteLength > 32 * 1024) {
-    throw new AdminRequestError("request_too_large", 413);
-  }
-  try {
-    return JSON.parse(raw) as T;
-  } catch {
-    throw new AdminRequestError("invalid_json", 400);
-  }
-}
-
 export function requireReason(value: unknown): string {
   const reason = String(value ?? "").trim();
   if (!reason) throw new AdminRequestError("reason_required", 400);
@@ -169,40 +152,6 @@ export function requireReason(value: unknown): string {
     throw new AdminRequestError("reason_too_long", 400);
   }
   return reason;
-}
-
-export async function enforceAdminCooldown(
-  admin: Pick<AdminContext, "id">,
-  action: string,
-  targetId: string,
-  windowMs = COOLDOWN_MS,
-): Promise<void> {
-  const since = new Date(Date.now() - windowMs).toISOString();
-  const { data, error } = await getSupabaseAdmin()
-    .from("admin_audit_logs")
-    .select("id")
-    .eq("admin_id", admin.id)
-    .eq("action", action)
-    .eq("target_id", targetId)
-    .gte("created_at", since)
-    .limit(1);
-  if (error) throw error;
-  if ((data ?? []).length > 0) {
-    throw new AdminRequestError("cooldown_active", 429);
-  }
-}
-
-export async function auditAdminAction(
-  request: Request,
-  admin: Pick<AdminContext, "id" | "email" | "role">,
-  input: AuditInput,
-): Promise<void> {
-  await insertAuditLog(request, {
-    adminId: admin.id,
-    adminEmail: admin.email,
-    adminRole: admin.role,
-    ...input,
-  });
 }
 
 export async function auditSecurityEvent(
@@ -218,24 +167,6 @@ export async function auditSecurityEvent(
   } catch {
     console.warn("[admin audit] audit_failed");
   }
-}
-
-export async function auditOwnerAction(
-  request: Request,
-  input: AuditInput & { ownerUserId: string; ownerEmail?: string | null },
-): Promise<void> {
-  await insertAuditLog(request, {
-    adminId: null,
-    adminEmail: input.ownerEmail ?? null,
-    adminRole: "family_owner",
-    action: input.action,
-    targetType: input.targetType,
-    targetId: input.targetId,
-    familyId: input.familyId,
-    beforeSnapshot: input.beforeSnapshot,
-    afterSnapshot: input.afterSnapshot,
-    reason: input.reason,
-  });
 }
 
 export function isBreakGlassAuthorized(request: Request): boolean {

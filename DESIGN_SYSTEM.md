@@ -93,12 +93,12 @@
 - `btn-danger`：危险动作。
 - `field`：输入控件。
 - `label`：表单标签。
-- `card`、`section-card`、`action-card`：卡片与动作项。
+- `section-card` 用于内容分区，`empty-state` 用于空状态。
 - `app-page`、`app-page-narrow`：页面容器。
 - `app-header`、`app-header-stack`：页面头部。
 - `back-link`：返回入口。
 - `page-title`、`page-subtitle`：页面标题与说明。
-- `icon-action`：图标动作按钮。
+- `tool-icon-button` 用于工具栏图标按钮。
 - `meta-chip`：轻量元信息。
 - `status-note`、`error-note`、`success-note`：状态提示。
 
@@ -142,8 +142,8 @@
 - `warning-note`：需要注意的恢复、兼容、环境或风险提示，使用 `amber`。
 - `success-note`：成功完成、已发送、已保存等结果，使用 `emerald`。
 - `error-note`：错误、失败、危险或权限拒绝，使用 `rose`，必要时配合 `role="alert"`。
-- `tone-chip` + `tone-chip-muted/info/success/warning/danger/private`：用于分类或属性标签，例如角色、类型、隐私、提醒属性。它不能承载未被服务器确认的操作结果。
-- `status-badge` + `status-badge-muted/info/success/warning/danger/private`：用于短状态结果，例如 enabled/disabled、active/inactive、ok/warn/error。状态必须有可读文字，不能只显示色点。
+- `tone-chip` 可搭配 `tone-chip-muted`、`tone-chip-success`、`tone-chip-warning` 或 `tone-chip-private` 展示类型、隐私和提醒属性。角色标签沿用 `RoleBadge` 的角色配色。
+- `status-badge` 搭配 `status-badge-success` 或 `status-badge-muted` 展示已确认的成员状态。状态必须有可读文字。
 - note 文案可以换行；chip/badge 文案必须短，长成员名、长错误、长设备指纹应使用 note 或行内文本，不塞进 pill。
 
 ### settings 行语义
@@ -156,7 +156,7 @@
 
 ## 共享组件采用规则
 
-- `components/ui/Button.tsx`、`TextField.tsx`、`Card.tsx`、`BottomTabBar.tsx` 是共享组件基础能力，不代表所有页面已完成迁移。
+- 通用按钮和输入框优先复用 `components/ui/Button.tsx` 和 `components/ui/TextField.tsx`。
 - 新页面或低风险页面可优先使用共享组件；高风险路径必须逐个迁移并验证。
 - 不要为了“统一”在同一轮大规模替换页面内 Tailwind class；先选一个页面或一个组件面。
 - 共享组件不得隐藏业务权限判断；权限、可见性、成员身份、Push、Realtime 和 Storage 边界仍由服务/RPC/API 保证。
@@ -206,15 +206,13 @@
 - `btn`、`btn-sm`、`btn-md`、`btn-lg`、`btn-icon`、`btn-primary`、`btn-secondary`、`btn-ghost`、`btn-danger`：继续作为按钮基础语义，新增通用按钮优先经由 `components/ui/Button.tsx` 使用。
 - `field`、`field-error`、`field-hint`、`field-error-text`、`label`：继续作为表单控件基础语义，新增普通输入优先经由 `components/ui/TextField.tsx` 使用。
 - `app-page`、`app-page-narrow`、`app-header`、`app-header-stack`、`back-link`、`page-title`、`page-subtitle`：继续作为页面壳、页面头部和标题语义。
-- `section-card`、`action-card`、`empty-state`：继续作为低风险展示面和动作项语义，但不要把整页改成卡片堆叠。
+- `section-card`、`empty-state` 用于内容分区和空状态，避免整页堆叠卡片。
 - `status-note`、`error-note`、`success-note`：继续作为中性、错误、成功提示；长文本必须可换行。
 - `no-scrollbar`、`native-scroll`：继续作为低层滚动辅助类，不能承载业务状态含义。
-- `bottom-tab-*`：继续作为 `BottomTabBar` 组件内部语义，不作为页面任意导航样式复用。
 
 ### narrow scope
 
 - `native-press`：仅作为低层按压反馈辅助，不作为公开设计系统角色名扩散。
-- `native-icon-button`：仅用于现有聊天或工具型图标按钮过渡；后续应收敛到角色化命名。
 - `native-input-bar`：仅用于现有聊天输入栏或同类底部输入壳过渡，不扩展到普通表单。
 - `chat-paper-bg`：仅用于聊天路由背景，不作为全站页面背景。
 - `important-message-highlight`、`important-message-focus`：仅用于聊天重要消息高亮和定位反馈。
@@ -232,14 +230,13 @@
 - `surface-soft`、`surface-card`、`surface-muted`：候选用于重复的白色/浅灰信息面，避免每页手写相同 `rounded-* bg-* ring-*`。
 - `info-note`、`warning-note`、`tone-chip-*`、`status-badge-*`：基础语义已加入 `app/globals.css`；后续只做低风险逐处采用，不批量替换聊天或日程高风险路径。
 - `settings-row-*`、`settings-family-code-*`、`settings-action-grid`：仅作为 `/settings` 页面行布局和短按钮组语义，防止长值撑破移动端；不作为全站表单布局方案。
-- `icon-action-*`、`pill-action-*`：候选统一轻量图标动作和小胶囊动作，但应先从低风险组件或局部常量开始。
+- `pill-action-*` 可先在低风险组件中试用，统一小胶囊按钮的样式。
 - `safe-bottom-*`、`avatar-token-*`：候选降低底部安全区和头像尺寸/色调漂移，涉及聊天或日程时必须逐个回归。
 - `chat-icon-button`、`chat-mode-bar`：候选仅在聊天层级审计通过后处理，不先全局替换。
 
 ### deprecation plan
 
-- `card`、`card-compact`：语义过泛；冻结新增直接使用，优先选择 `section-card`、`action-card`、`empty-state` 或 `components/ui/Card.tsx` 的明确 variant。
-- `native-icon-button`、`native-input-bar`：保留兼容别名，后续用 `chat-icon-button`、`tool-icon-button`、`chat-input-shell` 等角色化名称逐步替换。
+- `native-input-bar` 保留给聊天输入栏，后续可逐步迁移到 `chat-input-shell`。
 - `meta-chip`：保留为中性元信息 chip；不要直接改色或扩展 ring，后续由 tone chip 家族承接状态表达。
 - 后续动效任务需审查 `native-press`、重要消息高亮、toast/dialog 和 `audio-wave` 对减弱动态效果的支持。
 

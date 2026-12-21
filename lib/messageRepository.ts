@@ -1,6 +1,5 @@
 "use client";
 
-import type { LocalSession } from "@/lib/authLocal";
 import { clearMessageCacheForSession } from "@/lib/messageCache";
 import {
   forceRefreshMessages,
@@ -42,7 +41,3 @@ export {
   uploadChatAudio,
   uploadChatImage,
 };
-
-export function clearMessageCacheSilently(session: LocalSession): void {
-  clearMessageCacheForSession(session).catch(() => undefined);
-}

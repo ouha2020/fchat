@@ -49,13 +49,6 @@ const CANCEL_RE =
   /(取消|删除|刪除|キャンセル|取り消|やめ|cancel|delete)/i;
 const MAX_BATCH_OCCURRENCES = 31;
 
-export function parseAssistantIntent(
-  rawText: string,
-  context: ParseContext,
-): ParsedAssistantIntent | null {
-  return parseAssistantIntents(rawText, context)[0] ?? null;
-}
-
 // Returns one or more intents. A message naming several calendar dates
 // (e.g. "13，17号提醒英语课") yields one create draft per date.
 export function parseAssistantIntents(
@@ -263,10 +256,6 @@ function calendarDayToDate(
     if (date.getDate() !== md.day) return null;
   }
   return date;
-}
-
-export function isAssistantSystemPayload(payload: Record<string, unknown> | null): boolean {
-  return payload?.actor_type === "assistant";
 }
 
 export function isAssistantCreateDraft(

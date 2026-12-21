@@ -28,10 +28,3 @@ export interface AdminSession {
   role: AdminRole;
   permissions: AdminPermission[];
 }
-
-export function hasAdminPermission(
-  permissions: readonly string[],
-  permission: AdminPermission,
-): boolean {
-  return permissions.includes(permission);
-}

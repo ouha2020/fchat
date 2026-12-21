@@ -3,6 +3,7 @@
 import { clearMessageCacheForSession } from "@/lib/messageCache";
 import {
   forceRefreshMessages,
+  hasCompletedTabFullSync,
   loadCachedMessagesForSession,
   mergeRealtimeMessage,
   mergeRealtimeMessages,
@@ -29,6 +30,7 @@ export {
   getMessageById,
   getMessagesByIds,
   getUnreadCount,
+  hasCompletedTabFullSync,
   listMessagesBefore,
   loadCachedMessagesForSession,
   markMessagesDelivered,

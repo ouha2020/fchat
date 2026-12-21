@@ -36,10 +36,26 @@ export function loadSession(): LocalSession | null {
   }
 }
 
+export const SESSION_CHANGED_EVENT = "family-chat:session-changed";
+
+export function subscribeSessionChanges(listener: () => void): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  const onStorage = (event: StorageEvent) => {
+    if (!event.key || event.key === STORAGE_KEY) listener();
+  };
+  window.addEventListener(SESSION_CHANGED_EVENT, listener);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(SESSION_CHANGED_EVENT, listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
 export function saveSession(session: LocalSession): void {
   if (typeof window === "undefined") return;
   const previous = loadSession();
-  if (!messageIdentityMatches(previous, session)) invalidateMessageCacheContext(session);
+  const identityChanged = !messageIdentityMatches(previous, session);
+  if (identityChanged) invalidateMessageCacheContext(session);
   if (previous && (
     previous.family_id !== session.family_id ||
     previous.member_id !== session.member_id ||
@@ -49,6 +65,7 @@ export function saveSession(session: LocalSession): void {
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   writeCookie(MEMBER_ID_COOKIE, next.member_id);
   writeCookie(MEMBER_TOKEN_COOKIE, next.member_token);
+  if (identityChanged) window.dispatchEvent(new Event(SESSION_CHANGED_EVENT));
 }
 
 export function updateSession(patch: Partial<LocalSession>): LocalSession | null {
@@ -66,6 +83,7 @@ export function clearSession(): void {
   window.localStorage.removeItem(STORAGE_KEY);
   expireCookie(MEMBER_ID_COOKIE);
   expireCookie(MEMBER_TOKEN_COOKIE);
+  window.dispatchEvent(new Event(SESSION_CHANGED_EVENT));
 }
 
 function clearLocalMemberCaches(session: LocalSession): void {

@@ -36,6 +36,7 @@ describe("member media signing", () => {
     vi.stubGlobal("fetch", fetcher);
     const { resolveMediaUrl } = await import("@/lib/mediaClient");
     const old = resolveMediaUrl(session, ref);
+    await Promise.resolve();
     local.data.set(`family-chat:message-cache-version:${session.family_id}:${session.member_id}`, "new-tab-login");
     const current = await resolveMediaUrl(session, ref);
     expect(current).toBe("https://example.test/signed-image");
@@ -53,6 +54,7 @@ describe("member media signing", () => {
     const { resolveMediaUrl } = await import("@/lib/mediaClient");
     const { clearImageCacheForSession } = await import("@/lib/mediaCacheStore");
     const request = resolveMediaUrl(session, ref);
+    await Promise.resolve();
     await clearImageCacheForSession(session);
     finish(signed());
     await expect(request).resolves.toBeNull();
@@ -84,5 +86,46 @@ describe("member media signing", () => {
     await vi.advanceTimersByTimeAsync(4 * 60_000);
     await resolveMediaUrl(session, ref);
     expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it("coalesces concurrent distinct refs into one batch request", async () => {
+    const refA = "storage://chat-images/family/batch-a.jpg";
+    const refB = "storage://chat-images/family/batch-b.jpg";
+    const fetcher = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { items?: { ref: string }[] };
+      if (body.items) {
+        return Response.json({
+          results: [{ url: "https://example.test/a" }, { url: null }],
+        });
+      }
+      return signed();
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const { resolveMediaUrl } = await import("@/lib/mediaClient");
+    const [a, b] = await Promise.all([
+      resolveMediaUrl(session, refA),
+      resolveMediaUrl(session, refB),
+    ]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(a).toBe("https://example.test/a");
+    expect(b).toBeNull();
+  });
+
+  it("falls back to single-ref requests on legacy single-url replies", async () => {
+    const refA = "storage://chat-images/family/batch-a.jpg";
+    const refB = "storage://chat-images/family/batch-b.jpg";
+    const legacyFetcher = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { ref?: string };
+      return Response.json({ url: `https://example.test/${body.ref?.split("/").pop()}` });
+    });
+    vi.stubGlobal("fetch", legacyFetcher);
+    const { resolveMediaUrl } = await import("@/lib/mediaClient");
+    const [la, lb] = await Promise.all([
+      resolveMediaUrl(session, refA),
+      resolveMediaUrl(session, refB),
+    ]);
+    expect(la).toBe("https://example.test/batch-a.jpg");
+    expect(lb).toBe("https://example.test/batch-b.jpg");
+    expect(legacyFetcher).toHaveBeenCalledTimes(2);
   });
 });

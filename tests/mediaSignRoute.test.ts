@@ -92,4 +92,54 @@ describe("media signing server authorization", () => {
     const response = await request(b);
     expect(response.status).toBe(500); expect(await response.json()).toEqual({ error: "media_sign_failed" });
   });
+
+  it("batches valid album items with one credential check and one album lookup", async () => {
+    const ref1 = `storage://chat-images/family/${family}/album-1.png`;
+    const ref2 = `storage://chat-images/family/${family}/album-2.png`;
+    rows.album_items = [
+      { id: "1", family_id: family, image_ref: ref1 },
+      { id: "2", family_id: family, image_ref: ref2 },
+    ];
+    mocks.sign
+      .mockResolvedValueOnce({ data: { signedUrl: "https://media.test/1" }, error: null })
+      .mockResolvedValueOnce({ data: { signedUrl: "https://media.test/2" }, error: null });
+    const response = await request(a, { items: [{ ref: ref1 }, { ref: ref2 }] });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(await response.json()).toEqual({
+      results: [{ url: "https://media.test/1" }, { url: "https://media.test/2" }],
+      expiresIn: 300,
+    });
+    expect(mocks.validate).toHaveBeenCalledTimes(1);
+    expect(mocks.from).toHaveBeenCalledTimes(1);
+    expect(mocks.sign).toHaveBeenCalledTimes(2);
+  });
+
+  it("denies unauthorized whisper media inside a mixed batch without signing it", async () => {
+    const albumRef = `storage://chat-images/family/${family}/album-ok.png`;
+    rows.album_items = [{ id: "1", family_id: family, image_ref: albumRef }];
+    mocks.sign.mockResolvedValueOnce({ data: { signedUrl: "https://media.test/album-ok" }, error: null });
+    const response = await request(c, {
+      items: [{ ref: albumRef }, { ref, messageId }],
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      results: [{ url: "https://media.test/album-ok" }, { url: null }],
+      expiresIn: 300,
+    });
+    expect(mocks.sign).toHaveBeenCalledTimes(1);
+    expect(mocks.sign).toHaveBeenCalledWith(`family/${family}/album-ok.png`, 300);
+  });
+
+  it("rejects invalid members on batch signing before querying any table", async () => {
+    mocks.validate.mockResolvedValue(null);
+    const response = await POST(new Request("http://localhost:3101/api/media/sign", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://localhost:3101" },
+      body: JSON.stringify({ memberId: c, memberToken: "a".repeat(48), items: [{ ref }] }),
+    }));
+    expect(response.status).toBe(401);
+    expect(mocks.from).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+  });
 });

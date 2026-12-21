@@ -4,7 +4,7 @@ import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon } from "@heroicons/rea
 import Link from "next/link";
 import { pageOrigin } from "@/lib/pageOrigin";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import PageHeader from "@/components/ui/PageHeader";
 import { calendarLabel } from "@/lib/format";
@@ -142,29 +142,9 @@ function AlbumContent() {
   const [viewMode, setViewMode] = useState<AlbumViewMode>("timeline");
   const [activeMonthKey, setActiveMonthKey] = useState<string | null>(null);
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
-
-  const grid = useRef<HTMLDivElement>(null);
-  const [nearby, setNearby] = useState<Set<string> | null>(null);
-  const isNearby = (tile: string) => nearby?.has(tile) ?? (typeof IntersectionObserver === "undefined");
-
-  // The timeline and selected day use nested grids. A calendar cover and a
-  // thumbnail can represent the same photo but enter the viewport separately.
-  useEffect(() => {
-    const container = grid.current;
-    if (!container || typeof IntersectionObserver === "undefined") return;
-    const visible = new Set<string>();
-    const observer = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        const tile = entry.target.getAttribute("data-album-tile");
-        if (!tile) continue;
-        if (entry.isIntersecting) visible.add(tile);
-        else visible.delete(tile);
-      }
-      setNearby(new Set(visible));
-    }, { rootMargin: "180px 0px" });
-    container.querySelectorAll("[data-album-tile]").forEach(cell => observer.observe(cell));
-    return () => observer.disconnect();
-  }, [items, loading, loadError, viewMode, activeMonthKey, selectedDayKey]);
+  const handleOpenLightbox = useCallback((index: number) => {
+    setLightboxIndex(index);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -456,7 +436,7 @@ function AlbumContent() {
           </section>
         </div>
       ) : (
-        <div ref={grid} className="flex flex-col gap-5">
+        <div data-album-grid className="flex flex-col gap-5">
           {/* Two-mode switcher: Timeline vs Calendar */}
           <div
             role="group"
@@ -527,9 +507,8 @@ function AlbumContent() {
                           key={entry.item.id}
                           session={session}
                           item={entry.item}
-                          number={entry.index + 1}
-                          enabled={isNearby(String(entry.index + 1))}
-                          onOpen={() => setLightboxIndex(entry.index)}
+                          index={entry.index}
+                          onOpenIndex={handleOpenLightbox}
                         />
                       ))}
                     </div>
@@ -608,9 +587,8 @@ function AlbumContent() {
                         key={dayGroup.dayKey}
                         session={session}
                         dayGroup={dayGroup}
-                        enabled={isNearby("cover-" + dayGroup.dayKey)}
                         selected={selected}
-                        onSelect={() => setSelectedDayKey(dayGroup.dayKey)}
+                        onSelectDay={setSelectedDayKey}
                       />
                     );
                   })}
@@ -644,9 +622,8 @@ function AlbumContent() {
                         key={entry.item.id}
                         session={session}
                         item={entry.item}
-                        number={entry.index + 1}
-                        enabled={isNearby(String(entry.index + 1))}
-                        onOpen={() => setLightboxIndex(entry.index)}
+                        index={entry.index}
+                        onOpenIndex={handleOpenLightbox}
                       />
                     ))}
                   </div>
@@ -679,30 +656,84 @@ function AlbumContent() {
   );
 }
 
-function CalendarDayPhotoCell({
+type AlbumTilePool = {
+  callbacks: Map<Element, (visible: boolean) => void>;
+  observer: IntersectionObserver | null;
+};
+
+const albumTilePools = new Map<Element | null, AlbumTilePool>();
+
+function observeAlbumTile(element: Element, onVisible: (visible: boolean) => void): () => void {
+  if (typeof IntersectionObserver === "undefined") {
+    onVisible(true);
+    return () => undefined;
+  }
+  const container = element.closest("[data-album-grid]");
+  let pool = albumTilePools.get(container);
+  if (!pool) {
+    const callbacks = new Map<Element, (visible: boolean) => void>();
+    pool = {
+      callbacks,
+      observer: new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            callbacks.get(entry.target)?.(entry.isIntersecting);
+          }
+        },
+        { rootMargin: "180px 0px" },
+      ),
+    };
+    albumTilePools.set(container, pool);
+  }
+  const activePool = pool;
+  activePool.callbacks.set(element, onVisible);
+  activePool.observer?.observe(element);
+  return () => {
+    if (activePool.callbacks.get(element) !== onVisible) return;
+    activePool.callbacks.delete(element);
+    activePool.observer?.unobserve(element);
+    if (activePool.callbacks.size === 0) {
+      activePool.observer?.disconnect();
+      albumTilePools.delete(container);
+    }
+  };
+}
+
+function useAlbumTileVisible() {
+  const ref = useRef<HTMLButtonElement | null>(null);
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    return observeAlbumTile(el, setVisible);
+  }, []);
+  return { ref, visible };
+}
+
+const CalendarDayPhotoCell = memo(function CalendarDayPhotoCell({
   session,
   dayGroup,
-  enabled,
   selected,
-  onSelect,
+  onSelectDay,
 }: {
   session: LocalSession | null;
   dayGroup: DayGroup;
-  enabled: boolean;
   selected: boolean;
-  onSelect: () => void;
+  onSelectDay: (dayKey: string) => void;
 }) {
   const { language, t } = useLanguage();
   const [broken, setBroken] = useState(false);
+  const { ref, visible } = useAlbumTileVisible();
   const cover = dayGroup.entries[0]?.item;
-  const media = useCachedImage(session, cover?.image_ref ?? null, { enabled });
+  const media = useCachedImage(session, cover?.image_ref ?? null, { enabled: visible });
   const hasImage = Boolean(media.url) && !broken && media.status !== "error";
 
   return (
     <button
+      ref={ref}
       type="button"
       data-album-tile={"cover-" + dayGroup.dayKey}
-      onClick={onSelect}
+      onClick={() => onSelectDay(dayGroup.dayKey)}
       aria-pressed={selected}
       aria-label={t("albumCalendarDayAria", {
         date: calendarLabel(dayGroup.date, language, "fullDate"),
@@ -755,29 +786,30 @@ function CalendarDayPhotoCell({
       </span>
     </button>
   );
-}
+});
 
-function AlbumThumb({
+const AlbumThumb = memo(function AlbumThumb({
   session,
   item,
-  number,
-  enabled,
-  onOpen,
+  index,
+  onOpenIndex,
 }: {
   session: LocalSession | null;
   item: AlbumItem;
-  number: number;
-  enabled: boolean;
-  onOpen: () => void;
+  index: number;
+  onOpenIndex: (index: number) => void;
 }) {
   const { t, language } = useLanguage();
   const [broken, setBroken] = useState(false);
-  const media = useCachedImage(session, item.image_ref, { enabled });
+  const { ref, visible } = useAlbumTileVisible();
+  const media = useCachedImage(session, item.image_ref, { enabled: visible });
+  const number = index + 1;
   return (
     <button
+      ref={ref}
       type="button"
       data-album-tile={number}
-      onClick={onOpen}
+      onClick={() => onOpenIndex(index)}
       aria-label={t("albumPhoto", { number, date: calendarLabel(item.created_at, language, "fullDate") })}
       className="group relative aspect-square overflow-hidden rounded-xl bg-slate-200/70 ring-1 ring-inset ring-black/5 transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
     >
@@ -799,7 +831,7 @@ function AlbumThumb({
       )}
     </button>
   );
-}
+});
 
 function AlbumLightbox({
   session,

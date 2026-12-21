@@ -1,5 +1,22 @@
 # UI Iteration Latest
 
+## 2026-12-21 · 第十二批 · 启动去瀑布化、词典拆包与媒体通道优化
+
+- **audit / select**　Antigravity，`TASKS_UI.md` Phase 6。基于 `f180cb1` 本地基线（`perf:local -- 5`），定位并一次性落地五项高收益优化：`/`→`/chat` 重复 `validate_member` 与日/英双重冷启动、IndexedDB 串行等待、媒体 Cache 写入全表扫描及滚出 `180px` 闪灰重解码、140 KB 全量三语词典同步入包与聊天低频浮层未分割、跨路由重挂载提醒频道与 Presence 离线竞态，以及冷缓存媒体签名 `N+1`。
+- **implement**
+  - **阶段 1（启动与会话）**：`lib/authLocal.ts` 新增 `SESSION_CHANGED_EVENT` 与 `subscribeSessionChanges`；`lib/familyService.ts` 为 `safeRestoreSession` 增加 2500ms 同标签内存短窗口复用（绑定 `memberId:memberToken:deviceId`，仅缓存 `valid` 并在身份变更/退出时同步清空）；`lib/messageSync.ts` / `lib/messageRepository.ts` 新增 `hasCompletedTabFullSync`，冷启动保持全量对账、同标签热返回复用增量同步；`app/chat/page.tsx` 使用结构化 `loadErrorSource` 并将 `language`/`t` 移出启动依赖，并行预读 IndexedDB 但严格在 `validate_member` 返回有效后才提交渲染。
+  - **阶段 2（媒体缓存与相册）**：`lib/mediaCacheStore.ts` 引入内存元数据索引消除写入 `O(N)` 扫描并放开并发 `readCachedImageBlob`，增加 `onMediaCacheOwnerCleared` 同步通知；`lib/imageCache.ts` 新增 32 张上限会话隔离 `objectURL` LRU（`enabled=false` 时仍返回 `url: null` 卸载屏外 `<img>` 位图，回滑同步命中，清理时同步 `revokeObjectURL`）；`app/album/page.tsx` 改为容器级单例 `IntersectionObserver` 按格订阅并用 `memo` 包装 `AlbumThumb` 与 `CalendarDayPhotoCell`。
+  - **阶段 3（拆包减负）**：将 `lib/i18n.ts`（`139,845 B` → `48,522 B`）中的日语/英语词表拆至 `lib/locales/ja.ts`（`48,703 B`）与 `lib/locales/en.ts`（`40,035 B`），保留编译期 790 键 100% 对齐校验与 `translate()` 同步回退；`components/LanguageProvider.tsx` 改为异步加载并在同一提交批原子切换（带 `requestedRef` 防覆盖）；`app/chat/page.tsx` 对 `ChatSearch`、`EffectOverlay`、`KeeperRequestSheet` 使用 `next/dynamic`（`ssr: false`），`KeeperRequestSheet` 仅在打开时挂载。
+  - **阶段 4（常驻频道与 Presence）**：将 `ScheduleReminderNotifier` 移出 `MemberSessionBoundary` 的 `key={pathname}` 边界（保留在 `ToastProvider` 内），通过 `callbacksRef`、`subscribeSessionChanges` 与 `watchMessageContext` 跨路由常驻单频道；`AppPresenceTracker` 改为常驻监听 + `pageRef` + `syncHeartbeatRef`，非聊天页切换不再发送 `active: false`，并移除根级 unmount `handleHide()` 以消除 StrictMode 假离线信标。
+  - **阶段 5（批量媒体签名）**：`app/api/media/sign/route.ts` 在保留单条契约不变前提下新增向后兼容 `items` 批量接口（上限 20 条、单次鉴权、批量查 `album_items`、逐项独立校验权限且越权项返回 `{ url: null }` 不调用 `createSignedUrl`）；`lib/mediaClient.ts` 同微任务自动合并并保留 1 条直发与旧桩 `{ url }` 回退兼容。
+- **实测（`perf:local -- 5`，390×844 / DPR 2 / 4× CPU 减速，Chrome `158.0.8127.36`，前后均 20/20 样本 0 失败）**
+  - `guest`：FCP `684 → 648 ms`（-5.3%），LCP `740 → 688 ms`（-7.0%），readyMs `1449 → 1270 ms`（-12.4%），firstBytes `256,557 → 233,826 B`（-8.9%），jsBytes `199,322 → 176,616 B`（-11.4%），longest `514 → 389 ms`（-24.3%）。
+  - `member`：FCP/LCP `460 → 452 ms`（-1.7%），readyMs `3157 → 2946 ms`（-6.7%），firstBytes `256,557 → 233,826 B`（-8.9%），jsBytes `199,322 → 176,616 B`（-11.4%），longest `529 → 450 ms`（-14.9%），requests `11 → 9`（-18.2%），resources `68 → 66`，`initialReads` `[2,1,1,1,1] → [1,1,1,1,1]`。
+  - `chat`：FCP/LCP `440 → 380 ms`（-13.6%），readyMs `2760 → 2403 ms`（-12.9%），firstBytes `375,678 → 353,057 B`（-6.0%），jsBytes `352,156 → 329,557 B`（-6.4%），longest `542 → 465 ms`（-14.2%）。
+  - `calendar`：FCP/LCP `440 → 324 ms`（-26.4%），readyMs `2107 → 1852 ms`（-12.1%），firstBytes `342,637 → 320,946 B`（-6.3%），jsBytes `320,281 → 298,611 B`（-6.8%），longest `407 → 350 ms`（-14.0%）。
+- **validate / review**　`npm run lint`（0 错误 0 警告）、`npm run typecheck`（清理旧 `.next/types/app/mood-tree` 后通过）、`npm run test`（39 文件 / 279 项通过，含新增批量签名授权与微任务合并/回退测试）、全量 Playwright 21 个文件（去重 209 项通过，含日文冷启动单次校验与跨路由常驻频道/无假离线 Presence 回归）、`npm run build`（37/37 静态页）及 `git diff --check` 全部通过。未改数据库、RPC、`AGENTS.md`、`package.json`、`package-lock.json`、Push payload 或 Service Worker。
+- **风险与后续**　本地基准基于合成数据且禁用 SW，真实弱网、`ja`/`en` 分包网络 RTT、真机内存/滚动与批量签名在生产环境的 DB 耗时仍待实网复核。回滚时可按阶段独立撤销对应分支改动（注意 `lib/i18n.ts` 与 `lib/locales/*`、`components/LanguageProvider.tsx` 需成组回退；`app/api/media/sign/route.ts` 保持单条向后兼容可独立回退）。
+
 ## 2026-12-21 · 第十一批 · 回归与测量
 
 - **audit / select**　Codex，TASKS_UI.md 长历史复核。第七批的搜索耗时出现回退，切换时实测页头高度变量会传递给消息子树。

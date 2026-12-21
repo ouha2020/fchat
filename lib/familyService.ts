@@ -2,7 +2,7 @@
 
 import { getSupabase } from "./supabaseClient";
 import type { FamilyRole } from "@/types/family";
-import { getOrCreateDeviceId, type LocalSession } from "./authLocal";
+import { getOrCreateDeviceId, loadSession, subscribeSessionChanges, type LocalSession } from "./authLocal";
 import { familyCodeSchema, nicknameSchema, roleSchema } from "@/lib/validation";
 import { withTimeout } from "@/lib/timeout";
 
@@ -112,16 +112,78 @@ export async function validateMember(
   };
 }
 
+const RESTORE_TTL_MS = 2_500;
+let recentRestore: { key: string; expiresAt: number; promise: Promise<RestoreSessionResult> } | null = null;
+let sessionListenerRegistered = false;
+
+export function clearRecentRestoreSession(): void {
+  recentRestore = null;
+}
+
+function ensureSessionChangeListener(): void {
+  if (sessionListenerRegistered || typeof window === "undefined") return;
+  sessionListenerRegistered = true;
+  subscribeSessionChanges(clearRecentRestoreSession);
+}
+
 export async function safeRestoreSession(
   memberId: string,
   memberToken: string,
 ): Promise<RestoreSessionResult> {
-  try {
-    const session = await validateMember(memberId, memberToken);
-    return session ? { status: "valid", session } : { status: "expired" };
-  } catch (error) {
-    return { status: "recoverable_error", error };
+  ensureSessionChangeListener();
+  const current = loadSession();
+  const matchesStored = Boolean(
+    current && current.member_id === memberId && current.member_token === memberToken,
+  );
+  if (!matchesStored) {
+    clearRecentRestoreSession();
+    try {
+      const session = await validateMember(memberId, memberToken);
+      return session ? { status: "valid", session } : { status: "expired" };
+    } catch (error) {
+      return { status: "recoverable_error", error };
+    }
   }
+
+  const key = `${memberId}:${memberToken}:${getOrCreateDeviceId()}`;
+  const now = Date.now();
+  if (recentRestore && recentRestore.key === key && recentRestore.expiresAt > now) {
+    return recentRestore.promise;
+  }
+
+  const entry: { key: string; expiresAt: number; promise: Promise<RestoreSessionResult> } = {
+    key,
+    expiresAt: now + RESTORE_TTL_MS,
+    promise: Promise.resolve({ status: "expired" }),
+  };
+
+  entry.promise = (async (): Promise<RestoreSessionResult> => {
+    try {
+      const session = await validateMember(memberId, memberToken);
+      if (!session) {
+        if (recentRestore === entry) clearRecentRestoreSession();
+        return { status: "expired" };
+      }
+      const latest = loadSession();
+      if (
+        recentRestore === entry &&
+        latest &&
+        latest.member_id === memberId &&
+        latest.member_token === memberToken
+      ) {
+        entry.expiresAt = Date.now() + RESTORE_TTL_MS;
+      } else if (recentRestore === entry) {
+        clearRecentRestoreSession();
+      }
+      return { status: "valid", session };
+    } catch (error) {
+      if (recentRestore === entry) clearRecentRestoreSession();
+      return { status: "recoverable_error", error };
+    }
+  })();
+
+  recentRestore = entry;
+  return entry.promise;
 }
 
 export async function fetchFamilySettings(session: LocalSession) {

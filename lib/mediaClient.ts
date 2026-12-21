@@ -25,12 +25,36 @@ interface ResolveMediaOptions {
 
 interface SignResponse {
   url?: string;
+  results?: Array<{ url?: string | null }>;
   error?: string;
+}
+
+interface PendingSignItem {
+  cacheKey: string;
+  session: LocalSession;
+  generation: ReturnType<typeof mediaCacheGeneration>;
+  ref: string;
+  messageId: string | null;
+  contextEventId: string | null;
+  controller: AbortController;
+  promise: Promise<string | null>;
+  resolve: (url: string | null) => void;
+  reject: (err: unknown) => void;
+}
+
+interface QueuedBatch {
+  session: LocalSession;
+  generation: ReturnType<typeof mediaCacheGeneration>;
+  items: PendingSignItem[];
 }
 
 const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
 const pendingSignedUrls = new Map<string, { promise: Promise<string | null>; controller: AbortController }>();
+const microtaskBatches = new Map<string, QueuedBatch>();
+let batchFlushScheduled = false;
+let batchSignSupported = true;
 const MAX_SIGNED_URL_CACHE_ENTRIES = 256;
+const MAX_SIGN_BATCH_SIZE = 20;
 const SIGNED_URL_TTL_MS = 4 * 60 * 1000;
 const SIGNED_URL_RETRY_MS = 15 * 1000;
 const SIGNED_URL_MAX_RETRIES = 3;
@@ -47,6 +71,203 @@ export function clearSignedMediaCacheForSession(session: LocalSession): void {
       pendingSignedUrls.delete(key);
     }
   }
+  for (const [batchKey, batch] of microtaskBatches) {
+    if (batchKey.startsWith(prefix) && !batchKey.startsWith(currentPrefix)) {
+      for (const item of batch.items) {
+        item.controller.abort();
+        item.resolve(null);
+      }
+      microtaskBatches.delete(batchKey);
+    }
+  }
+}
+
+function storeSignedUrl(cacheKey: string, url: string): string | null {
+  const signedUrl = safeHttpUrl(url);
+  if (!signedUrl) return null;
+  signedUrlCache.delete(cacheKey);
+  signedUrlCache.set(cacheKey, {
+    url: signedUrl,
+    expiresAt: Date.now() + SIGNED_URL_TTL_MS,
+  });
+  while (signedUrlCache.size > MAX_SIGNED_URL_CACHE_ENTRIES) {
+    const oldestKey = signedUrlCache.keys().next().value as string;
+    signedUrlCache.delete(oldestKey);
+  }
+  return signedUrl;
+}
+
+function finishPendingEntry(item: PendingSignItem): void {
+  if (pendingSignedUrls.get(item.cacheKey)?.controller === item.controller) {
+    pendingSignedUrls.delete(item.cacheKey);
+  }
+}
+
+async function dispatchSingleSign(item: PendingSignItem): Promise<void> {
+  if (item.controller.signal.aborted || !isMediaCacheGenerationCurrent(item.session, item.generation)) {
+    finishPendingEntry(item);
+    item.resolve(null);
+    return;
+  }
+  const timeout = setTimeout(() => item.controller.abort(), 30_000);
+  try {
+    const res = await fetch("/api/media/sign", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        memberId: item.session.member_id,
+        memberToken: item.session.member_token,
+        ref: item.ref,
+        messageId: item.messageId,
+        contextEventId: item.contextEventId,
+      }),
+      signal: item.controller.signal,
+    });
+    const payload = (await res.json().catch(() => null)) as SignResponse | null;
+    if (!isMediaCacheGenerationCurrent(item.session, item.generation)) {
+      item.resolve(null);
+      return;
+    }
+    // Access failures are permanent. Only network/server failures should retry.
+    if (res.status >= 500) {
+      item.reject(new Error(`media sign failed: ${res.status}`));
+      return;
+    }
+    if (!res.ok || !payload?.url) {
+      item.resolve(null);
+      return;
+    }
+    item.resolve(storeSignedUrl(item.cacheKey, payload.url));
+  } catch (err) {
+    if (!isMediaCacheGenerationCurrent(item.session, item.generation)) {
+      item.resolve(null);
+    } else {
+      item.reject(err);
+    }
+  } finally {
+    clearTimeout(timeout);
+    finishPendingEntry(item);
+  }
+}
+
+async function dispatchBatchSign(
+  session: LocalSession,
+  generation: ReturnType<typeof mediaCacheGeneration>,
+  rawItems: PendingSignItem[],
+): Promise<void> {
+  const active: PendingSignItem[] = [];
+  for (const item of rawItems) {
+    if (item.controller.signal.aborted || !isMediaCacheGenerationCurrent(session, generation)) {
+      finishPendingEntry(item);
+      item.resolve(null);
+    } else {
+      active.push(item);
+    }
+  }
+  if (active.length === 0) return;
+  if (active.length === 1 || !batchSignSupported) {
+    await Promise.all(active.map((item) => dispatchSingleSign(item)));
+    return;
+  }
+
+  const batchController = new AbortController();
+  const onItemAbort = () => {
+    if (active.every((item) => item.controller.signal.aborted)) {
+      batchController.abort();
+    }
+  };
+  for (const item of active) {
+    item.controller.signal.addEventListener("abort", onItemAbort, { once: true });
+  }
+  const timeout = setTimeout(() => {
+    for (const item of active) item.controller.abort();
+    batchController.abort();
+  }, 30_000);
+
+  let fallbackItems: PendingSignItem[] | null = null;
+  try {
+    const first = active[0];
+    const res = await fetch("/api/media/sign", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        memberId: session.member_id,
+        memberToken: session.member_token,
+        ref: first.ref,
+        messageId: first.messageId,
+        contextEventId: first.contextEventId,
+        items: active.map((item) => ({
+          ref: item.ref,
+          messageId: item.messageId,
+          contextEventId: item.contextEventId,
+        })),
+      }),
+      signal: batchController.signal,
+    });
+    const payload = (await res.json().catch(() => null)) as SignResponse | null;
+    if (!isMediaCacheGenerationCurrent(session, generation)) {
+      for (const item of active) item.resolve(null);
+      return;
+    }
+    if (res.status >= 500) {
+      const error = new Error(`media sign failed: ${res.status}`);
+      for (const item of active) item.reject(error);
+      return;
+    }
+    if (!res.ok) {
+      for (const item of active) item.resolve(null);
+      return;
+    }
+    if (Array.isArray(payload?.results)) {
+      active.forEach((item, index) => {
+        const url = payload.results?.[index]?.url;
+        item.resolve(typeof url === "string" ? storeSignedUrl(item.cacheKey, url) : null);
+      });
+    } else if (payload?.url) {
+      // Compatibility fallback for single-ref stubs returning legacy { url }.
+      batchSignSupported = false;
+      first.resolve(storeSignedUrl(first.cacheKey, payload.url));
+      finishPendingEntry(first);
+      fallbackItems = active.slice(1);
+    } else {
+      for (const item of active) item.resolve(null);
+    }
+  } catch (err) {
+    if (!isMediaCacheGenerationCurrent(session, generation)) {
+      for (const item of active) item.resolve(null);
+    } else {
+      for (const item of active) item.reject(err);
+    }
+  } finally {
+    clearTimeout(timeout);
+    for (const item of active) {
+      item.controller.signal.removeEventListener("abort", onItemAbort);
+      if (!fallbackItems?.includes(item)) finishPendingEntry(item);
+    }
+  }
+
+  if (fallbackItems && fallbackItems.length > 0) {
+    await Promise.all(fallbackItems.map((item) => dispatchSingleSign(item)));
+  }
+}
+
+function scheduleBatchFlush(): void {
+  if (batchFlushScheduled) return;
+  batchFlushScheduled = true;
+  queueMicrotask(() => {
+    batchFlushScheduled = false;
+    const batches = [...microtaskBatches.values()];
+    microtaskBatches.clear();
+    for (const batch of batches) {
+      for (let i = 0; i < batch.items.length; i += MAX_SIGN_BATCH_SIZE) {
+        void dispatchBatchSign(
+          batch.session,
+          batch.generation,
+          batch.items.slice(i, i + MAX_SIGN_BATCH_SIZE),
+        );
+      }
+    }
+  });
 }
 
 export async function resolveMediaUrl(
@@ -64,9 +285,9 @@ export async function resolveMediaUrl(
 
   const generation = mediaCacheGeneration(session);
   if (!isMediaCacheGenerationCurrent(session, generation)) return null;
+  const ownerPrefix = `${mediaCacheOwner(session)}|${mediaCacheGenerationKey(generation)}`;
   const cacheKey = [
-    mediaCacheOwner(session),
-    mediaCacheGenerationKey(generation),
+    ownerPrefix,
     options.messageId ?? "",
     options.contextEventId ?? "",
     trimmed,
@@ -84,44 +305,33 @@ export async function resolveMediaUrl(
   if (pending) return pending.promise;
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30_000);
-  const promise = (async () => {
-    const res = await fetch("/api/media/sign", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        memberId: session.member_id,
-        memberToken: session.member_token,
-        ref: trimmed,
-        messageId: options.messageId ?? null,
-        contextEventId: options.contextEventId ?? null,
-      }),
-      signal: controller.signal,
-    });
-    const payload = (await res.json().catch(() => null)) as SignResponse | null;
-    if (!isMediaCacheGenerationCurrent(session, generation)) return null;
-    // Access failures are permanent. Only network/server failures should retry.
-    if (res.status >= 500) throw new Error(`media sign failed: ${res.status}`);
-    if (!res.ok || !payload?.url) return null;
-    const signedUrl = safeHttpUrl(payload.url);
-    if (!signedUrl) return null;
-    signedUrlCache.delete(cacheKey);
-    signedUrlCache.set(cacheKey, {
-      url: signedUrl,
-      expiresAt: Date.now() + SIGNED_URL_TTL_MS,
-    });
-    while (signedUrlCache.size > MAX_SIGNED_URL_CACHE_ENTRIES) {
-      const oldestKey = signedUrlCache.keys().next().value as string;
-      signedUrlCache.delete(oldestKey);
-    }
-    return signedUrl;
-  })().finally(() => {
-    clearTimeout(timeout);
-    if (pendingSignedUrls.get(cacheKey)?.controller === controller) {
-      pendingSignedUrls.delete(cacheKey);
-    }
+  let resolve!: (url: string | null) => void;
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<string | null>((done, fail) => {
+    resolve = done;
+    reject = fail;
   });
+  const item: PendingSignItem = {
+    cacheKey,
+    session,
+    generation,
+    ref: trimmed,
+    messageId: options.messageId ?? null,
+    contextEventId: options.contextEventId ?? null,
+    controller,
+    promise,
+    resolve,
+    reject,
+  };
   pendingSignedUrls.set(cacheKey, { promise, controller });
+
+  let queued = microtaskBatches.get(ownerPrefix);
+  if (!queued) {
+    queued = { session, generation, items: [] };
+    microtaskBatches.set(ownerPrefix, queued);
+  }
+  queued.items.push(item);
+  scheduleBatchFlush();
   return promise;
 }
 

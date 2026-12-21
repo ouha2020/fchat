@@ -220,3 +220,18 @@ test("a failed cold read can be retried without losing the active identity", asy
   await expect(page.locator("[data-message-id]")).toHaveCount(2);
   expect(app.count(messagesRpc)).toBe(2);
 });
+
+test("japanese locale cold chat validates and fetches messages only once", async ({ page, app }) => {
+  app.makeMessages(3);
+  await page.addInitScript(() => {
+    if (location.origin === "http://127.0.0.1:3101") {
+      localStorage.setItem("family-chat:language", "ja");
+    }
+  });
+  await page.goto("/chat");
+  await expect(page.locator("[data-message-id]")).toHaveCount(3);
+  await expect(page.getByRole("textbox")).toBeEditable();
+  await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+  expect(app.count("validate_member")).toBe(1);
+  expect(app.count(messagesRpc)).toBe(1);
+});

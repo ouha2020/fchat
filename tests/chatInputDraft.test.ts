@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import { resolveChatDraft, shouldClearTextAfterSend } from "@/lib/chatInputDraft";
-import { LANGUAGE_OPTIONS, translate } from "@/lib/i18n";
+import { LANGUAGE_OPTIONS, loadLanguageDictionary, translate } from "@/lib/i18n";
+
+beforeAll(async () => {
+  await Promise.all(LANGUAGE_OPTIONS.map(({ value }) => loadLanguageDictionary(value)));
+});
 
 describe("ChatInput recipients", () => {
   it.each(LANGUAGE_OPTIONS)("recognizes the displayed name in $value", ({ value }) => {

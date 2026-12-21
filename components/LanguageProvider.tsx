@@ -5,12 +5,15 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 
 import {
   getStoredLanguage,
+  isLanguageLoaded,
+  loadLanguageDictionary,
   saveLanguage,
   translate,
   type Language,
@@ -27,9 +30,24 @@ const LanguageContext = createContext<LanguageContextValue | null>(null);
 
 export default function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<Language>("zh");
+  const requestedRef = useRef<Language>("zh");
 
   useEffect(() => {
-    setLanguageState(getStoredLanguage());
+    let active = true;
+    const stored = getStoredLanguage();
+    requestedRef.current = stored;
+    if (stored === "zh" || isLanguageLoaded(stored)) {
+      if (stored !== "zh") setLanguageState(stored);
+      return;
+    }
+    void loadLanguageDictionary(stored)
+      .then(() => {
+        if (active && requestedRef.current === stored) setLanguageState(stored);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -38,8 +56,17 @@ export default function LanguageProvider({ children }: { children: ReactNode }) 
 
   const value = useMemo<LanguageContextValue>(() => {
     const setLanguage = (next: Language) => {
+      requestedRef.current = next;
       saveLanguage(next);
-      setLanguageState(next);
+      if (isLanguageLoaded(next)) {
+        setLanguageState(next);
+        return;
+      }
+      void loadLanguageDictionary(next)
+        .then(() => {
+          if (requestedRef.current === next) setLanguageState(next);
+        })
+        .catch(() => undefined);
     };
     return {
       language,

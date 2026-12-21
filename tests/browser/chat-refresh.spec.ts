@@ -195,3 +195,28 @@ test("chat refresh releases a timed-out request and ignores late completion", as
   await page.getByRole("button", { name: "重试", exact: true }).click();
   await expect(feedback(page)).toHaveText("刷新成功");
 });
+
+test("cold chat reads each initial list once even when a metadata response is delayed", async ({ page, app }) => {
+  app.makeMessages(100);
+  const gate = app.hold("list_family_members_for_member");
+  await page.goto("/chat");
+  await gate.arrived;
+  // The first page can start before the profile request finishes.
+  await expect.poll(() => app.count(messagesRpc)).toBe(1);
+  gate.release();
+  await expect(page.getByText("回归消息 100", { exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox")).toBeEditable();
+  for (const name of [messagesRpc, "list_family_members_for_member",
+    "list_important_notifications_for_member", "list_assistant_action_cards_for_member"]) {
+    expect(app.count(name), name).toBe(1);
+  }
+});
+
+test("a failed cold read can be retried without losing the active identity", async ({ page, app }) => {
+  app.makeMessages(2);
+  app.hold(messagesRpc, unavailable).release();
+  await page.goto("/chat");
+  await page.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(page.locator("[data-message-id]")).toHaveCount(2);
+  expect(app.count(messagesRpc)).toBe(2);
+});

@@ -49,8 +49,19 @@ for (const [width, language] of [[360, "ja"], [390, "zh"], [430, "en"]] as const
         return stable && Math.abs(content - height - top) <= 1;
       }, { message: "chat log settles at the bottom of the resized viewport" }).toBe(true);
       if (size.width > width) {
-        await log.evaluate(el => { el.scrollTop = 350; });
-        await expect.poll(() => log.evaluate(el => el.scrollTop)).toBe(350);
+        // The offscreen long message reflows when first scrolled into view
+        // in landscape. Set the reading position before opening the dialog.
+        let previousHeight = 0;
+        await expect.poll(async () => {
+          const [top, height] = await log.evaluate(el => {
+            const top = el.scrollTop;
+            if (top !== 350) el.scrollTop = 350;
+            return [top, el.scrollHeight];
+          });
+          const stable = height === previousHeight;
+          previousHeight = height;
+          return stable && top === 350;
+        }, { message: "landscape history settles at the chosen position" }).toBe(true);
       }
       const before = await log.evaluate(el => [el.clientHeight, el.scrollTop]);
       await bell.click();
@@ -99,6 +110,15 @@ test("notice summaries protect location and media, exclude whispers and open the
   await expect(panel.getByRole("listitem")).toHaveCount(4);
   await expect(panel).toContainText("位置消息");
   await expect(panel).toContainText("语音消息");
+  for (const name of ["location", "voice"]) {
+    const path = `/ui-icons/${name}.png`;
+    const icon = panel.locator(`img[src="${path}"]`);
+    await expect(icon).toBeVisible();
+    expect(await icon.evaluate(async (img: HTMLImageElement) => {
+      await img.decode();
+      return new URL(img.currentSrc).pathname;
+    })).toBe(path);
+  }
   await expect(panel).toContainText("消息已撤回");
   await expect(panel).toContainText("图片消息");
   await expect(panel).toContainText("已读 1 / 未读 1");

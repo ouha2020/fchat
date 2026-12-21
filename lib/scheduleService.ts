@@ -359,41 +359,6 @@ export async function getScheduleReminderHealth(
   return normalizeReminderHealth(data);
 }
 
-export async function addScheduleComment(
-  session: LocalSession,
-  scheduleItemId: string,
-  content: string,
-): Promise<string> {
-  uuidSchema.parse(scheduleItemId);
-  const parsed = content.trim();
-  if (!parsed) throw new Error("schedule_comment_required");
-  if (parsed.length > 300) throw new Error("schedule_comment_too_long");
-
-  const sb = getSupabase();
-  const { data, error } = await sb.rpc("add_schedule_comment", {
-    p_member_id: session.member_id,
-    p_member_token: session.member_token,
-    p_schedule_item_id: scheduleItemId,
-    p_content: parsed,
-  });
-  if (error) throw error;
-  return data as string;
-}
-
-export async function deleteScheduleComment(
-  session: LocalSession,
-  commentId: string,
-): Promise<void> {
-  uuidSchema.parse(commentId);
-  const sb = getSupabase();
-  const { error } = await sb.rpc("delete_schedule_comment", {
-    p_member_id: session.member_id,
-    p_member_token: session.member_token,
-    p_comment_id: commentId,
-  });
-  if (error) throw error;
-}
-
 export async function respondScheduleAssignment(
   session: LocalSession,
   scheduleItemId: string,

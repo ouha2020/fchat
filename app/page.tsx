@@ -11,18 +11,21 @@ import { HomeIcon, UsersIcon } from "@/components/ui/FamilyIcons";
 import { useLanguage } from "@/components/LanguageProvider";
 import EnvWarning from "@/components/EnvWarning";
 import { useToast } from "@/components/Toast";
-import { ensureFamilyCode } from "@/lib/accountClient";
 import { clearSession, loadSession, saveSession } from "@/lib/authLocal";
-import { safeRestoreSession } from "@/lib/familyService";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
-import { getSupabaseAuth } from "@/lib/supabaseAuthClient";
-import { isSupabaseConfigured } from "@/lib/supabaseClient";
+import { isSupabaseConfigured } from "@/lib/supabaseConfig";
+
+const loadAccount = () => Promise.all([
+  import("@/lib/supabaseAuthClient"),
+  import("@/lib/accountClient"),
+]);
 
 const entryClass = "welcome-entry native-press flex min-h-20 w-full touch-manipulation items-center gap-3 rounded-[18px] px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2";
 const accountLinkClass = "native-press inline-flex min-h-11 min-w-11 max-w-full items-center justify-center gap-2 rounded-xl px-2 font-semibold hover:bg-white focus-visible:ring-2 focus-visible:ring-brand-600";
 const artwork = {
   src: "/welcome-home-main.png?v=no-status-20260530",
-  sizes: "(max-width: 448px) 100vw, 448px",
+  // Allow a little extra resolution for fine details on short screens.
+  sizes: "(max-height: 44rem) min(100vw, 20rem), min(100vw, 28rem)",
   fill: true,
 } as const;
 
@@ -41,6 +44,10 @@ export default function HomePage() {
       const local = loadSession();
       if (!local || !isSupabaseConfigured()) return;
       const context = captureMessageCacheContext(local);
+      // Only returning members need the chat bundle during the identity check.
+      router.prefetch("/chat");
+      const { safeRestoreSession } = await import("@/lib/familyService");
+      if (cancelled || creating.current || !isMessageContextCurrent(context)) return;
       const result = await safeRestoreSession(local.member_id, local.member_token);
       if (cancelled || creating.current || !isMessageContextCurrent(context)) return;
       if (result.status === "valid") {
@@ -52,18 +59,25 @@ export default function HomePage() {
         clearSession();
       }
     }
-    void run();
+    void run().catch(() => undefined);
     return () => {
       active.current = false;
       cancelled = true;
     };
   }, [router]);
 
+  function prepareCreateFamily() {
+    void loadAccount().catch(() => undefined);
+    router.prefetch("/register");
+  }
+
   async function handleCreateFamily() {
     if (creating.current) return;
     creating.current = true;
     setBusy(true);
     try {
+      const [{ getSupabaseAuth }, { ensureFamilyCode }] = await loadAccount();
+      if (!active.current) return;
       const { data } = await getSupabaseAuth().auth.getSession();
       if (!active.current) return;
       if (!data.session) {
@@ -116,6 +130,8 @@ export default function HomePage() {
             className={`${entryClass} bg-brand-500 text-brand-950 hover:bg-brand-400 disabled:cursor-not-allowed disabled:opacity-60`}
             disabled={busy}
             aria-busy={busy}
+            onFocus={prepareCreateFamily}
+            onPointerDown={prepareCreateFamily}
             onClick={handleCreateFamily}
           >
             <EntryLabel icon={<HomeIcon className="h-8 w-8" aria-hidden="true" />}

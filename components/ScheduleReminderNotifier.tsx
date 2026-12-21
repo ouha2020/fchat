@@ -6,8 +6,8 @@ import { useEffect, useRef } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useToast } from "@/components/Toast";
 import { loadSession, type LocalSession } from "@/lib/authLocal";
-import { getScheduleReminderStatus } from "@/lib/scheduleService";
-import { getSupabase, isSupabaseConfigured } from "@/lib/supabaseClient";
+import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
+import { isSupabaseConfigured } from "@/lib/supabaseConfig";
 import type { ScheduleReminderDelivery } from "@/types/schedule";
 
 const SERVICE_WORKER_REMINDER_TYPE = "family-chat:schedule-reminder";
@@ -40,10 +40,12 @@ export default function ScheduleReminderNotifier() {
     const session = loadSession();
     if (!session) return;
 
+    const context = captureMessageCacheContext(session);
     let cancelled = false;
     let cleanupRealtime: (() => void) | null = null;
 
     const showReminderNotice = (scheduleItemId: string | null | undefined) => {
+      if (cancelled || !isMessageContextCurrent(context)) return;
       const key = `${session.family_id}:${scheduleItemId ?? "unknown"}`;
       if (!markNotified(notifiedRef.current, key)) return;
       info(t("scheduleReminderForegroundToast"));
@@ -61,7 +63,12 @@ export default function ScheduleReminderNotifier() {
       handleServiceWorkerMessage,
     );
 
-    if (isSupabaseConfigured()) {
+    const startRealtime = async () => {
+      const [{ getSupabase }, { getScheduleReminderStatus }] = await Promise.all([
+        import("@/lib/supabaseClient"),
+        import("@/lib/scheduleService"),
+      ]);
+      if (cancelled || !isMessageContextCurrent(context)) return;
       const sb = getSupabase();
       const channel = sb
         .channel(`schedule-reminder-notifier:${session.member_id}`)
@@ -106,7 +113,8 @@ export default function ScheduleReminderNotifier() {
       cleanupRealtime = () => {
         void sb.removeChannel(channel);
       };
-    }
+    };
+    if (isSupabaseConfigured()) void startRealtime().catch(() => undefined);
 
     return () => {
       cancelled = true;

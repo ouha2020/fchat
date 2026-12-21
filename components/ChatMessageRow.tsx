@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useMemo, type MutableRefObject } from "react";
-import { calendarLabel } from "@/lib/format";
+import { calendarLabel, formatTime } from "@/lib/format";
 import ChatMessage, { type ChatMessageProps } from "@/components/ChatMessage";
 import { useLanguage } from "@/components/LanguageProvider";
 import ChatMessageViewport from "@/components/ChatMessageViewport";
@@ -16,14 +16,16 @@ type Props = Omit<ChatMessageProps, keyof ChatMessageActions | "mediaActive"> & 
   actionsRef: MutableRefObject<ChatMessageActions>;
   messageNodes: MutableRefObject<Map<string, HTMLDivElement>>;
   canOpenActions: boolean;
+  allowCompact: boolean;
+  historical: boolean;
   previous?: ChatMessageProps["message"];
 };
 
 /** Memoize a row's data while event handlers always use the latest committed page state. */
 const ChatMessageRow = memo(function ChatMessageRow({
-  actionsRef, messageNodes, canOpenActions, previous, ...props
+  actionsRef, messageNodes, canOpenActions, previous, allowCompact, historical, ...props
 }: Props) {
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
   const { message } = props;
   const { id } = message;
   const date = new Date(message.created_at);
@@ -52,6 +54,18 @@ const ChatMessageRow = memo(function ChatMessageRow({
     onRetryUpload: (message) => actionsRef.current.onRetryUpload?.(message),
   }), [actionsRef]);
 
+  const { sender } = props;
+  const compactContent = allowCompact && sender && message.message_type === "text" &&
+    !message.recipient_member_id && !message.effect_id && !message.deleted_at && !message.upload_status &&
+    message.content && !/https?:\/\/|www\./i.test(message.content) ? (
+      <>
+        <a data-continuation={continuation} className="sr-only"
+          href={`/album?member=${encodeURIComponent(sender.id)}`}
+          aria-label={`${t("albumOpenAria")} · ${sender.nickname} · ${formatTime(message.created_at, language)}`} />
+        {message.content}
+      </>
+    ) : null;
+
   return (
     <>
       {startsDay && (
@@ -64,6 +78,11 @@ const ChatMessageRow = memo(function ChatMessageRow({
       <ChatMessageViewport
         registerNode={registerNode}
         messageId={id}
+        compactContent={compactContent}
+        // Single-line text plus the 44px byline if present. Only rows
+        // prepended above the latest page may start with an estimate.
+        estimate={historical && message.content && /^[^\r\n]{1,10}$/.test(message.content)
+          ? (continuation ? "2.75rem" : "5.5rem") : undefined}
         forceActive={props.highlighted || Boolean(message.upload_status)}
       >
         {(mediaActive) => (

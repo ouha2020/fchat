@@ -2,15 +2,10 @@
 
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 
-let cached: SupabaseClient | null = null;
+import { readKey } from "./supabaseConfig";
+export { isSupabaseConfigured } from "./supabaseConfig";
 
-function readKey(): string | undefined {
-  // Supabase 新命名（sb_publishable_*）优先，兼容旧的 anon key。
-  return (
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  );
-}
+let cached: SupabaseClient | null = null;
 
 export function getSupabase(): SupabaseClient {
   if (cached) return cached;
@@ -35,8 +30,4 @@ export function getSupabase(): SupabaseClient {
   });
 
   return cached;
-}
-
-export function isSupabaseConfigured(): boolean {
-  return Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && readKey());
 }

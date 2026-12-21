@@ -57,6 +57,11 @@ describe("media signing server authorization", () => {
     expect(response.headers.get("cache-control")).toContain("no-store");
     expect(mocks.sign).toHaveBeenCalledWith(`family/${family}/fixture.png`, 300);
   });
+  it("denies an ordinary family member absent from the recipient list", async () => {
+    rows.message_recipients = [];
+    expect((await request(b)).status).toBe(403);
+    expect(mocks.sign).not.toHaveBeenCalled();
+  });
   it("denies a nonparticipant administrator without calling storage signing", async () => {
     expect((await request(c)).status).toBe(403); expect(mocks.sign).not.toHaveBeenCalled();
   });

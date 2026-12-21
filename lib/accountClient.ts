@@ -1,7 +1,7 @@
 "use client";
 
 import type { LocalSession } from "@/lib/authLocal";
-import { getOrCreateDeviceId, loadSession } from "@/lib/authLocal";
+import { getOrCreateDeviceId } from "@/lib/authLocal";
 import { getSupabaseAuth } from "@/lib/supabaseAuthClient";
 import type { FamilyRole } from "@/types/family";
 
@@ -34,10 +34,6 @@ export async function signInAccount(email: string, password: string): Promise<vo
     password,
   });
   if (error) throw new Error(mapAuthError(error.message));
-}
-
-export async function signOutAccount(): Promise<void> {
-  await getSupabaseAuth().auth.signOut();
 }
 
 export async function resetPasswordEmail(email: string): Promise<void> {
@@ -79,39 +75,6 @@ export async function createFamilyWithVerifiedCode(
     deviceId: getOrCreateDeviceId(),
   });
   return response.session as LocalSession;
-}
-
-export async function issueMemberSessionForAccount(): Promise<LocalSession | null> {
-  const response = await postAuthed("/api/auth/member-session", {
-    deviceId: getOrCreateDeviceId(),
-  });
-  return (response.session ?? null) as LocalSession | null;
-}
-
-export async function resetAdminPasswordWithAccount(newPassword: string): Promise<void> {
-  const session = loadSession();
-  if (!session) throw new Error("member_not_found");
-  const { data, error } = await getSupabaseAuth().auth.getSession();
-  if (error) throw new Error(mapAuthError(error.message));
-  const token = data.session?.access_token;
-  if (!token) throw new Error("unauthorized");
-
-  const res = await fetch("/api/auth/reset-admin-password", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({
-      memberId: session.member_id,
-      memberToken: session.member_token,
-      newPassword,
-    }),
-  });
-  const payload = (await res.json().catch(() => null)) as { error?: string } | null;
-  if (!res.ok) {
-    throw new Error(payload?.error ?? "auth_network_error");
-  }
 }
 
 export async function rejoinFamilyMemberWithAccount(

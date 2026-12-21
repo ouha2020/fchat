@@ -15,7 +15,7 @@
 ## 样式来源
 
 - `tailwind.config.ts` 定义 `brand` 色阶和系统字体栈。
-- `app/globals.css` 定义全局基础样式、滚动辅助、原生按压动效、输入栏、按钮、表单、卡片、页面容器、toast/dialog/mood-tree 动效等。
+- `app/globals.css` 定义全局基础样式、滚动辅助、原生按压动效、输入栏、按钮、表单、卡片、页面容器、toast/dialog 动效等。
 - 页面内仍有大量局部 Tailwind class；后续重构应逐步收敛到可复用语义，而不是一次性全局替换。
 
 ## 色彩
@@ -93,12 +93,12 @@
 - `btn-danger`：危险动作。
 - `field`：输入控件。
 - `label`：表单标签。
-- `card`、`section-card`、`action-card`：卡片与动作项。
+- `section-card` 用于内容分区，`empty-state` 用于空状态。
 - `app-page`、`app-page-narrow`：页面容器。
 - `app-header`、`app-header-stack`：页面头部。
 - `back-link`：返回入口。
 - `page-title`、`page-subtitle`：页面标题与说明。
-- `icon-action`：图标动作按钮。
+- `tool-icon-button` 用于工具栏图标按钮。
 - `meta-chip`：轻量元信息。
 - `status-note`、`error-note`、`success-note`：状态提示。
 
@@ -142,8 +142,8 @@
 - `warning-note`：需要注意的恢复、兼容、环境或风险提示，使用 `amber`。
 - `success-note`：成功完成、已发送、已保存等结果，使用 `emerald`。
 - `error-note`：错误、失败、危险或权限拒绝，使用 `rose`，必要时配合 `role="alert"`。
-- `tone-chip` + `tone-chip-muted/info/success/warning/danger/private`：用于分类或属性标签，例如角色、类型、隐私、提醒属性。它不能承载未被服务器确认的操作结果。
-- `status-badge` + `status-badge-muted/info/success/warning/danger/private`：用于短状态结果，例如 enabled/disabled、active/inactive、ok/warn/error。状态必须有可读文字，不能只显示色点。
+- `tone-chip` 可搭配 `tone-chip-muted`、`tone-chip-success`、`tone-chip-warning` 或 `tone-chip-private` 展示类型、隐私和提醒属性。角色标签沿用 `RoleBadge` 的角色配色。
+- `status-badge` 搭配 `status-badge-success` 或 `status-badge-muted` 展示已确认的成员状态。状态必须有可读文字。
 - note 文案可以换行；chip/badge 文案必须短，长成员名、长错误、长设备指纹应使用 note 或行内文本，不塞进 pill。
 
 ### settings 行语义
@@ -156,7 +156,7 @@
 
 ## 共享组件采用规则
 
-- `components/ui/Button.tsx`、`TextField.tsx`、`Card.tsx`、`BottomTabBar.tsx` 是共享组件基础能力，不代表所有页面已完成迁移。
+- 通用按钮和输入框优先复用 `components/ui/Button.tsx` 和 `components/ui/TextField.tsx`。
 - 新页面或低风险页面可优先使用共享组件；高风险路径必须逐个迁移并验证。
 - 不要为了“统一”在同一轮大规模替换页面内 Tailwind class；先选一个页面或一个组件面。
 - 共享组件不得隐藏业务权限判断；权限、可见性、成员身份、Push、Realtime 和 Storage 边界仍由服务/RPC/API 保证。
@@ -165,13 +165,13 @@
 
 - 家庭助理统一复用 `components/ui/Xiaoya` 和 `public/xiaoya-poses.webp` 的待机、挥手、捧脸三帧。仅聊天页顶部角色播放进场，历史消息用静态表情。减少动态效果时保留点按换表情与文字回应。
 
-当前项目没有引入 lucide、heroicons、react-icons 等图标库；运行时图标主要来自 `public/ui-icons/` 的 512px PNG、少量内联 SVG、少量文字符号和 PWA `icon.png`。Phase 2 的决策是：继续使用 `public/ui-icons` 作为当前产品图标来源，不在本阶段引入新图标库。引入图标库必须作为单独任务评估包体、风格一致性、可访问性和迁移范围。
+系统操作图标使用 Heroicons，彩色图标和角色插图使用 `public/ui-icons/` 中的本地 PNG。新增图标库前需评估包体、风格一致性、可访问性和迁移范围。
 
 ### 当前资产范围
 
-- `public/ui-icons/image.png`、`location.png`、`voice.png`、`plus.png`、`whisper-lock.png`：聊天输入、消息预览和悄悄话相关动作。
-- `public/ui-icons/notify-on.png`、`notify-off.png`、`schedule.png`、`me.png`、`members.png`、`settings.png`：聊天顶部/底部导航和通知入口。
-- `public/ui-icons/role-father.png`、`role-mother.png`、`role-child.png`：角色选择与成员身份展示。
+- `components/ui/FamilyIcons.tsx` 按名称加载 `public/ui-icons/sprout/` 下的 160 × 160 透明 PNG，常用显示宽度为 32px。
+- 重要通知的 `location.png` 和 `voice.png` 位于 `public/ui-icons/`，原图为 96 × 96，显示为 24px。组件直接请求预缓存的 URL。替换图片时同步更新 `public/sw.js` 的缓存版本，改名时也要更新预缓存清单。
+- `public/ui-icons/role-father.png`、`role-mother.png`、`role-child.png` 为 128 × 128 的角色插图。角色选择器按 48px 显示宽度请求合适的分辨率。
 - PWA 图标 `icon.png` / `apple-icon.png` 不属于 `public/ui-icons` 体系，修改时必须按 PWA 发布规则单独验证。
 
 ### 使用规则
@@ -187,16 +187,14 @@
 
 - 新增 `public/ui-icons` 资产必须使用短横线命名，语义来自功能或对象，例如 `schedule-add.png`，不要使用临时导出名。
 - 新图标应提供明确用途、目标尺寸、可访问名称来源和 fallback 文案；没有这些信息不得进入共享组件。
-- 现有 PNG 单个文件较大，新增或替换前必须优先压缩，并确认小尺寸下仍清晰；不得为了小图标直接加入未压缩大图。
+- 新增或替换 PNG 前先按显示尺寸和屏幕像素密度优化，检查透明边缘与小尺寸清晰度。再次优化时从原始素材导出，避免反复缩放。
 - 不要在同一轮把 PNG、内联 SVG、文字符号和图标库混合大规模替换；每轮只迁移一个低风险组件或一个小图标族。
 - 引入图标库的门槛：至少两个以上页面需要同一套系统线性图标、现有 PNG 无法表达、包体影响可接受、并有明确迁移清单和回滚方案。
 
 ### 后续候选任务
 
-- P2：审计并压缩 `public/ui-icons` 现有 PNG，记录压缩前后大小和视觉差异。
 - P2：为 `IconAsset` 或局部 icon map 建立类型化清单，避免手写路径漂移。
 - P2：补齐私密/锁/播放/状态类内联 SVG 的可访问文本策略，尤其是日程紧凑入口。
-- P3：评估是否需要图标库；若需要，先在低风险页面试点，不触碰聊天输入、Push、日程详情等高风险路径。
 
 ## app/globals.css 语义类分类
 
@@ -207,20 +205,17 @@
 - `btn`、`btn-sm`、`btn-md`、`btn-lg`、`btn-icon`、`btn-primary`、`btn-secondary`、`btn-ghost`、`btn-danger`：继续作为按钮基础语义，新增通用按钮优先经由 `components/ui/Button.tsx` 使用。
 - `field`、`field-error`、`field-hint`、`field-error-text`、`label`：继续作为表单控件基础语义，新增普通输入优先经由 `components/ui/TextField.tsx` 使用。
 - `app-page`、`app-page-narrow`、`app-header`、`app-header-stack`、`back-link`、`page-title`、`page-subtitle`：继续作为页面壳、页面头部和标题语义。
-- `section-card`、`action-card`、`empty-state`：继续作为低风险展示面和动作项语义，但不要把整页改成卡片堆叠。
+- `section-card`、`empty-state` 用于内容分区和空状态，避免整页堆叠卡片。
 - `status-note`、`error-note`、`success-note`：继续作为中性、错误、成功提示；长文本必须可换行。
 - `no-scrollbar`、`native-scroll`：继续作为低层滚动辅助类，不能承载业务状态含义。
-- `bottom-tab-*`：继续作为 `BottomTabBar` 组件内部语义，不作为页面任意导航样式复用。
 
 ### narrow scope
 
 - `native-press`：仅作为低层按压反馈辅助，不作为公开设计系统角色名扩散。
-- `native-icon-button`：仅用于现有聊天或工具型图标按钮过渡；后续应收敛到角色化命名。
 - `native-input-bar`：仅用于现有聊天输入栏或同类底部输入壳过渡，不扩展到普通表单。
 - `chat-paper-bg`：仅用于聊天路由背景，不作为全站页面背景。
 - `important-message-highlight`、`important-message-focus`：仅用于聊天重要消息高亮和定位反馈。
 - `animate-toast-in`、`animate-dialog-in`：仅用于 toast/dialog 入场；后续动效任务需补齐 reduced-motion 边界。
-- `mood-*`：心情树 feature-owned 全局类，不作为通用语义类复用。
 
 ### extraction candidate
 
@@ -234,17 +229,15 @@
 - `surface-soft`、`surface-card`、`surface-muted`：候选用于重复的白色/浅灰信息面，避免每页手写相同 `rounded-* bg-* ring-*`。
 - `info-note`、`warning-note`、`tone-chip-*`、`status-badge-*`：基础语义已加入 `app/globals.css`；后续只做低风险逐处采用，不批量替换聊天或日程高风险路径。
 - `settings-row-*`、`settings-family-code-*`、`settings-action-grid`：仅作为 `/settings` 页面行布局和短按钮组语义，防止长值撑破移动端；不作为全站表单布局方案。
-- `icon-action-*`、`pill-action-*`：候选统一轻量图标动作和小胶囊动作，但应先从低风险组件或局部常量开始。
+- `pill-action-*` 可先在低风险组件中试用，统一小胶囊按钮的样式。
 - `safe-bottom-*`、`avatar-token-*`：候选降低底部安全区和头像尺寸/色调漂移，涉及聊天或日程时必须逐个回归。
 - `chat-icon-button`、`chat-mode-bar`：候选仅在聊天层级审计通过后处理，不先全局替换。
 
 ### deprecation plan
 
-- `card`、`card-compact`：语义过泛；冻结新增直接使用，优先选择 `section-card`、`action-card`、`empty-state` 或 `components/ui/Card.tsx` 的明确 variant。
-- `native-icon-button`、`native-input-bar`：保留兼容别名，后续用 `chat-icon-button`、`tool-icon-button`、`chat-input-shell` 等角色化名称逐步替换。
+- `native-input-bar` 保留给聊天输入栏，后续可逐步迁移到 `chat-input-shell`。
 - `meta-chip`：保留为中性元信息 chip；不要直接改色或扩展 ring，后续由 tone chip 家族承接状态表达。
-- `mood-*`：保持 feature-owned，不进入通用设计系统词表；未来如采用 CSS module 或 feature CSS，可再迁移。
-- 未覆盖 reduced-motion 的动效类：后续动效任务需审查 `native-press`、重要消息高亮、toast/dialog、`audio-wave` 和心情树动效。
+- 后续动效任务需审查 `native-press`、重要消息高亮、toast/dialog 和 `audio-wave` 对减弱动态效果的支持。
 
 ## 浮层层级与视口策略
 
@@ -338,7 +331,7 @@
 - `/members`：家庭成员管理；当前基线是成员行 360px/390px 上下布局、430px 起左右布局，长昵称和最近活跃文案可换行，移除按钮 `min-h-10`，守护/悄悄话 icon-only 入口保留 `aria-label` / `title`。
 - `/settings`：设置、Push、家庭管理、健康入口；当前使用 `settings-row-*` 处理长家庭名、家庭代码、Push 诊断值和健康入口在 360px/390px/430px 下的收缩与换行。
 - `/admin/system-health`：系统健康检查 UI。
-- `/image-preview`、`/offline`、`/mood-tree`：图片预览、离线页、心情树。
+- `/image-preview` 用于聊天图片预览，`/offline` 用于离线回退。
 
 ## 演进原则
 

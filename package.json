@@ -11,13 +11,13 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "perf:local": "node scripts/measure-performance.mjs",
     "security:check": "npm audit --include=dev --audit-level=high && npm test && npm run test:e2e --",
     "security:db": "node --experimental-strip-types scripts/check-local-permissions.mjs",
     "security:release": "npm run security:db && npm run security:check && npm run lint && npm run typecheck && npm run build && git diff --check"
   },
   "dependencies": {
     "@heroicons/react": "2.2.0",
-    "@supabase/ssr": "^0.10.3",
     "@supabase/supabase-js": "^2.45.4",
     "next": "^16.3.8",
     "react": "^19.3.0",

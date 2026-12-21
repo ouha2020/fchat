@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type { LocalSession } from "@/lib/authLocal";
 import { resolveMediaUrl, type ResolvedMedia } from "@/lib/mediaClient";
@@ -9,9 +9,12 @@ import { safeHttpUrl } from "@/lib/security";
 import {
   isMediaCacheGenerationCurrent,
   mediaCacheGeneration,
+  mediaCacheGenerationKey,
+  mediaCacheOwner,
   readCachedImageBlob,
   writeCachedImageBlob,
 } from "@/lib/mediaCacheStore";
+import { subscribeImage } from "@/lib/imageTransfers";
 export { mediaCacheKey } from "@/lib/mediaCacheStore";
 
 // Chat images live in Supabase Storage and are fetched through short-lived
@@ -111,107 +114,68 @@ export function useCachedImage(
   const messageId = options.messageId ?? null;
   const contextEventId = options.contextEventId ?? null;
   const enabled = options.enabled ?? true;
-  const [media, setMedia] = useState<CachedImage>(() =>
-    initialCachedMedia(ref),
-  );
+  const request = useMemo(() => ({ session, ref, messageId, contextEventId, enabled }),
+    [session, ref, messageId, contextEventId, enabled]);
+  const [result, setResult] = useState<{ request: typeof request; media: CachedImage } | null>(null);
 
   useEffect(() => {
-    if (!enabled) return;
-    let cancelled = false;
-    let objectUrl: string | null = null;
-
-    // Non-storage refs are stable direct URLs — nothing to cache ourselves.
-    if (!isStorageBackedMediaRef(ref ?? null)) {
-      setMedia(initialCachedMedia(ref));
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    if (!session) {
-      setMedia({ url: null, status: "loading", progress: null });
-      return () => {
-        cancelled = true;
-      };
-    }
+    if (!enabled || !session || !ref || !isStorageBackedMediaRef(ref)) return;
     const generation = mediaCacheGeneration(session);
-    const isCurrent = () => !cancelled && isMediaCacheGenerationCurrent(session, generation);
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 30_000);
+    const current = () => isMediaCacheGenerationCurrent(session, generation);
+    if (!current()) return;
+    let objectUrl: string | null = null;
+    // Separate different permission contexts even for an identical storage path.
+    const key = JSON.stringify([mediaCacheOwner(session), mediaCacheGenerationKey(generation),
+      generation.context.generation, messageId, contextEventId, ref]);
+    const release = subscribeImage(key, async (signal, progress) => {
+      const cancelled = () => signal.aborted || !current();
+      if (cancelled()) return null;
+      const cached = await readCachedImageBlob(session, ref, generation);
+      if (cancelled()) return null;
+      if (cached) return cached;
 
-    setMedia({ url: null, status: "loading", progress: null });
-
-    (async () => {
-      // 1. Local hit: display immediately, zero network.
-      const cached = await readCachedImageBlob(session, ref as string, generation);
-      if (!isCurrent()) return;
-      if (cached) {
-        objectUrl = URL.createObjectURL(cached);
-        setMedia({ url: objectUrl, status: "ready", progress: null });
-        return;
-      }
-
-      // 2. Miss: sign once, download once, persist, then serve locally.
-      // Caching is strictly best-effort — once we have a signed URL the image
-      // must display even if the download-to-cache step fails, so a flaky
-      // (VPN) network degrades to the old direct-URL behaviour, never to a
-      // broken image.
       let signed: string | null = null;
-      try {
-        signed = await resolveMediaUrl(session, ref, {
-          messageId,
-          contextEventId,
-        });
-        if (!isCurrent()) return;
-        if (!signed) {
-          setMedia({ url: null, status: "error", progress: null });
-          return;
+      for (const forceRefresh of [false, true]) {
+        signed = await resolveMediaUrl(session, ref, { messageId, contextEventId, forceRefresh });
+        if (!signed || cancelled()) return null;
+        if (!cacheApiAvailable()) return signed;
+        try {
+          const response = await fetch(signed, { signal });
+          if (cancelled()) return null;
+          // Expired storage URL. Re-authorize once through /api/media/sign.
+          // A rejected signing request never reaches the download path.
+          if ([400, 401, 403, 410].includes(response.status)) {
+            if (forceRefresh) return null;
+            continue;
+          }
+          if (!response.ok) return response.status >= 500 ? signed : null;
+          const blob = await downloadBlobWithProgress(response, progress, cancelled);
+          if (cancelled()) return null;
+          await writeCachedImageBlob(session, ref, blob, generation);
+          return cancelled() ? null : blob;
+        } catch {
+          // Some browsers can display signed images but disallow reading their bytes.
+          return cancelled() ? null : signed;
         }
-        if (!cacheApiAvailable()) {
-          setMedia({ url: signed, status: "ready", progress: null });
-          return;
-        }
-
-        const res = await fetch(signed, { signal: controller.signal });
-        if (!isCurrent()) return;
-        if (!res.ok) {
-          // Serve the signed URL directly so the image still shows this time.
-          setMedia({ url: signed, status: "ready", progress: null });
-          return;
-        }
-        const blob = await downloadBlobWithProgress(
-          res,
-          (fraction) => {
-            if (isCurrent()) {
-              setMedia({ url: null, status: "loading", progress: fraction });
-            }
-          },
-          () => !isCurrent(),
-        );
-        if (!isCurrent()) return;
-        await writeCachedImageBlob(session, ref as string, blob, generation);
-        if (!isCurrent()) return;
-        objectUrl = URL.createObjectURL(blob);
-        setMedia({ url: objectUrl, status: "ready", progress: 1 });
-      } catch {
-        if (!isCurrent()) return;
-        // Download/caching failed. If we got a signed URL, still show the image
-        // through it; only fall back to an error when we never got a URL.
-        setMedia(
-          signed
-            ? { url: signed, status: "ready", progress: null }
-            : { url: null, status: "error", progress: null },
-        );
       }
-    })().finally(() => window.clearTimeout(timeout));
-
+      return null;
+    }, {
+      progress: progress => {
+        if (current()) setResult({ request, media: { url: null, status: "loading", progress } });
+      },
+      complete: source => {
+        if (!current()) return;
+        if (source instanceof Blob) objectUrl = URL.createObjectURL(source);
+        const url = typeof source === "string" ? source : objectUrl;
+        setResult({ request, media: { url, status: url ? "ready" : "error", progress: null } });
+      },
+    });
     return () => {
-      cancelled = true;
-      controller.abort();
-      window.clearTimeout(timeout);
+      release();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [session, ref, messageId, contextEventId, enabled]);
+  }, [request, session, ref, messageId, contextEventId, enabled]);
 
-  return media;
+  // Never give a new consumer the previous image, even for one render.
+  return result?.request === request ? result.media : initialCachedMedia(ref);
 }

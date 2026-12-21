@@ -1,11 +1,5 @@
 export type FamilyRole = "father" | "mother" | "child";
 
-export const ROLE_LABELS: Record<FamilyRole, string> = {
-  father: "爸爸",
-  mother: "妈妈",
-  child: "孩子",
-};
-
 export const ROLE_OPTIONS: { value: FamilyRole; label: string; emoji: string }[] = [
   { value: "father", label: "爸爸", emoji: "👨" },
   { value: "mother", label: "妈妈", emoji: "👩" },

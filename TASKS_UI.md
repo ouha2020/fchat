@@ -34,7 +34,7 @@
 - [x] P2：定义图标资产规则，决定是否继续使用 `public/ui-icons` 或引入统一图标库。完成：`DESIGN_SYSTEM.md` 图标资产规则，当前继续使用 `public/ui-icons`，图标库作为后续独立评估。
 - [x] P2：定义颜色使用矩阵，明确 schedule tone 中 `fuchsia` / `cyan` 是否纳入系统色，避免页面漂移为单一蓝紫色或企业后台风。完成：`DESIGN_SYSTEM.md` 颜色使用矩阵；`fuchsia` / `cyan` 仅限 `/schedule` 类型 tone，不纳入全局状态色。
 - [x] P2：定义 `info-note`、`warning-note`、tone chip / status badge 的语义和长文本策略，并完成低风险基础实现。完成：`DESIGN_SYSTEM.md` 语义规则、`app/globals.css` 语义类、账号/设置低风险提示替换。
-- [ ] P3：整理动效准则，统一 `native-press`、toast/dialog 入场、重要高亮、mood-tree 动效边界。
+- [ ] P3：整理动效准则，统一 `native-press`、toast/dialog 入场和重要高亮的动效边界。
 
 ## Phase 3 — 组件任务
 
@@ -64,7 +64,9 @@
 - [x] P1：`/members` 审计：成员列表、角色、移除/守护入口、长昵称。完成：`docs/agent-reports/20260525-phase4-members-orchestrator.md`；成员行拆为身份区和操作区，360px/390px 保持上下布局、430px 起回到左右布局；长昵称、管家名、最近活跃文案和 badge 可收缩/换行；移除按钮提升到 `min-h-10`，守护/悄悄话入口保留可读标签；临时 `/members-layout-smoke` 在 360px/390px/430px 验证无横向溢出；未改成员 RPC、移除 API、owner Auth、Realtime、Push、Service Worker、权限或数据库逻辑；临时 smoke route 已删除。
 - [ ] P2：账号与家庭流程页面审计：`/`、`/verify-family-code`、`/create-family`、`/join`、`/login`、`/register`、`/forgot-password`、`/reset-password`。
 - [ ] P2：`/admin/system-health` 审计：保持运维清晰，summary 在 360px 不拥挤，但不要扩展为大面积企业 dashboard。
-- [ ] P3：`/offline`、`/image-preview`、`/mood-tree` 审计：完善边界状态、图片预览顶部按钮换行和视觉一致性。
+- [x] P3：移除未接入的心情树原型、旧日程悬浮按钮样式和 9 张闲置图标，同步清理离线预缓存。
+- [x] P3 移除未接入的底部导航和卡片组件，清理闲置样式、旧客户端封装及不再使用的三语文案。
+- [ ] P3：`/offline`、`/image-preview` 审计：完善边界状态、图片预览顶部按钮换行和视觉一致性。
 
 ## Phase 5 — A11y 任务
 
@@ -78,9 +80,14 @@
 
 ## Phase 6 — Performance 任务
 
-- [ ] P1：聊天页 UI 改造后检查首屏渲染、滚动流畅度、长列表更新抖动。
-- [ ] P1：日程页 UI 改造后检查月视图、筛选、详情面板打开性能。
-- [ ] P2：审计图片和头像尺寸，避免布局跳动和过大资源。
+- [x] P1 第十一批 · 本地性能采样和回归。限制搜索栏高度变量的继承范围，减少长历史的样式重算。翻阅历史时立即取消尚未执行的自动滚动。
+
+- [x] P0 第六批 · 直接输出静态欢迎页，将成员提醒及账号依赖移出访客首批脚本，复测首屏与入口交互。
+
+- [x] P1 第七批 · 聊天首屏与长历史分页。按实测行高精简远离视口的普通文字行，保留首尾、焦点、菜单与全文定位。
+- [x] P1 第十批 · 对照月、周、日、筛选与详情，审计其他成员页和访客入口，记录重复读取与返回后的通道。
+- [x] P2 优化欢迎页插画和 14 张本地图标，核对多种屏宽下的实际下载量、布局与通知图标离线读取。
+- [x] P2 第八批 · 核对聊天图片、头像和相册。按可见区域取图，合并同一权限范围内的并发请求，离开后释放资源。
 - [ ] P2：审计动画和阴影，避免移动端 GPU/合成层负担过高。
 - [ ] P2：检查是否有可拆分的重组件，但不得破坏实时状态或交互时序。
 

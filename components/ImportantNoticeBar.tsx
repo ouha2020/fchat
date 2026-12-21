@@ -264,7 +264,8 @@ function PreviewIcon({
   if (src && !message?.deleted_at) {
     return (
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/90 shadow-[0_5px_12px_rgba(71,64,49,0.08)] ring-1 ring-white/80">
-        <Image src={src} alt="" width={24} height={24} className="h-6 w-6 object-contain" />
+        {/* Use the same local URL that the service worker precaches. */}
+        <Image src={src} alt="" width={24} height={24} unoptimized className="h-6 w-6 object-contain" />
       </span>
     );
   }

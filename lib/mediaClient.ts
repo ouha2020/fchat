@@ -214,14 +214,6 @@ export function useResolvedMedia(
   return media;
 }
 
-export function useResolvedMediaUrl(
-  session: LocalSession | null,
-  ref: string | null | undefined,
-  options: ResolveMediaOptions = {},
-): string | null {
-  return useResolvedMedia(session, ref, options).url;
-}
-
 function initialMedia(ref: string | null | undefined): ResolvedMedia {
   if (!ref?.trim()) return { url: null, status: "error" };
   const direct = safeDirectMediaUrl(ref);

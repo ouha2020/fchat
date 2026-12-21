@@ -6,8 +6,7 @@ import { useEffect } from "react";
 import { loadSession } from "@/lib/authLocal";
 import { updatePushPresence } from "@/lib/pushNotificationService";
 
-// Keep visible schedule sessions inside the server's 60-second active window.
-const HEARTBEAT_MS = 30_000;
+import { trackPresence } from "@/lib/foreground";
 
 export default function AppPresenceTracker() {
   const pathname = usePathname();
@@ -17,33 +16,10 @@ export default function AppPresenceTracker() {
     // Chat owns a tighter presence loop for message Push suppression.
     if (currentPage === "chat") return;
 
-    const syncPresence = (isActive: boolean, keepalive = false) => {
+    return trackPresence((active, keepalive) => {
       const session = loadSession();
-      if (!session) return;
-      updatePushPresence(session, isActive, keepalive, currentPage);
-    };
-
-    syncPresence(document.visibilityState === "visible");
-    const heartbeat = window.setInterval(() => {
-      syncPresence(document.visibilityState === "visible");
-    }, HEARTBEAT_MS);
-
-    const handleVisibility = () => {
-      syncPresence(document.visibilityState === "visible", true);
-    };
-    const markInactive = () => syncPresence(false, true);
-
-    document.addEventListener("visibilitychange", handleVisibility);
-    window.addEventListener("pagehide", markInactive);
-    window.addEventListener("beforeunload", markInactive);
-
-    return () => {
-      window.clearInterval(heartbeat);
-      document.removeEventListener("visibilitychange", handleVisibility);
-      window.removeEventListener("pagehide", markInactive);
-      window.removeEventListener("beforeunload", markInactive);
-      markInactive();
-    };
+      if (session) updatePushPresence(session, active, keepalive, currentPage);
+    });
   }, [pathname]);
 
   return null;

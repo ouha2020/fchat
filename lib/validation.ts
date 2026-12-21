@@ -1,7 +1,5 @@
 import { z } from "zod";
 
-import type { FamilyRole } from "@/types/family";
-
 export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
 export const IMAGE_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export const AUDIO_MIME_TYPES = ["audio/webm", "audio/mp4", "audio/ogg"] as const;
@@ -29,23 +27,6 @@ export const memberTokenSchema = z
     "invalid_token",
   );
 
-export const deviceIdSchema = z
-  .string()
-  .uuid("invalid_device_id")
-  .optional()
-  .nullable();
-
-export const familyNameSchema = z
-  .string()
-  .trim()
-  .min(1, "family_name_required")
-  .max(30, "family_name_too_long");
-
-export const adminPasswordSchema = z
-  .string()
-  .min(4, "admin_password_too_short")
-  .max(128, "admin_password_too_long");
-
 export const textMessageSchema = z
   .string()
   .trim()
@@ -71,14 +52,3 @@ export const uploadAuthSchema = z.object({
   memberId: uuidSchema,
   memberToken: memberTokenSchema,
 });
-
-export function parseFamilyRole(value: unknown): FamilyRole {
-  return roleSchema.parse(value);
-}
-
-export function zodErrorMessage(error: unknown): string | null {
-  if (error instanceof z.ZodError) {
-    return error.issues[0]?.message ?? "invalid_input";
-  }
-  return null;
-}

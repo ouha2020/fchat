@@ -1,6 +1,6 @@
 "use client";
 
-import { isSupabaseConfigured } from "@/lib/supabaseClient";
+import { isSupabaseConfigured } from "@/lib/supabaseConfig";
 import { useLanguage } from "@/components/LanguageProvider";
 
 export default function EnvWarning() {

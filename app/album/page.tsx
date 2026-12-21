@@ -143,6 +143,29 @@ function AlbumContent() {
   const [activeMonthKey, setActiveMonthKey] = useState<string | null>(null);
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
 
+  const grid = useRef<HTMLDivElement>(null);
+  const [nearby, setNearby] = useState<Set<string> | null>(null);
+  const isNearby = (tile: string) => nearby?.has(tile) ?? (typeof IntersectionObserver === "undefined");
+
+  // The timeline and selected day use nested grids. A calendar cover and a
+  // thumbnail can represent the same photo but enter the viewport separately.
+  useEffect(() => {
+    const container = grid.current;
+    if (!container || typeof IntersectionObserver === "undefined") return;
+    const visible = new Set<string>();
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const tile = entry.target.getAttribute("data-album-tile");
+        if (!tile) continue;
+        if (entry.isIntersecting) visible.add(tile);
+        else visible.delete(tile);
+      }
+      setNearby(new Set(visible));
+    }, { rootMargin: "180px 0px" });
+    container.querySelectorAll("[data-album-tile]").forEach(cell => observer.observe(cell));
+    return () => observer.disconnect();
+  }, [items, loading, loadError, viewMode, activeMonthKey, selectedDayKey]);
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -433,7 +456,7 @@ function AlbumContent() {
           </section>
         </div>
       ) : (
-        <div className="flex flex-col gap-5">
+        <div ref={grid} className="flex flex-col gap-5">
           {/* Two-mode switcher: Timeline vs Calendar */}
           <div
             role="group"
@@ -505,6 +528,7 @@ function AlbumContent() {
                           session={session}
                           item={entry.item}
                           number={entry.index + 1}
+                          enabled={isNearby(String(entry.index + 1))}
                           onOpen={() => setLightboxIndex(entry.index)}
                         />
                       ))}
@@ -584,6 +608,7 @@ function AlbumContent() {
                         key={dayGroup.dayKey}
                         session={session}
                         dayGroup={dayGroup}
+                        enabled={isNearby("cover-" + dayGroup.dayKey)}
                         selected={selected}
                         onSelect={() => setSelectedDayKey(dayGroup.dayKey)}
                       />
@@ -620,6 +645,7 @@ function AlbumContent() {
                         session={session}
                         item={entry.item}
                         number={entry.index + 1}
+                        enabled={isNearby(String(entry.index + 1))}
                         onOpen={() => setLightboxIndex(entry.index)}
                       />
                     ))}
@@ -656,23 +682,26 @@ function AlbumContent() {
 function CalendarDayPhotoCell({
   session,
   dayGroup,
+  enabled,
   selected,
   onSelect,
 }: {
   session: LocalSession | null;
   dayGroup: DayGroup;
+  enabled: boolean;
   selected: boolean;
   onSelect: () => void;
 }) {
   const { language, t } = useLanguage();
   const [broken, setBroken] = useState(false);
   const cover = dayGroup.entries[0]?.item;
-  const media = useCachedImage(session, cover?.image_ref ?? null);
+  const media = useCachedImage(session, cover?.image_ref ?? null, { enabled });
   const hasImage = Boolean(media.url) && !broken && media.status !== "error";
 
   return (
     <button
       type="button"
+      data-album-tile={"cover-" + dayGroup.dayKey}
       onClick={onSelect}
       aria-pressed={selected}
       aria-label={t("albumCalendarDayAria", {
@@ -732,19 +761,22 @@ function AlbumThumb({
   session,
   item,
   number,
+  enabled,
   onOpen,
 }: {
   session: LocalSession | null;
   item: AlbumItem;
   number: number;
+  enabled: boolean;
   onOpen: () => void;
 }) {
   const { t, language } = useLanguage();
   const [broken, setBroken] = useState(false);
-  const media = useCachedImage(session, item.image_ref);
+  const media = useCachedImage(session, item.image_ref, { enabled });
   return (
     <button
       type="button"
+      data-album-tile={number}
       onClick={onOpen}
       aria-label={t("albumPhoto", { number, date: calendarLabel(item.created_at, language, "fullDate") })}
       className="group relative aspect-square overflow-hidden rounded-xl bg-slate-200/70 ring-1 ring-inset ring-black/5 transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"

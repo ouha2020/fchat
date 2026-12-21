@@ -6,7 +6,6 @@ import { uuidSchema } from "@/lib/validation";
 import type {
   CreateKeeperRequestInput,
   CreateKeeperRequestResult,
-  KeeperRequest,
 } from "@/types/keeper";
 
 const REQUEST_TYPES = new Set(["schedule", "todo", "reminder"]);
@@ -31,18 +30,6 @@ export async function createKeeperRequest(
   });
   if (error) throw error;
   return data as CreateKeeperRequestResult;
-}
-
-export async function listKeeperRequests(
-  session: LocalSession,
-): Promise<KeeperRequest[]> {
-  const sb = getSupabase();
-  const { data, error } = await sb.rpc("list_keeper_requests_for_member", {
-    p_member_id: session.member_id,
-    p_member_token: session.member_token,
-  });
-  if (error) throw error;
-  return (data ?? []) as KeeperRequest[];
 }
 
 function parseCreateKeeperRequestInput(

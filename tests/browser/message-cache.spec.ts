@@ -30,6 +30,21 @@ test.beforeAll(() => {
   })();`;
 });
 
+test("a tab with a warm media index clears images written by another tab", async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.goto("/fixture-cache.html");
+  await other.addScriptTag({ content: cacheBundle });
+  for (const [index, tab] of [page, other].entries()) {
+    await tab.evaluate(async ({ session, index }) => {
+      await window.__messageCacheTest.writeCachedImageBlob(session, "photo-" + index, new Blob(["sample"]));
+    }, { session, index });
+  }
+  const count = () => page.evaluate(async () => (await (await caches.open("family-chat-media-v3")).keys()).length);
+  expect(await count()).toBe(2);
+  await page.evaluate(local => window.__messageCacheTest.clearImageCacheForSession(local), session);
+  expect(await count()).toBe(0);
+});
+
 test("native media cache rejects an old-tab put and delayed cleanup keeps a new login's image", async ({ page, context }) => {
   const ref = `storage://chat-images/family/${session.family_id}/fixture.png`;
   await page.evaluate(async ({ session, ref }) => {

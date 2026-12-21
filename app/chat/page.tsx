@@ -13,7 +13,7 @@ import {
   ClipboardDocumentIcon, InformationCircleIcon, LockClosedIcon, MagnifyingGlassIcon, PhotoIcon, RectangleStackIcon, TrashIcon, XMarkIcon,
 } from "@heroicons/react/24/outline";
 import dynamic from "next/dynamic";
-import { foregroundInterval, inForeground, trackPresence } from "@/lib/foreground";
+import { foregroundInterval, inForeground } from "@/lib/foreground";
 import Xiaoya, { XiaoyaGreeting } from "@/components/ui/Xiaoya";
 import ChatInput, { type ChatComposerHandle } from "@/components/ChatInput";
 import type { ChatTextDraft } from "@/lib/chatInputDraft";
@@ -109,7 +109,6 @@ import {
 import {
   checkPushSubscriptionHealth,
   requestMessagePush,
-  updatePushPresence,
 } from "@/lib/pushNotificationService";
 import { isUuid, safeGoogleMapsUrl } from "@/lib/security";
 import type { RecordingResult } from "@/lib/recordingService";
@@ -1557,14 +1556,6 @@ function ChatContent() {
   }, [fetchPushMessageNow, handleSyncedMessages, markScheduleAttention, session]);
 
   useEffect(() => {
-    if (!session) return;
-
-    return trackPresence((active, keepalive) => {
-      updatePushPresence(session, active, keepalive, "chat");
-    });
-  }, [session]);
-
-  useEffect(() => {
     if (!session) {
       setWallpaper(null);
       return;
@@ -1883,7 +1874,7 @@ function ChatContent() {
       ).catch(() => [] as Message[]);
       let fresh: LocalSession | null = null;
       try {
-        const restored = await safeRestoreSession(local.member_id, local.member_token);
+        const restored = await safeRestoreSession(local.member_id, local.member_token, "chat");
         if (cancelled || !isMessageContextCurrent(context)) return;
         if (restored.status === "expired") {
           clearSession();

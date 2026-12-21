@@ -1,5 +1,44 @@
 import { test, expect } from "./fixtures";
 
+test("chat navigation keeps presence active and an actual hide sends one inactive signal", async ({ app, page }) => {
+  app.makeMessages(3);
+  const states: string[] = [];
+  await page.route("**/api/push/presence", async route => {
+    const { currentPage, isActive } = route.request().postDataJSON();
+    states.push(currentPage + (isActive ? "+" : "-"));
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.goto("/chat");
+  await expect(page.locator("[data-message-id]")).toHaveCount(3);
+  await expect.poll(() => states.includes("chat+")).toBe(true);
+  await page.locator('a[href="/me"]').first().click();
+  await expect.poll(() => states.includes("me+")).toBe(true);
+  await page.locator('a[href="/settings?from=me"]').first().click();
+  await expect.poll(() => states.includes("settings+")).toBe(true);
+  await page.locator('a[href="/chat"]').first().click();
+  await expect(page.locator("[data-message-id]")).toHaveCount(3);
+  await expect.poll(() => states.at(-1)).toBe("chat+");
+  expect(states.filter(state => state.endsWith("-"))).toEqual([]);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("pagehide"));
+  });
+  await expect.poll(() => states.at(-1)).toBe("chat-");
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "visibilityState");
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("pageshow"));
+  });
+  await expect.poll(() => states.at(-1)).toBe("chat+");
+  expect(states.filter(state => state.endsWith("-"))).toEqual(["chat-"]);
+  const other = await page.context().newPage();
+  await other.goto("/fixture-cache.html");
+  await other.evaluate(() => localStorage.removeItem("family-chat:session"));
+  await expect(page).toHaveURL(/\/$/);
+  await expect.poll(() => states.filter(state => state.endsWith("-"))).toEqual(["chat-", "chat-"]);
+});
+
 test("a visibility, pageshow, focus and online burst refreshes chat only once", async ({ app, page }) => {
   app.makeMessages(5);
   await page.goto("/chat");

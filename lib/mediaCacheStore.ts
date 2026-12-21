@@ -1,5 +1,5 @@
 import type { LocalSession } from "@/lib/authLocal";
-import { captureMessageCacheContext, currentMessageCacheVersion, invalidateMessageCacheContext, isMessageContextCurrent,
+import { captureMessageCacheContext, currentMessageCacheVersion, invalidateMessageCacheContext, isMessageContextCurrent, messageIdentityMatches,
   type MessageCacheContext } from "@/lib/messageCacheLifecycle";
 
 type CacheOwner = Pick<LocalSession, "family_id" | "member_id" | "member_token">;
@@ -14,7 +14,9 @@ const generations = new Map<string, number>();
 const clearListeners = new Set<(ownerPrefix: string) => void>();
 let cacheQueue: Promise<unknown> = Promise.resolve();
 let cacheReady: Promise<Cache> | null = null;
-let cacheIndexReady: Promise<Map<string, MediaEntryMeta>> | null = null;
+const INDEX_REVISION = MEDIA_CACHE_NAME + ":revision";
+type MediaIndex = { entries: Map<string, MediaEntryMeta>; bytes: number; revision: string };
+let index: MediaIndex | null = null;
 
 export function onMediaCacheOwnerCleared(listener: (ownerPrefix: string) => void): () => void {
   clearListeners.add(listener);
@@ -46,7 +48,7 @@ export function mediaCacheGenerationKey(generation: MediaCacheGeneration): strin
 
 export function isMediaCacheGenerationCurrent(session: CacheOwner, generation: MediaCacheGeneration): boolean {
   return (generations.get(mediaCacheOwner(session)) ?? 0) === generation.local &&
-    isMessageContextCurrent(generation.context);
+    messageIdentityMatches(session, generation.context.identity) && isMessageContextCurrent(generation.context);
 }
 
 function serialized<T>(operation: () => Promise<T>): Promise<T> {
@@ -62,43 +64,83 @@ async function openMediaCache(): Promise<Cache> {
       .then(() => caches.open(MEDIA_CACHE_NAME))
       .catch((error) => {
         cacheReady = null;
-        cacheIndexReady = null;
+        index = null;
         throw error;
       });
   }
   return cacheReady;
 }
 
-async function openMediaCacheIndex(cache: Cache): Promise<Map<string, MediaEntryMeta>> {
-  if (!cacheIndexReady) {
-    cacheIndexReady = (async () => {
-      const index = new Map<string, MediaEntryMeta>();
-      const keys = await cache.keys();
-      const entries = await Promise.all(
-        keys.map(async (request) => {
-          const response = await cache.match(request);
-          return {
-            url: request.url,
-            request,
-            size: Number(response?.headers.get("x-media-cache-bytes") ?? 0),
-            storedAt: Number(response?.headers.get("x-media-cache-stored-at") ?? 0),
-          };
-        }),
-      );
-      for (const entry of entries) {
-        index.set(entry.url, {
-          request: entry.request,
-          size: entry.size,
-          storedAt: entry.storedAt,
-        });
-      }
-      return index;
-    })().catch((error) => {
-      cacheIndexReady = null;
-      throw error;
-    });
+// Do not hold a tab-wide lock across downloads or puts. A suspended old
+// session must not block a new login. Only reconcile metadata and evict here.
+async function withIndexLock(work: () => Promise<void>): Promise<void> {
+  if (typeof navigator !== "undefined" && navigator.locks) {
+    await navigator.locks.request(MEDIA_CACHE_NAME, work);
+  } else {
+    await work();
   }
-  return cacheIndexReady;
+}
+
+function revision(): string | null {
+  try { return window.localStorage.getItem(INDEX_REVISION); }
+  catch { return null; }
+}
+
+function publishRevision(): string {
+  const next = crypto.randomUUID();
+  try { window.localStorage.setItem(INDEX_REVISION, next); }
+  catch { /* Without shared storage the next writer rebuilds its index. */ }
+  return next;
+}
+
+async function recordWrite(cache: Cache, entry: MediaEntryMeta): Promise<void> {
+  const key = entry.request.url;
+  const previous = index;
+  const seen = revision();
+  // Only a random revision is shared. Refresh membership when another tab
+  // wrote, and reuse metadata for immutable refs that are still present.
+  const current: MediaIndex = previous && previous.revision === seen
+    ? previous : { entries: new Map(), bytes: 0, revision: "" };
+  if (current !== previous) {
+    const keys = await cache.keys();
+    const records = await Promise.all(keys.map(async request => {
+      if (request.url === key) return entry;
+      const known = previous?.entries.get(request.url);
+      if (known) return known;
+      const response = await cache.match(request);
+      if (!response) return null;
+      return {
+        request,
+        size: Number(response.headers.get("x-media-cache-bytes") ?? 0),
+        storedAt: Number(response.headers.get("x-media-cache-stored-at") ?? 0),
+      };
+    }));
+    for (const record of records) {
+      if (!record) continue;
+      current.entries.set(record.request.url, record);
+      current.bytes += record.size;
+    }
+  } else {
+    current.bytes += entry.size - (current.entries.get(key)?.size ?? 0);
+    current.entries.set(key, entry);
+  }
+
+  if (current.entries.size > MAX_MEDIA_CACHE_ENTRIES || current.bytes > MAX_MEDIA_CACHE_BYTES) {
+    const oldest = [...current.entries.values()].sort((a, b) => a.storedAt - b.storedAt);
+    for (const item of oldest) {
+      if (current.entries.size <= MAX_MEDIA_CACHE_ENTRIES && current.bytes <= MAX_MEDIA_CACHE_BYTES) break;
+      await cache.delete(item.request);
+      current.entries.delete(item.request.url);
+      current.bytes -= item.size;
+    }
+  }
+  // Under Web Locks only the last writer holds this revision. Do not
+  // generate a cross-tab storage event for every photo in the same grid.
+  const raced = revision() !== seen;
+  if (current !== previous || raced || typeof navigator === "undefined" || !navigator.locks) {
+    current.revision = publishRevision();
+  }
+  index = raced ? null : current;
 }
 
 export async function readCachedImageBlob(
@@ -131,10 +173,8 @@ export async function writeCachedImageBlob(
     await serialized(async () => {
       if (!isMediaCacheGenerationCurrent(session, generation)) return;
       const cache = await openMediaCache();
-      const index = await openMediaCacheIndex(cache);
       if (!isMediaCacheGenerationCurrent(session, generation)) return;
       const key = mediaCacheKey(session, ref, generation.context.version);
-      if (index.has(key)) return;
       if (await cache.match(key)) return;
       if (!isMediaCacheGenerationCurrent(session, generation)) return;
       const storedAt = Date.now();
@@ -145,28 +185,16 @@ export async function writeCachedImageBlob(
           "x-media-cache-stored-at": String(storedAt),
         },
       }));
-      if (!isMediaCacheGenerationCurrent(session, generation)) {
-        await cache.delete(key);
-        return;
-      }
-      index.set(key, { request: new Request(key), size: blob.size, storedAt });
-      let count = index.size;
-      if (count <= MAX_MEDIA_CACHE_ENTRIES) {
-        let bytes = 0;
-        for (const meta of index.values()) bytes += meta.size;
-        if (bytes <= MAX_MEDIA_CACHE_BYTES) return;
-      }
-      const entries = [...index.entries()].sort((a, b) => a[1].storedAt - b[1].storedAt);
-      let bytes = entries.reduce((sum, [, meta]) => sum + meta.size, 0);
-      for (const [entryKey, meta] of entries) {
-        if (count <= MAX_MEDIA_CACHE_ENTRIES && bytes <= MAX_MEDIA_CACHE_BYTES) break;
-        await cache.delete(meta.request);
-        index.delete(entryKey);
-        bytes -= meta.size;
-        count -= 1;
-      }
+      await withIndexLock(async () => {
+        if (!isMediaCacheGenerationCurrent(session, generation)) {
+          await cache.delete(key);
+          return;
+        }
+        await recordWrite(cache, { request: new Request(key), size: blob.size, storedAt });
+      });
     });
   } catch {
+    index = null;
     // Quota/private-mode failures must not prevent showing or sending media.
   }
 }
@@ -178,15 +206,18 @@ export function clearImageCacheForSession(session: CacheOwner, alreadyInvalidate
   generations.set(owner, (generations.get(owner) ?? 0) + 1);
   clearListeners.forEach((listener) => listener(owner));
   if (typeof caches === "undefined") return Promise.resolve();
-  return serialized(async () => {
+  return serialized(() => withIndexLock(async () => {
     const cache = await openMediaCache();
-    const index = await openMediaCacheIndex(cache);
+    // Logout must also cover writes from other tabs, even before a storage event.
+    const keys = await cache.keys();
     const prefix = CACHE_KEY_ORIGIN + owner;
     const currentPrefix = prefix + encodeURIComponent(currentMessageCacheVersion(session) ?? "unavailable") + "/";
-    const staleKeys = [...index.entries()].filter(
-      ([url]) => url.startsWith(prefix) && !url.startsWith(currentPrefix),
-    );
-    await Promise.all(staleKeys.map(([, meta]) => cache.delete(meta.request)));
-    for (const [url] of staleKeys) index.delete(url);
-  }).catch(() => undefined);
+    const stale = keys.filter(({ url }) => url.startsWith(prefix) && !url.startsWith(currentPrefix));
+    index = null;
+    try {
+      await Promise.all(stale.map(request => cache.delete(request)));
+    } finally {
+      publishRevision();
+    }
+  })).catch(() => undefined);
 }

@@ -91,6 +91,33 @@ describe("member image cache", () => {
     expect(await store.readCachedImageBlob(owner, `${ref}-old`)).toBeNull();
   });
 
+  it("includes other tabs in quota accounting and rewrites a missing indexed image", async () => {
+    const first = await loadStore();
+    const image = new Blob(["x"]);
+    Object.defineProperty(image, "size", { value: 25 * 1024 * 1024 });
+    let time = 1000;
+    vi.spyOn(Date, "now").mockImplementation(() => time++);
+    await first.writeCachedImageBlob(owner, ref, image);
+    vi.resetModules();
+    const second = await loadStore();
+    await second.writeCachedImageBlob(owner, ref + "-2", image);
+    await first.writeCachedImageBlob(owner, ref + "-3", image);
+    expect(entries.size).toBe(2);
+    expect(await first.readCachedImageBlob(owner, ref)).toBeNull();
+    entries.delete(first.mediaCacheKey(owner, ref + "-3"));
+    await first.writeCachedImageBlob(owner, ref + "-3", image);
+    expect(await first.readCachedImageBlob(owner, ref + "-3")).not.toBeNull();
+  });
+
+  it("does not rescan the cache for each write in one tab", async () => {
+    const store = await loadStore();
+    for (let i = 0; i < 48; i++) {
+      await store.writeCachedImageBlob(owner, ref + i, new Blob(["sample"]));
+    }
+    expect(cache.keys).toHaveBeenCalledTimes(1);
+    expect(cache.match.mock.calls.length).toBeLessThanOrEqual(48);
+  });
+
   it("tolerates storage denial and quota failures", async () => {
     const store = await loadStore();
     cache.put.mockRejectedValueOnce(new DOMException("quota", "QuotaExceededError"));

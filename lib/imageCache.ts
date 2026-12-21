@@ -16,43 +16,54 @@ import {
   writeCachedImageBlob,
   type MediaCacheGeneration,
 } from "@/lib/mediaCacheStore";
-import { subscribeImage } from "@/lib/imageTransfers";
+import { readThumbnail, subscribeImage } from "@/lib/imageTransfers";
+import { MESSAGE_SESSION_KEY, MESSAGE_VERSION_PREFIX } from "@/lib/messageCacheLifecycle";
 export { mediaCacheKey } from "@/lib/mediaCacheStore";
 
 const MAX_READY_OBJECT_URLS = 32;
+// Bound retained, encoded blobs. In-use images stay pinned until released.
+const MAX_READY_BYTES = 16 * 1024 * 1024;
 
 interface ReadyObjectUrlEntry {
   owner: string;
   generation: MediaCacheGeneration;
   session: LocalSession;
   url: string;
+  bytes: number;
   activeRefs: number;
 }
 
 const readyObjectUrls = new Map<string, ReadyObjectUrlEntry>();
+let readyBytes = 0;
 let ownerClearUnsubscribed = true;
+
+function dropReadyImage(key: string, entry: ReadyObjectUrlEntry) {
+  if (readyObjectUrls.get(key) !== entry) return;
+  readyObjectUrls.delete(key);
+  readyBytes -= entry.bytes;
+  URL.revokeObjectURL(entry.url);
+}
 
 function ensureOwnerClearListener(): void {
   if (!ownerClearUnsubscribed) return;
   ownerClearUnsubscribed = false;
-  onMediaCacheOwnerCleared((owner) => {
+  const purge = (owner?: string) => {
     for (const [key, entry] of readyObjectUrls) {
-      if (entry.owner === owner && !isMediaCacheGenerationCurrent(entry.session, entry.generation)) {
-        URL.revokeObjectURL(entry.url);
-        readyObjectUrls.delete(key);
+      if ((!owner || entry.owner === owner) && !isMediaCacheGenerationCurrent(entry.session, entry.generation)) {
+        dropReadyImage(key, entry);
       }
     }
+  };
+  onMediaCacheOwnerCleared(purge);
+  window.addEventListener("storage", ({ key }) => {
+    if (!key || key === MESSAGE_SESSION_KEY || key.startsWith(MESSAGE_VERSION_PREFIX)) purge();
   });
 }
 
 function evictOverflowObjectUrls(): void {
-  if (readyObjectUrls.size <= MAX_READY_OBJECT_URLS) return;
   for (const [key, entry] of readyObjectUrls) {
-    if (readyObjectUrls.size <= MAX_READY_OBJECT_URLS) break;
-    if (entry.activeRefs <= 0) {
-      URL.revokeObjectURL(entry.url);
-      readyObjectUrls.delete(key);
-    }
+    if (readyObjectUrls.size <= MAX_READY_OBJECT_URLS && readyBytes <= MAX_READY_BYTES) break;
+    if (entry.activeRefs <= 0) dropReadyImage(key, entry);
   }
 }
 
@@ -61,12 +72,10 @@ function getReadyObjectUrl(
   session: LocalSession,
   generation: MediaCacheGeneration,
 ): ReadyObjectUrlEntry | null {
-  ensureOwnerClearListener();
   const entry = readyObjectUrls.get(key);
   if (!entry) return null;
   if (!isMediaCacheGenerationCurrent(session, generation) || !isMediaCacheGenerationCurrent(entry.session, entry.generation)) {
-    URL.revokeObjectURL(entry.url);
-    readyObjectUrls.delete(key);
+    dropReadyImage(key, entry);
     return null;
   }
   // Refresh LRU order.
@@ -110,6 +119,7 @@ interface CachedImageOptions {
   messageId?: string | null;
   contextEventId?: string | null;
   enabled?: boolean;
+  thumbnail?: boolean;
 }
 
 export interface CachedImage extends ResolvedMedia {
@@ -172,6 +182,7 @@ export function useCachedImage(
   const messageId = options.messageId ?? null;
   const contextEventId = options.contextEventId ?? null;
   const enabled = options.enabled ?? true;
+  const thumbnail = options.thumbnail ?? false;
   const request = useMemo(() => ({ session, ref, messageId, contextEventId, enabled }),
     [session, ref, messageId, contextEventId, enabled]);
   const [result, setResult] = useState<{ request: typeof request; media: CachedImage } | null>(null);
@@ -207,10 +218,7 @@ export function useCachedImage(
       entryReleased = true;
       retainedEntry.activeRefs = Math.max(0, retainedEntry.activeRefs - 1);
       if (!isMediaCacheGenerationCurrent(retainedEntry.session, retainedEntry.generation)) {
-        if (readyObjectUrls.get(cacheKey) === retainedEntry) {
-          URL.revokeObjectURL(retainedEntry.url);
-          readyObjectUrls.delete(cacheKey);
-        }
+        dropReadyImage(cacheKey, retainedEntry);
       } else {
         evictOverflowObjectUrls();
       }
@@ -226,7 +234,8 @@ export function useCachedImage(
     const release = subscribeImage(cacheKey, async (signal, progress) => {
       const cancelled = () => signal.aborted || !current();
       if (cancelled()) return null;
-      const cached = await readCachedImageBlob(session, ref, activeGeneration);
+      const read = () => readCachedImageBlob(session, ref, activeGeneration);
+      const cached = await (thumbnail ? readThumbnail(read) : read());
       if (cancelled()) return null;
       if (cached) return cached;
 
@@ -274,9 +283,11 @@ export function useCachedImage(
               generation: activeGeneration,
               session,
               url: created,
+              bytes: source.size,
               activeRefs: 0,
             };
             readyObjectUrls.set(cacheKey, entry);
+            readyBytes += entry.bytes;
             retain(entry);
             evictOverflowObjectUrls();
             url = created;
@@ -291,7 +302,7 @@ export function useCachedImage(
       release();
       releaseRetained();
     };
-  }, [request, session, ref, messageId, contextEventId, enabled, cacheKey]);
+  }, [request, session, ref, messageId, contextEventId, enabled, cacheKey, thumbnail]);
 
   // Offscreen storage tiles must keep url null so the browser drops <img> bitmaps.
   if (!enabled && isStorageRef) {

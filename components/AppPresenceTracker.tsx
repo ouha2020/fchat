@@ -1,108 +1,64 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 
-import { loadSession } from "@/lib/authLocal";
+import { loadSession, subscribeSessionChanges, type LocalSession } from "@/lib/authLocal";
 import { foregroundInterval, inForeground } from "@/lib/foreground";
+import { messageIdentityMatches } from "@/lib/messageCacheLifecycle";
 import { updatePushPresence } from "@/lib/pushNotificationService";
 
 export default function AppPresenceTracker() {
-  const pathname = usePathname();
-  const currentPage = pageName(pathname);
-  const pageRef = useRef(currentPage);
-  const lastActiveSentRef = useRef(-Infinity);
-  const inactiveRef = useRef(false);
+  const currentPage = pageName(usePathname());
+  const active = useRef<{ session: LocalSession; page: string; sentAt: number } | null>(null);
 
-  const syncHeartbeatRef = useRef<(() => void) | null>(null);
+  const report = useEffectEvent((visible: boolean) => {
+    const previous = active.current;
+    const session = visible ? loadSession() : null;
+    if (previous && !messageIdentityMatches(session, previous.session)) {
+      active.current = null;
+      if (navigator.onLine !== false) {
+        updatePushPresence(previous.session, false, true, previous.page);
+      }
+    }
+    if (!session || !inForeground()) return;
+    const now = performance.now();
+    if (active.current?.page === currentPage && now - active.current.sentAt < 200) return;
+    updatePushPresence(session, true, false, currentPage);
+    active.current = { session, page: currentPage, sentAt: now };
+  });
 
+  // The layout survives client navigation. Only real document or identity
+  // changes can retire presence, never a page component's cleanup.
   useEffect(() => {
-    let stopHeartbeat: (() => void) | null = null;
-
-    const sendActive = (force = false) => {
-      const page = pageRef.current;
-      // Chat owns a tighter presence loop for message Push suppression.
-      if (page === "chat" || !inForeground()) return;
-      const session = loadSession();
-      if (!session) return;
-      const now = performance.now();
-      if (force || inactiveRef.current || now - lastActiveSentRef.current >= 200) {
-        updatePushPresence(session, true, false, page);
-        lastActiveSentRef.current = now;
-      }
-      inactiveRef.current = false;
-    };
-
-    const sendInactive = () => {
-      const page = pageRef.current;
-      if (page === "chat") return;
-      const session = loadSession();
-      if (!inactiveRef.current && session && navigator.onLine !== false) {
-        updatePushPresence(session, false, true, page);
-      }
-      inactiveRef.current = true;
-    };
-
-    const syncHeartbeat = () => {
-      if (pageRef.current === "chat") {
-        stopHeartbeat?.();
-        stopHeartbeat = null;
-        return;
-      }
-      if (!stopHeartbeat) {
-        stopHeartbeat = foregroundInterval(() => sendActive(), 30_000);
-      }
-    };
-    syncHeartbeatRef.current = syncHeartbeat;
-
-    const handleResume = () => {
-      if (pageRef.current === "chat") return;
-      if (!inForeground()) {
-        sendInactive();
-        return;
-      }
-      syncHeartbeat();
-      sendActive();
-    };
-
-    const handleHide = () => {
-      if (pageRef.current === "chat") return;
-      sendInactive();
-    };
-
-    syncHeartbeat();
-    handleResume();
-    document.addEventListener("visibilitychange", handleResume);
-    window.addEventListener("focus", handleResume);
-    window.addEventListener("online", handleResume);
-    window.addEventListener("pageshow", handleResume);
-    window.addEventListener("pagehide", handleHide);
-    window.addEventListener("beforeunload", handleHide);
+    const sync = () => report(inForeground());
+    const hide = () => report(false);
+    const stopHeartbeat = foregroundInterval(sync, 30_000);
+    const unsubscribe = subscribeSessionChanges(() => {
+      if (!active.current || !messageIdentityMatches(loadSession(), active.current.session)) sync();
+    });
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("focus", sync);
+    window.addEventListener("online", sync);
+    window.addEventListener("offline", sync);
+    window.addEventListener("pageshow", sync);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("beforeunload", hide);
     return () => {
-      syncHeartbeatRef.current = null;
-      stopHeartbeat?.();
-      stopHeartbeat = null;
-      document.removeEventListener("visibilitychange", handleResume);
-      window.removeEventListener("focus", handleResume);
-      window.removeEventListener("online", handleResume);
-      window.removeEventListener("pageshow", handleResume);
-      window.removeEventListener("pagehide", handleHide);
-      window.removeEventListener("beforeunload", handleHide);
+      unsubscribe();
+      stopHeartbeat();
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("focus", sync);
+      window.removeEventListener("online", sync);
+      window.removeEventListener("offline", sync);
+      window.removeEventListener("pageshow", sync);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("beforeunload", hide);
     };
   }, []);
 
   useEffect(() => {
-    const previousPage = pageRef.current;
-    pageRef.current = currentPage;
-    syncHeartbeatRef.current?.();
-    if (previousPage === currentPage) return;
-    if (currentPage === "chat" || !inForeground()) return;
-    const session = loadSession();
-    if (!session) return;
-    // Update active page without emitting an intermediate active:false.
-    updatePushPresence(session, true, false, currentPage);
-    lastActiveSentRef.current = performance.now();
-    inactiveRef.current = false;
+    report(inForeground());
   }, [currentPage]);
 
   return null;

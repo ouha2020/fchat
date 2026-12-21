@@ -46,12 +46,13 @@ export default function HomePage() {
       const context = captureMessageCacheContext(local);
       // Only returning members need the chat bundle during the identity check.
       router.prefetch("/chat");
-      const { safeRestoreSession } = await import("@/lib/familyService");
+      const { prepareChatHandoff, safeRestoreSession } = await import("@/lib/familyService");
       if (cancelled || creating.current || !isMessageContextCurrent(context)) return;
       const result = await safeRestoreSession(local.member_id, local.member_token);
       if (cancelled || creating.current || !isMessageContextCurrent(context)) return;
       if (result.status === "valid") {
         saveSession(result.session);
+        prepareChatHandoff(result.session, context);
         router.replace("/chat");
         return;
       }

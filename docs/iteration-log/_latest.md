@@ -57,6 +57,13 @@
 - **validate / review**　隔离副本安装锁定依赖，lint、类型检查、268 项单测和生产构建通过。7 项 Chromium 专项覆盖聊天、重要通知、日程和个人页。另在本地生产构建验证 360、390、430px 下的欢迎、加入及注册页面，确认 14 张保留图标可加载、离线回退正常、模拟 v15 缓存升级保留媒体缓存。
 - **风险与后续**　旧的心情树直达地址返回 404。未测试 iOS 或 Android 真机。回滚时一并恢复旧图标与预缓存清单，并更新缓存版本。
 
+## 2026-12-20 · R52 家庭相册时光日历与图片预览
+
+- **audit / select**　Antigravity，TASKS_UI.md P2/P3。基于用户在 Stitch Canvas 确认的方案 C（`17628648763716034709`），优化 `/album`（时光相册 × 日历生活双模式、温暖空状态、统一深色灯箱）和 `/image-preview`（顶部圆形返回与日期 + 底部安全区单行毛玻璃操作栏），沿用现有 `AlbumItem` 与 RPC。
+- **implement**　`lib/format.ts` 新增 `dayShort` / `monthLong` / `weekdayLong` 缓存格式；`lib/i18n.ts` 对称补齐三语（zh/ja/en）相册视图、日历、空态与灯箱提示键；`app/album/page.tsx` 按本地时区聚合月份和日期，支持两档模式切换、月份跳转、`recordedDaysCount` 汇总、日历格照片封面（选中态精调为暖相纸白 `#fffdf9` 内边、深林绿细外框与轻柔浮起投影，并尊重 `prefers-reduced-motion`）及底部联动当日卡片，空态采用居中纯白卡片与相框嫩芽线性图标，灯箱与预览统一 `#0b0c0b` 画布；`app/image-preview/page.tsx` 精简顶栏并把「设为背景 / 查看原图」迁至底部单行毛玻璃胶囊栏。同步 `DESIGN_SYSTEM.md`、`TASKS_UI.md` 和 `tests/browser/family-actions.spec.ts`。
+- **validate / review**　首轮 Playwright 发现 `recordedDaysCount` 浅拷贝滞留为 `0` 及 `day` 模式在 `zh-CN` 输出 `12/18`，已修正为直接写回原分组对象并改用 `dayShort`（`12月18日`）。`family-actions.spec.ts`、`app-regression.spec.ts`、`chat-row-layout.spec.ts`、`member-session.spec.ts` 共 44 项合成 Chromium 用例最终全部通过（覆盖 360/390/430px 三宽、中日英切换、读取重试、删除焦点恢复与设壁纸确认）。本轮未改数据库、API、RPC、Storage、Push 或 Service Worker。最终 `lint`、`typecheck`、`test`、`build` 与 `git diff --check` 在本次记录后统一执行验证。
+- **风险与后续**　浏览器验证使用合成数据，真机手势滑动、系统安全区、动态大字体及真实图片签名加载仍待真机复核。回滚时仅需撤销本轮 `feat/r52-album-calendar-preview` 分支改动（恢复 `app/album/page.tsx`、`app/image-preview/page.tsx`、`lib/format.ts`、新增 i18n 键及对应文档与测试）。
+
 ## 2026-12-20 · R51 受邀注册与入口联调
 
 - **audit / select**　Codex，TASKS_UI.md P2。注册页与加入页共用返回、标题和提交控件，保留受邀邮箱、家庭代码直达、登录与密码找回。

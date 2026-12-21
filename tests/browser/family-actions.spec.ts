@@ -384,3 +384,109 @@ test("profile shortcut opens a filtered week and returns to the profile at its p
   await expect(link).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(previous, 0);
 });
+
+test("album switches between timeline and calendar life views, links day cards and fits 360/390/430px in zh/ja/en", async ({ page, app }) => {
+  app.album = [
+    { id: "60000000-0000-4000-8000-000000000101", image_ref: "storage://chat-images/family/" + session.family_id + "/d18a.png", owner_member_id: session.member_id, source_message_id: null, created_at: "2026-12-18T12:00:00Z" },
+    { id: "60000000-0000-4000-8000-000000000102", image_ref: "storage://chat-images/family/" + session.family_id + "/d18b.png", owner_member_id: session.member_id, source_message_id: null, created_at: "2026-12-18T10:00:00Z" },
+    { id: "60000000-0000-4000-8000-000000000103", image_ref: "storage://chat-images/family/" + session.family_id + "/d04.png", owner_member_id: session.member_id, source_message_id: null, created_at: "2026-12-04T12:00:00Z" },
+    { id: "60000000-0000-4000-8000-000000000104", image_ref: "storage://chat-images/family/" + session.family_id + "/n21.png", owner_member_id: session.member_id, source_message_id: null, created_at: "2026-11-21T12:00:00Z" },
+  ];
+  await page.goto("/album");
+  await expect(page.getByRole("button", { name: "时光相册", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("heading", { name: "2026年12月" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "2026年11月" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "在日历生活中查看 2026年12月" })).toContainText("记录 2 天 · 3 张");
+
+  await page.getByRole("button", { name: "在日历生活中查看 2026年12月" }).click();
+  await expect(page.getByRole("button", { name: "日历生活", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("本月记录 2 天 · 3 张照片", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /12月18日/ })).toBeVisible();
+  await expect(page.getByText("当日 2 张", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: /2026\/12\/04，1 张照片/ }).click();
+  await expect(page.getByRole("heading", { name: /12月4日/ })).toBeVisible();
+  await expect(page.getByText("当日 1 张", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "上个月", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "2026年11月" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /11月21日/ })).toBeVisible();
+
+  for (const width of [360, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+    const calBtnBox = (await page.getByRole("button", { name: "日历生活", exact: true }).boundingBox())!;
+    expect(calBtnBox.height).toBeGreaterThanOrEqual(40);
+    const prevBox = (await page.getByRole("button", { name: "上个月", exact: true }).boundingBox())!;
+    expect(prevBox.height).toBeGreaterThanOrEqual(44);
+    const novSection = page.locator('section[aria-label="2026年11月"]');
+    const selBox = (await novSection.locator('button[aria-pressed="true"]').boundingBox())!;
+    const day20Box = (await novSection.getByText("20", { exact: true }).boundingBox())!;
+    const day22Box = (await novSection.getByText("22", { exact: true }).boundingBox())!;
+    expect(day20Box.x + day20Box.width).toBeLessThanOrEqual(selBox.x + 0.5);
+    expect(selBox.x + selBox.width).toBeLessThanOrEqual(day22Box.x + 0.5);
+  }
+
+  await page.getByRole("button", { name: /^第 4 张照片/ }).click();
+  const dialog = page.getByRole("dialog", { name: /^第 4 张照片/ });
+  await expect(dialog).toContainText("11月21日 · 4 / 4");
+  await expect(dialog).toContainText("左右滑动切换照片 · 点击图片返回相册");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  for (const [lang, timelineLabel, calendarLabel] of [
+    ["ja", "タイムライン", "カレンダー"],
+    ["en", "Timeline", "Calendar"],
+  ] as const) {
+    await page.evaluate((value) => localStorage.setItem("family-chat:language", value), lang);
+    await page.reload();
+    await page.setViewportSize({ width: 360, height: 844 });
+    await page.getByRole("button", { name: calendarLabel, exact: true }).click();
+    await expect(page.getByRole("button", { name: timelineLabel, exact: true })).toHaveAttribute("aria-pressed", "false");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+  }
+});
+
+test("album warm empty state shows sprout frame card and links back to chat", async ({ page, app }) => {
+  app.album = [];
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/album");
+  await expect(page.getByRole("heading", { name: "还没有收入相册的照片" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "返回聊天", exact: true }).last()).toHaveAttribute("href", "/chat");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+});
+
+test("image preview keeps minimal top bar and single-row bottom action dock across 360/390/430px", async ({ page, app }) => {
+  app.makeMessages(2);
+  Object.assign(app.messages[1], {
+    message_type: "image",
+    content: null,
+    created_at: "2026-12-18T12:00:00Z",
+    image_url: `storage://chat-images/${session.family_id}/fixture.png`,
+  });
+  await page.goto(`/image-preview?mid=${encodeURIComponent(app.messages[1].id)}`);
+  const preview = page.locator("main img");
+  await expect(preview).toBeVisible();
+  await expect(page.getByText("12月18日", { exact: true })).toBeVisible();
+  const backBtn = page.getByRole("button", { name: "返回", exact: true });
+  const bgBtn = page.getByRole("button", { name: "设为背景", exact: true });
+  const origLink = page.getByRole("link", { name: "查看原图", exact: true });
+
+  for (const width of [360, 390, 430]) {
+    await page.setViewportSize({ width, height: 780 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+    const backBox = (await backBtn.boundingBox())!;
+    const bgBox = (await bgBtn.boundingBox())!;
+    const origBox = (await origLink.boundingBox())!;
+    expect(backBox.width).toBeGreaterThanOrEqual(44);
+    expect(backBox.height).toBeGreaterThanOrEqual(44);
+    expect(bgBox.height).toBeGreaterThanOrEqual(44);
+    expect(origBox.height).toBeGreaterThanOrEqual(44);
+    expect(Math.abs(bgBox.y - origBox.y)).toBeLessThan(2);
+    expect(bgBox.x + bgBox.width).toBeLessThan(origBox.x);
+  }
+
+  await bgBtn.click();
+  await page.getByRole("dialog", { name: "设为背景" }).getByRole("button", { name: "确认", exact: true }).click();
+  await expect(page.locator("main").getByRole("status")).toContainText("已设置为聊天背景");
+});

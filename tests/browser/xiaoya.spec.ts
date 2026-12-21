@@ -224,6 +224,38 @@ test("jump to latest appears once, including when the keyboard hides navigation"
   expect(app.count("send_message")).toBe(0);
 });
 
+test("reading history cancels a queued jump before the browser delivers scroll", async ({ page, app }) => {
+  app.makeMessages(80);
+  await page.goto("/chat");
+  const history = page.getByRole("log");
+  const last = history.locator("[data-message-id]").last();
+  await expect(last).toBeInViewport();
+  await history.evaluate(node => {
+    node.dispatchEvent(new WheelEvent("wheel", { deltaY: -500 }));
+    node.scrollTop = node.scrollHeight / 2;
+  });
+  const latest = page.getByRole("button", { name: "回到最新消息" });
+  await expect(latest).toBeVisible();
+
+  // The wheel arrives in the same frame as the queued jump. The native
+  // scroll event won't run until the next frame, too late to cancel it.
+  const keptPosition = await latest.evaluate(async button => {
+    if (!(button instanceof HTMLButtonElement)) throw new Error("Expected the jump button");
+    const log = document.querySelector<HTMLElement>("[data-chat-scroll]")!;
+    const target = Math.round(log.scrollHeight / 3);
+    requestAnimationFrame(() => {
+      log.dispatchEvent(new WheelEvent("wheel", { deltaY: -500 }));
+      log.scrollTop = target;
+    });
+    button.click();
+    await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    return Math.abs(log.scrollTop - target) <= 1;
+  });
+  expect(keptPosition).toBe(true);
+  await expect(latest).toHaveCount(1);
+  await expect(last).not.toBeInViewport();
+});
+
 test("Xiaoya enters, greets without sending, and keeps assistant and family drafts separate", async ({ page, app }) => {
   app.makeMessages(5);
   await page.goto("/chat");

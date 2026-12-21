@@ -835,6 +835,19 @@ function ChatContent() {
   const reachedHistoryStartRef = useRef(false);
   const bottomScrollTimeoutsRef = useRef<number[]>([]);
   const bottomScrollRequestRef = useRef(0);
+  const cancelBottomScroll = useCallback(() => {
+    bottomScrollRequestRef.current += 1;
+    bottomScrollTimeoutsRef.current.forEach((id) => window.clearTimeout(id));
+    bottomScrollTimeoutsRef.current = [];
+  }, []);
+
+  // A queued animation frame can run before the browser delivers scroll.
+  // Invalidate it on the gesture itself so the reader keeps their position.
+  function handleHistoryGesture() {
+    releaseHistoryAnchor();
+    cancelBottomScroll();
+  }
+
   const isIOSRef = useRef(false);
   const membersRef = useRef<FamilyMember[]>([]);
   useLayoutEffect(() => {
@@ -885,9 +898,7 @@ function ChatContent() {
     const el = messageRefs.current.get(messageId);
     if (!el) return;
     // Explicit history/notification targets take precedence over queued bottom-follow work.
-    bottomScrollRequestRef.current += 1;
-    bottomScrollTimeoutsRef.current.forEach((id) => window.clearTimeout(id));
-    bottomScrollTimeoutsRef.current = [];
+    cancelBottomScroll();
     suppressBottomScrollUntilRef.current = Date.now() + 1500;
     isNearBottomRef.current = false;
     didInitialScrollRef.current = true;
@@ -903,7 +914,7 @@ function ChatContent() {
         current === messageId ? null : current,
       );
     }, 3000);
-  }, []);
+  }, [cancelBottomScroll]);
 
   useEffect(() => {
     const html = document.documentElement;
@@ -962,8 +973,7 @@ function ChatContent() {
     window.addEventListener("orientationchange", updateAfterOrientationChange);
 
     return () => {
-      bottomScrollTimeoutsRef.current.forEach((id) => window.clearTimeout(id));
-      bottomScrollTimeoutsRef.current = [];
+      cancelBottomScroll();
       if (viewportFrame) window.cancelAnimationFrame(viewportFrame);
       if (orientationTimer) window.clearTimeout(orientationTimer);
       visualViewport?.removeEventListener("resize", updateViewportHeight);
@@ -987,7 +997,7 @@ function ChatContent() {
       body.style.height = previous.bodyHeight;
       body.style.overscrollBehavior = previous.bodyOverscrollBehavior;
     };
-  }, []);
+  }, [cancelBottomScroll]);
 
   const handleReplayEffect = useCallback((m: Message) => {
     const eff = effectFromColumns(m.effect_id, m.effect_caption);
@@ -2091,9 +2101,8 @@ function ChatContent() {
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
     releaseHistoryAnchor();
-    const request = ++bottomScrollRequestRef.current;
-    bottomScrollTimeoutsRef.current.forEach((id) => window.clearTimeout(id));
-    bottomScrollTimeoutsRef.current = [];
+    cancelBottomScroll();
+    const request = bottomScrollRequestRef.current;
 
     const primaryBehavior: ScrollBehavior =
       behavior === "smooth" && (isIOSRef.current || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
@@ -2118,7 +2127,7 @@ function ChatContent() {
       const id = window.setTimeout(() => scroll("auto", true), delay);
       bottomScrollTimeoutsRef.current.push(id);
     });
-  }, []);
+  }, [cancelBottomScroll]);
 
   function jumpToLatest() {
     suppressBottomScrollUntilRef.current = 0;
@@ -2163,13 +2172,11 @@ function ChatContent() {
       // Reading history supersedes every frame/timer from an earlier send.
       // Do this on scroll events, not the initial measurement before the
       // first forced bottom position has been applied.
-      bottomScrollRequestRef.current += 1;
-      bottomScrollTimeoutsRef.current.forEach((id) => window.clearTimeout(id));
-      bottomScrollTimeoutsRef.current = [];
+      cancelBottomScroll();
     };
     scroller.addEventListener("scroll", handleScroll, { passive: true });
     return () => scroller.removeEventListener("scroll", handleScroll);
-  }, [loading]);
+  }, [loading, cancelBottomScroll]);
 
   // Auto scroll to bottom on new messages — but only when the user is already
   // near the bottom (or on first render / own sends). Yanking the view down
@@ -2657,6 +2664,9 @@ function ChatContent() {
     const fromLog = target === event.currentTarget;
     if (!fromLog && !target.dataset.messageId) return;
     const { key } = event;
+    if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(key)) {
+      cancelBottomScroll();
+    }
     const open = key === "Enter" || key === "ContextMenu" || (event.shiftKey && key === "F10");
     if (!open && key !== "ArrowUp" && key !== "ArrowDown") return;
     const step = key === "ArrowDown" ? 1 : -1;
@@ -3994,7 +4004,8 @@ function ChatContent() {
         data-chat-scroll
         onScroll={handleMessagesScroll}
         onPointerDownCapture={releaseHistoryAnchor}
-        onWheelCapture={releaseHistoryAnchor}
+        onWheelCapture={handleHistoryGesture}
+        onTouchMoveCapture={handleHistoryGesture}
         onKeyDownCapture={releaseHistoryAnchor}
         onTouchStart={handleMessagesTouchStart}
         onTouchEnd={handleMessagesTouchEnd}

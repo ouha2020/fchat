@@ -436,6 +436,19 @@ body {
   @apply flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 font-medium hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600;
 }
 
+/* Search changes only the scroller's inset. Do not propagate that
+   measurement to every message. Older browsers retain the var() fallback. */
+@property --chat-head-height {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --chat-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 /* Fill from the bottom for short conversations. The scroll container and
    message anchors stay in chronological order for history and navigation. */
 .chat-scene [data-chat-scroll] {

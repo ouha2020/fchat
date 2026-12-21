@@ -25,7 +25,7 @@ Edit the provided HomeTree UI icon. Preserve exact silhouette, layout, transpare
 
 个人图标另经内置 Imagegen 去除棋盘格背景，保留蓝紫主体，输出真实 RGBA；四张最终图均验证含透明 alpha。
 
-使用内置 Imagegen 生成，四张独立透明 PNG。原图保留，页面通过 Next Image 按尺寸优化；无外部图片依赖。小尺寸操作图标继续使用 Heroicons。
+最初的四张透明 PNG 由内置 Imagegen 生成。当前 9 张图标统一导出为 160 × 160 透明 PNG，由 Next Image 按显示尺寸加载。需要重新导出时，可从 Git 提交 `87501f4` 取回 1254 × 1254 的原图。小尺寸操作图标继续使用 Heroicons。
 
 ## 生成提示词
 

@@ -48,8 +48,8 @@ function worker() {
 
 it("precaches the offline page and active icons, retiring only old worker caches", async () => {
   const app = worker();
-  app.cacheNames.add("family-chat-precache-v15");
-  app.cacheNames.add("family-chat-runtime-v15");
+  app.cacheNames.add("family-chat-precache-v16");
+  app.cacheNames.add("family-chat-runtime-v16");
   app.cacheNames.add("family-chat-media-v3");
   app.cacheNames.add("unrelated");
 
@@ -57,10 +57,10 @@ it("precaches the offline page and active icons, retiring only old worker caches
   expect(app.precached.sort()).toEqual([
     "/apple-icon.png", "/icon.png", "/offline", "/ui-icons/location.png", "/ui-icons/voice.png",
   ]);
-  app.cacheNames.add("family-chat-runtime-v16");
+  app.cacheNames.add("family-chat-runtime-v17");
   await app.emit("activate", {});
   expect(app.cacheNames).toEqual(new Set([
-    "family-chat-precache-v16", "family-chat-runtime-v16", "family-chat-media-v3", "unrelated",
+    "family-chat-precache-v17", "family-chat-runtime-v17", "family-chat-media-v3", "unrelated",
   ]));
 });
 

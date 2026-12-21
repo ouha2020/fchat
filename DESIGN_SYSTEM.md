@@ -169,9 +169,9 @@
 
 ### 当前资产范围
 
-- `components/ui/FamilyIcons.tsx` 按名称加载 `public/ui-icons/sprout/` 下的导航和工具图标。
-- 重要通知使用 `public/ui-icons/location.png` 和 `public/ui-icons/voice.png`。调整这些图片时同步更新 `public/sw.js` 的预缓存清单。
-- `public/ui-icons/role-father.png`、`role-mother.png`、`role-child.png`：角色选择与成员身份展示。
+- `components/ui/FamilyIcons.tsx` 按名称加载 `public/ui-icons/sprout/` 下的 160 × 160 透明 PNG，常用显示宽度为 32px。
+- 重要通知的 `location.png` 和 `voice.png` 位于 `public/ui-icons/`，原图为 96 × 96，显示为 24px。组件直接请求预缓存的 URL。替换图片时同步更新 `public/sw.js` 的缓存版本，改名时也要更新预缓存清单。
+- `public/ui-icons/role-father.png`、`role-mother.png`、`role-child.png` 为 128 × 128 的角色插图。角色选择器按 48px 显示宽度请求合适的分辨率。
 - PWA 图标 `icon.png` / `apple-icon.png` 不属于 `public/ui-icons` 体系，修改时必须按 PWA 发布规则单独验证。
 
 ### 使用规则
@@ -187,13 +187,12 @@
 
 - 新增 `public/ui-icons` 资产必须使用短横线命名，语义来自功能或对象，例如 `schedule-add.png`，不要使用临时导出名。
 - 新图标应提供明确用途、目标尺寸、可访问名称来源和 fallback 文案；没有这些信息不得进入共享组件。
-- 现有 PNG 单个文件较大，新增或替换前必须优先压缩，并确认小尺寸下仍清晰；不得为了小图标直接加入未压缩大图。
+- 新增或替换 PNG 前先按显示尺寸和屏幕像素密度优化，检查透明边缘与小尺寸清晰度。再次优化时从原始素材导出，避免反复缩放。
 - 不要在同一轮把 PNG、内联 SVG、文字符号和图标库混合大规模替换；每轮只迁移一个低风险组件或一个小图标族。
 - 引入图标库的门槛：至少两个以上页面需要同一套系统线性图标、现有 PNG 无法表达、包体影响可接受、并有明确迁移清单和回滚方案。
 
 ### 后续候选任务
 
-- P2：审计并压缩 `public/ui-icons` 现有 PNG，记录压缩前后大小和视觉差异。
 - P2：为 `IconAsset` 或局部 icon map 建立类型化清单，避免手写路径漂移。
 - P2：补齐私密/锁/播放/状态类内联 SVG 的可访问文本策略，尤其是日程紧凑入口。
 

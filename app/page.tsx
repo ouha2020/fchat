@@ -22,7 +22,8 @@ const entryClass = "welcome-entry native-press flex min-h-20 w-full touch-manipu
 const accountLinkClass = "native-press inline-flex min-h-11 min-w-11 max-w-full items-center justify-center gap-2 rounded-xl px-2 font-semibold hover:bg-white focus-visible:ring-2 focus-visible:ring-brand-600";
 const artwork = {
   src: "/welcome-home-main.png?v=no-status-20260530",
-  sizes: "(max-width: 448px) 100vw, 448px",
+  // Allow a little extra resolution for fine details on short screens.
+  sizes: "(max-height: 44rem) min(100vw, 20rem), min(100vw, 28rem)",
   fill: true,
 } as const;
 

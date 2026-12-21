@@ -80,8 +80,9 @@ export default function RoleSelect({ value, onChange, errorId, disabled }: Props
               <Image
                 src={ROLE_ICONS[opt.value]}
                 alt=""
-                width={56}
-                height={56}
+                width={48}
+                height={48}
+                sizes="48px"
                 className="h-11 w-11 object-contain min-[390px]:h-12 min-[390px]:w-12"
               />
               <span className="role-name max-w-full break-words text-sm font-medium leading-5">

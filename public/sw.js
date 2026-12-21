@@ -1,5 +1,5 @@
-const PRECACHE = "family-chat-precache-v16";
-const RUNTIME = "family-chat-runtime-v16";
+const PRECACHE = "family-chat-precache-v17";
+const RUNTIME = "family-chat-runtime-v17";
 
 const PUSH_RECEIVED = "family-chat:push-received";
 const SCHEDULE_REMINDER_RECEIVED = "family-chat:schedule-reminder";

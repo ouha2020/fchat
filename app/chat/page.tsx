@@ -1979,7 +1979,9 @@ function ChatContent() {
         if (!cancelled && isMessageContextCurrent(context)) setLoading(false);
       }
     }
-    void run();
+    // A loading boundary can mount and immediately retire a tree. Let the
+    // cleanup run before starting an identity check whose result we'd discard.
+    queueMicrotask(() => { if (!cancelled) void run(); });
     return () => {
       cancelled = true;
       manualRefreshRef.current = null;

@@ -27,10 +27,12 @@ test("a failed join restore preserves membership for a later retry", async ({ pa
 
 test("opened member content is retired when another tab signs out", async ({ page, app, context }) => {
   await page.goto("/members"); await expect(page.getByText("回归家人", { exact: true })).toBeVisible();
+  const validations = app.count("validate_member");
   const expiry = app.hold("validate_member", { data: [] });
   const other = await context.newPage(); await other.goto("/chat"); await expiry.arrived;
   expiry.release(); await expiry.finished;
   await expect(page).toHaveURL(/\/$/);
+  expect(app.count("validate_member") - validations).toBe(1);
   await expect(page.getByText("回归家人", { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("family-chat:session"))).toBeNull();
 });

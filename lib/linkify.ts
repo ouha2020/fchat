@@ -16,6 +16,10 @@ const URL_CANDIDATE =
 // ASCII sentence punctuation that usually trails a URL in prose.
 const TRAILING_PUNCTUATION = /[.,;:!?'")\]}>…]$/;
 
+export function hasLinkCandidate(text: string): boolean {
+  return text.search(URL_CANDIDATE) !== -1;
+}
+
 export function linkifyText(text: string): LinkifySegment[] {
   const segments: LinkifySegment[] = [];
   let lastIndex = 0;

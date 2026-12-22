@@ -4,7 +4,7 @@ import { observeChatMessage } from "@/lib/chatViewportObserver";
 const cleanups: (() => void)[] = [];
 let intersections: IntersectionObserverCallback[];
 let sizes: ResizeObserverCallback[];
-let observers: { unobserve: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }[];
+let observers: { observe: ReturnType<typeof vi.fn>; unobserve: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }[];
 
 beforeEach(() => {
   intersections = [];
@@ -36,6 +36,36 @@ const observe = (element: Element, handlers = callbacks()) => {
 };
 
 describe("chat viewport observer lifecycle", () => {
+  it("allocates the size observer only when the first measured row joins a text thread", () => {
+    const root = {} as Element;
+    const stop = observeChatMessage(row(root), { visibility: vi.fn() });
+    cleanups.push(stop);
+    expect(intersections).toHaveLength(1);
+    expect(sizes).toHaveLength(0);
+    const first = row(root);
+    const second = row(root);
+    observe(first);
+    observe(second);
+    expect(sizes).toHaveLength(1);
+    expect(observers[1].observe.mock.calls).toEqual([[first], [second]]);
+  });
+
+  it("only measures expanded rows while keeping fixed rows reachable", () => {
+    const root = {} as Element;
+    const visible = row(root);
+    const fixed = row(root);
+    const visibility = vi.fn();
+    observe(visible);
+    const detach = observeChatMessage(fixed, { visibility });
+    expect(observers[0].observe).toHaveBeenCalledTimes(2);
+    expect(observers[1].observe.mock.calls).toEqual([[visible]]);
+    intersections[0]([{ target: fixed, isIntersecting: true }] as IntersectionObserverEntry[], {} as IntersectionObserver);
+    expect(visibility).toHaveBeenCalledWith(true);
+    detach();
+    observe(fixed);
+    expect(observers[1].observe.mock.calls).toEqual([[visible], [fixed]]);
+  });
+
   it("keeps observer resources bounded for 1000 messages and independent chats", () => {
     const root = {} as Element;
     for (let i = 0; i < 1000; i++) observe(row(root));

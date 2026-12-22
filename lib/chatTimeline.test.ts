@@ -1,9 +1,45 @@
 import { describe, expect, it } from "vitest";
 import { makeMessage } from "@/tests/helpers/messages";
-import { createChatTimeline } from "./chatTimeline";
+import { createChatTimeline, firstExpandedRow } from "./chatTimeline";
 import { mergeMessagesById } from "./messageList";
 
 describe("incremental chat timeline", () => {
+  it("bounds the dense tail without assuming wrapped text is tall", () => {
+    const rows = Array.from({ length: 100 }, (_, i) => makeMessage({
+      id: String(i), sender_member_id: String(i % 2), content: "家".repeat(200),
+    }));
+    expect(firstExpandedRow(rows, 20)).toBe(90);
+    expect(firstExpandedRow(rows.map(row => ({ ...row, sender_member_id: "one" })), 20)).toBe(80);
+    expect(firstExpandedRow(rows.slice(0, 28), 20)).toBe(8);
+    expect(firstExpandedRow(rows.slice(0, 6), 20)).toBe(0);
+  });
+
+  it("prepends ordered pages, preserves positions and falls back for overlaps and gaps", () => {
+    const timeline = createChatTimeline();
+    const history = Array.from({ length: 300 }, (_, i) => makeMessage({ id: String(i).padStart(4, "0") }));
+    const initial = timeline.merge(history.slice(200)).rows;
+    const page = timeline.merge(history.slice(100, 200), true);
+    expect(page.rows[100]).toBe(initial[0]);
+    expect(timeline.unchangedPrefix(initial, page.rows)).toBe(0);
+    expect(timeline.merge(history.slice(0, 110).reverse(), true).rows).toEqual(history);
+    const updated = timeline.update("0217", row => ({ ...row, content: "updated" }));
+    expect(updated[217].content).toBe("updated");
+    expect(timeline.takeReceipts()).toHaveLength(300);
+  });
+  it("distinguishes a cloned assistant snapshot from a changed card on the same message", () => {
+    const timeline = createChatTimeline();
+    const card = makeMessage({ id: "card", message_type: "system", system_event_type: "assistant_card_created",
+      system_event_payload: { actor_type: "assistant", card_id: "test", status: "pending" } });
+    const original = timeline.merge([card]);
+    expect(original.added).toEqual([card]);
+    const replay = timeline.merge([structuredClone(card)]);
+    expect(replay.rows).toBe(original.rows);
+    expect(replay.added).toEqual([]);
+    expect(replay.updated).toEqual([]);
+    const cancelled = { ...card, system_event_payload: { ...card.system_event_payload, status: "cancelled" } };
+    expect(timeline.merge([cancelled]).updated).toEqual([cancelled]);
+  });
+
   it("queues new IDs only, retries failed receipts and drops them on retirement", () => {
     const timeline = createChatTimeline();
     const history = Array.from({ length: 1000 }, (_, i) => makeMessage({ id: String(i).padStart(4, "0") }));

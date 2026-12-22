@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { lazy, Suspense } from "react";
 
 import type { LocalSession } from "@/lib/authLocal";
-import { useCachedImage } from "@/lib/imageCache";
+
+const AvatarImage = lazy(() => import("./AvatarImage"));
 
 interface Props {
   session: LocalSession | null;
@@ -24,11 +25,6 @@ export default function MemberAvatarCircle({
   ariaHidden,
   mediaActive = true,
 }: Props) {
-  // Avatars read from the local image cache: once loaded (or seeded on
-  // upload) they show instantly and never re-download.
-  const avatarUrl = useCachedImage(session, avatarRef, { enabled: mediaActive }).url;
-  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
-  const showAvatar = Boolean(avatarUrl && avatarUrl !== failedAvatarUrl);
   // Spread iterates code points, so emoji nicknames keep their first glyph
   // intact instead of a broken surrogate half.
   const placeholder = ([...name][0] ?? "?").toUpperCase();
@@ -38,18 +34,11 @@ export default function MemberAvatarCircle({
       aria-hidden={ariaHidden}
       className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full ${className}`}
     >
-      {showAvatar ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={avatarUrl ?? undefined}
-          alt=""
-          className="block h-full w-full rounded-full object-cover"
-          draggable={false}
-          onError={() => setFailedAvatarUrl(avatarUrl)}
-        />
-      ) : (
-        placeholder
-      )}
+      {avatarRef && mediaActive
+        ? <Suspense fallback={placeholder}>
+            <AvatarImage session={session} avatarRef={avatarRef} placeholder={placeholder} />
+          </Suspense>
+        : placeholder}
     </div>
   );
 }

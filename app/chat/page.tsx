@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, createContext, startTransition, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import AppLoading from "@/components/AppLoading";
 import { ChatBubbleOvalLeftIcon } from "@heroicons/react/24/solid";
@@ -17,7 +17,7 @@ import { foregroundInterval, inForeground } from "@/lib/foreground";
 import Xiaoya, { XiaoyaGreeting } from "@/components/ui/Xiaoya";
 import ChatInput, { type ChatComposerHandle } from "@/components/ChatInput";
 import type { ChatTextDraft } from "@/lib/chatInputDraft";
-import ChatMessageRow, { type ChatMessageActions, useChatMessageActions, useRowSelection } from "@/components/ChatMessageRow";
+import ChatMessageRow, { ChatThreadRows, type ChatMessageActions, useChatMessageActions, useRowSelection } from "@/components/ChatMessageRow";
 import MemberAvatarCircle from "@/components/MemberAvatarCircle";
 import type { AssistantCardEdit } from "@/components/AssistantActionCard";
 import EnvWarning from "@/components/EnvWarning";
@@ -42,8 +42,7 @@ import {
 } from "@/lib/chatBackground";
 import { effectFromColumns, transformForSending, type Effect, detectEffect } from "@/lib/effects";
 import { humanizeError } from "@/lib/errors";
-import { safeRestoreSession } from "@/lib/memberRestore";
-import { createKeeperRequest } from "@/lib/keeperService";
+import { restoreEntryMember } from "@/lib/documentMemberCheck";
 import {
   dismissImportantNotification,
   getDismissedImportantIds,
@@ -61,7 +60,6 @@ import {
   memberProfileChangedStorageKey,
   readMemberProfileChanged,
 } from "@/lib/memberProfileEvents";
-import { resolveMediaUrl } from "@/lib/mediaClient";
 import { captureMessageCacheContext, isMessageContextCurrent, messageIdentityMatches,
   watchMessageContext, type MessageCacheContext } from "@/lib/messageCacheLifecycle";
 import { fileExtFromRef, triggerBlobDownload } from "@/lib/download";
@@ -72,6 +70,8 @@ import {
   isMessageVisibleToSession,
 } from "@/lib/messageList";
 import { createChatTimeline } from "@/lib/chatTimeline";
+import type { MessageSyncResult } from "@/lib/messageSync";
+import { listMessagesDelta } from "@/lib/messageService";
 import {
   deleteMessage,
   forceRefreshMessages,
@@ -91,8 +91,6 @@ import {
   uploadChatImage,
 } from "@/lib/messageRepository";
 import type { TranslationKey } from "@/lib/i18n";
-import { addAlbumItem } from "@/lib/albumService";
-import { cacheImageBlob, useCachedImage } from "@/lib/imageCache";
 import { getCurrentLocation, createGoogleMapUrl } from "@/lib/locationService";
 import { createNotificationMessageLoader } from "@/lib/notificationMessageSync";
 import {
@@ -100,14 +98,15 @@ import {
   playNotificationSound,
   vibrate,
 } from "@/lib/notify";
-import { requestMessagePush } from "@/lib/pushNotificationService";
+import { requestMessagePush, watchMessagePush } from "@/lib/messagePushClient";
 import { isUuid, safeGoogleMapsUrl } from "@/lib/security";
 import type { RecordingResult } from "@/lib/recordingService";
 import { sendScheduleCollaborationNotification } from "@/lib/scheduleCollaborationClient";
 import { resolveScheduleCreationNotification } from "@/lib/scheduleCollaborationPolicy";
-import { getSupabase, isSupabaseConfigured } from "@/lib/supabaseClient";
+import { useMemberRealtime } from "@/lib/useMemberRealtime";
+import { useIntentLink } from "@/components/ui/useIntentLink";
+import { isSupabaseConfigured } from "@/lib/supabaseConfig";
 import { withTimeout } from "@/lib/timeout";
-import { usePushNotificationControls } from "@/lib/usePushNotificationControls";
 import type { ImportantNotification } from "@/types/importantNotification";
 import type {
   AssistantActionCard,
@@ -119,12 +118,14 @@ import type { Message } from "@/types/message";
 import type { ScheduleItem } from "@/types/schedule";
 
 const ChatActionMenuItems = dynamic(() => import("@/components/ChatActionMenuItems"), { ssr: false });
+const ChatWallpaper = dynamic(() => import("@/components/ChatWallpaper"), { ssr: false });
 const ChatSearch = dynamic(() => import("@/components/ChatSearch"), { ssr: false });
 const ImportantNoticeBar = dynamic(() => import("@/components/ImportantNoticeBar"), { ssr: false });
 const EffectOverlay = dynamic(() => import("@/components/EffectOverlay"), { ssr: false });
 const KeeperRequestSheet = dynamic(() => import("@/components/KeeperRequestSheet"), { ssr: false });
 
 const MESSAGE_FALLBACK_POLL_MS = 15_000;
+const MESSAGE_SUBSCRIBED_POLL_MS = 30_000;
 const MESSAGE_FULL_VERIFY_POLL_MS = 180_000;
 const IMPORTANT_FALLBACK_POLL_MS = 30_000;
 const METADATA_FALLBACK_POLL_MS = 120_000;
@@ -144,6 +145,27 @@ const REFRESH_SUCCESS_MS = 2_000;
 const REFRESH_PULL_DISTANCE_PX = 72;
 const SCROLL_TOP_TOLERANCE_PX = 4;
 type ChatRefreshState = "idle" | "refreshing" | "success" | "failed" | "locked" | "partial";
+
+// Only allocate the next RPC's worth of IDs, even after a long offline gap.
+function takePendingIds(pending: Set<string>, limit: number) {
+  const ids: string[] = [];
+  for (const id of pending) {
+    pending.delete(id);
+    ids.push(id);
+    if (ids.length === limit) break;
+  }
+  return ids;
+}
+
+// The timeline already deduplicates rows. Keep a bounded window for
+// immediate side effects without waking a background tab to prune it.
+function rememberRecentId(ids: Set<string>, id: string) {
+  ids.add(id);
+  if (ids.size > 200) {
+    const oldest = ids.values().next().value;
+    if (oldest !== undefined) ids.delete(oldest);
+  }
+}
 const ASSISTANT_REPLY_DELAY_MS = 850;
 const MESSAGE_ACTION_MENU_MARGIN = 8;
 const MESSAGE_ACTION_MENU_FALLBACK_WIDTH = 176;
@@ -676,17 +698,41 @@ function OlderMessagesLoadingIndicator() {
 
 const readChatMembers = (session: LocalSession) => listMembers(session, { includeRemoved: true });
 
-// Independent per-list sequence numbers prevent a delayed bootstrap or polling
-// response from undoing a newer membership, notice or assistant refresh.
+interface ChatReadOptions {
+  mode?: "initial" | "background";
+  stillWanted?: () => boolean;
+  onFailure?: () => void;
+}
+
+// Only passive reads may share a pending request. A mutation, Realtime
+// invalidation or manual retry always supersedes the earlier snapshot.
 function useChatRead<T>(load: (session: LocalSession) => Promise<T>, apply: (value: T) => void) {
-  const sequence = useRef(0);
-  return useCallback(async (session: LocalSession, stillWanted?: () => boolean) => {
+  const pending = useRef<{ context: MessageCacheContext; stillWanted?: () => boolean } | null>(null);
+  useEffect(() => () => { pending.current = null; }, []);
+  return useCallback(async (session: LocalSession, options: ChatReadOptions = {}) => {
     const context = captureMessageCacheContext(session);
     if (!isMessageContextCurrent(context)) return;
-    const request = ++sequence.current;
-    const rows = await load(session);
-    if (sequence.current === request && isMessageContextCurrent(context) && (!stillWanted || stillWanted())) {
-      apply(rows);
+    const previous = pending.current;
+    if (options.mode === "background" && previous && previous.context.version === context.version &&
+        previous.context.generation === context.generation && messageIdentityMatches(previous.context.identity, session) &&
+        (previous.stillWanted?.() ?? true)) return;
+    const request = { context, stillWanted: options.stillWanted };
+    pending.current = request;
+    const wanted = () => pending.current === request && isMessageContextCurrent(context) &&
+      (options.stillWanted?.() ?? true);
+    const retire = () => { if (pending.current === request) pending.current = null; };
+    const unwatch = watchMessageContext(context, retire);
+    try {
+      const read = load(session);
+      // Manual refresh already has one deadline for its entire result.
+      const rows = await (options.mode ? withTimeout(read, CHAT_DATA_TIMEOUT_MS) : read);
+      if (wanted()) apply(rows);
+    } catch (error) {
+      if (wanted()) options.onFailure?.();
+      throw error;
+    } finally {
+      unwatch();
+      retire();
     }
   }, [load, apply]);
 }
@@ -700,6 +746,7 @@ export default function ChatPage() {
 }
 
 function ChatContent() {
+  const dockLink = useIntentLink();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -774,6 +821,10 @@ function ChatContent() {
   const findButtonRef = useRef<HTMLButtonElement>(null);
   const familyButtonRef = useRef<HTMLButtonElement>(null);
   const familyMenuRef = useRef<HTMLDialogElement>(null);
+  const [familyMenuOpen, setFamilyMenuOpen] = useState(false);
+  useLayoutEffect(() => {
+    if (familyMenuOpen) familyMenuRef.current?.showModal();
+  }, [familyMenuOpen]);
   const [keyboardRaised, setKeyboardRaised] = useState(false);
   const [historyEnded, setHistoryEnded] = useState(false);
   // A single old notification is not a continuous page of history. Preserve
@@ -810,6 +861,9 @@ function ChatContent() {
   const chatBackgroundSource = wallpaper && session && wallpaper.family === session.family_id &&
     wallpaper.member === session.member_id ? wallpaper.source : null;
   const [realtimeConnected, setRealtimeConnected] = useState(true);
+  const realtime = useMemberRealtime();
+  const messageSubscribedRef = useRef(false);
+  const redirectCursor = useRef<MessageSyncResult["redirectCursor"]>(undefined);
   const chatHeadRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const messagesContentRef = useRef<HTMLDivElement>(null);
@@ -844,7 +898,7 @@ function ChatContent() {
     };
   }, [session?.member_id]);
   const audioDownloadingRef = useRef(false);
-  const cachedMessageLimitRef = useRef<number | null>(INITIAL_CACHED_MESSAGE_LIMIT);
+  const cacheExhaustedRef = useRef(false);
   const loadingOlderMessagesRef = useRef(false);
   const preserveScrollRef = useRef<{ row: HTMLElement; top: number } | null>(null);
   const suppressBottomScrollUntilRef = useRef(0);
@@ -881,13 +935,25 @@ function ChatContent() {
   }, [messages]);
   useEffect(() => {
     const previewUrls = previewObjectUrlsRef.current;
+    const files = pendingImageFilesRef.current;
     return () => {
+      files.clear();
       previewUrls.forEach((url) => URL.revokeObjectURL(url));
       previewUrls.clear();
     };
   }, []);
+  useEffect(() => {
+    // Release after React removes the temporary bubble. Preserve the file and
+    // its URL throughout upload and while retry is available.
+    for (const [id, url] of previewObjectUrlsRef.current) {
+      if (pendingImageFilesRef.current.has(id) || messageRefs.current.has(id)) continue;
+      previewObjectUrlsRef.current.delete(id);
+      URL.revokeObjectURL(url);
+    }
+  }, [messages]);
   const pendingRealtimeMessageIdsRef = useRef<Set<string>>(new Set());
   const realtimeBatchTimerRef = useRef<number | null>(null);
+  const realtimeBatchRef = useRef<AbortController | null>(null);
   const pendingDeliveredMessageIdsRef = useRef<Set<string>>(new Set());
   const pendingReadMessageIdsRef = useRef<Set<string>>(new Set());
   const reportedDeliveredMessageIdsRef = useRef<Set<string>>(new Set());
@@ -903,7 +969,7 @@ function ChatContent() {
   const tryTriggerEffect = useCallback((messageId: string, eff: Effect | null) => {
     if (!eff) return;
     if (triggeredEffectIdsRef.current.has(messageId)) return;
-    triggeredEffectIdsRef.current.add(messageId);
+    rememberRecentId(triggeredEffectIdsRef.current, messageId);
     // Unique key per trigger forces React to unmount the previous overlay
     // so the CSS keyframes restart from 0.
     setEffectShow({ effect: eff, key: `${messageId}-${Date.now()}` });
@@ -955,30 +1021,48 @@ function ChatContent() {
         window.navigator.maxTouchPoints > 1);
 
     let viewportFrame = 0;
-    let orientationTimer = 0;
+    let settleTimer = 0;
     let lastViewportHeight = 0;
+    let lastKeyboardRaised: boolean | undefined;
 
     const applyViewportHeight = () => {
       viewportFrame = 0;
       const rawHeight = visualViewport?.height ?? window.innerHeight;
-      const height = Math.max(320, Math.round(rawHeight));
+      if (document.hidden || !Number.isFinite(rawHeight) || rawHeight <= 0) return;
       // Only collapse the shortcuts when the on-screen keyboard occupies the
       // viewport. A hardware keyboard, landscape or zoom keeps them available.
-      setKeyboardRaised(visualViewport?.scale === 1 && window.innerHeight - rawHeight > 100);
+      const raised = visualViewport?.scale === 1 && window.innerHeight - rawHeight > 100;
+      if (lastKeyboardRaised !== raised) {
+        lastKeyboardRaised = raised;
+        setKeyboardRaised(raised);
+      }
+      // In landscape the keyboard can leave less than 320px of usable space.
+      const height = Math.max(raised ? 1 : 320, Math.round(rawHeight));
       if (height === lastViewportHeight) return;
       lastViewportHeight = height;
       html.style.setProperty("--chat-viewport-height", `${height}px`);
     };
 
     const updateViewportHeight = () => {
-      if (viewportFrame) window.cancelAnimationFrame(viewportFrame);
+      if (viewportFrame || document.hidden) return;
       viewportFrame = window.requestAnimationFrame(applyViewportHeight);
     };
 
-    const updateAfterOrientationChange = () => {
+    const updateAfterTransition = () => {
+      window.clearTimeout(settleTimer);
+      if (document.hidden) {
+        window.cancelAnimationFrame(viewportFrame);
+        viewportFrame = 0;
+        return;
+      }
       updateViewportHeight();
-      if (orientationTimer) window.clearTimeout(orientationTimer);
-      orientationTimer = window.setTimeout(updateViewportHeight, 250);
+      // WebKit can report pre-transition dimensions on focus and BFCache restore.
+      settleTimer = window.setTimeout(updateViewportHeight, 250);
+    };
+    const onFieldFocus = (event: FocusEvent) => {
+      if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) {
+        updateAfterTransition();
+      }
     };
 
     html.style.overflow = "hidden";
@@ -990,19 +1074,24 @@ function ChatContent() {
     visualViewport?.addEventListener("resize", updateViewportHeight);
     visualViewport?.addEventListener("scroll", updateViewportHeight);
     window.addEventListener("resize", updateViewportHeight);
-    window.addEventListener("orientationchange", updateAfterOrientationChange);
+    window.addEventListener("orientationchange", updateAfterTransition);
+    window.addEventListener("pageshow", updateAfterTransition);
+    document.addEventListener("visibilitychange", updateAfterTransition);
+    document.addEventListener("focusin", onFieldFocus);
+    document.addEventListener("focusout", onFieldFocus);
 
     return () => {
       cancelBottomScroll();
       if (viewportFrame) window.cancelAnimationFrame(viewportFrame);
-      if (orientationTimer) window.clearTimeout(orientationTimer);
+      window.clearTimeout(settleTimer);
       visualViewport?.removeEventListener("resize", updateViewportHeight);
       visualViewport?.removeEventListener("scroll", updateViewportHeight);
       window.removeEventListener("resize", updateViewportHeight);
-      window.removeEventListener(
-        "orientationchange",
-        updateAfterOrientationChange,
-      );
+      window.removeEventListener("orientationchange", updateAfterTransition);
+      window.removeEventListener("pageshow", updateAfterTransition);
+      document.removeEventListener("visibilitychange", updateAfterTransition);
+      document.removeEventListener("focusin", onFieldFocus);
+      document.removeEventListener("focusout", onFieldFocus);
       if (previous.chatViewportHeight) {
         html.style.setProperty(
           "--chat-viewport-height",
@@ -1027,24 +1116,10 @@ function ChatContent() {
     setEffectShow({ effect: eff, key: `replay-${m.id}-${Date.now()}` });
   }, []);
 
-  const push = usePushNotificationControls(session);
-
   // Notifications: background sound + title badge, controlled by the PWA push switch.
   const [unreadCount, setUnreadCount] = useState(0);
   const pushEnabledRef = useRef(false);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
-  // Prune notifiedIdsRef periodically to prevent unbounded growth.
-  useEffect(() => {
-    const interval = window.setInterval(() => {
-      const set = notifiedIdsRef.current;
-      if (set.size > 200) {
-        const entries = [...set];
-        const keep = entries.slice(entries.length - 200);
-        notifiedIdsRef.current = new Set(keep);
-      }
-    }, 300_000);
-    return () => window.clearInterval(interval);
-  }, []);
   const resetTimeline = useCallback(() => {
     if (deliveredReportTimerRef.current) window.clearTimeout(deliveredReportTimerRef.current);
     if (readReportTimerRef.current) window.clearTimeout(readReportTimerRef.current);
@@ -1054,6 +1129,8 @@ function ChatContent() {
     pendingReadMessageIdsRef.current.clear();
     reportedDeliveredMessageIdsRef.current.clear();
     reportedReadMessageIdsRef.current.clear();
+    notifiedIdsRef.current.clear();
+    triggeredEffectIdsRef.current.clear();
     messagesRef.current = timeline.reset();
   }, [timeline]);
   useEffect(() => resetTimeline, [resetTimeline]);
@@ -1157,8 +1234,10 @@ function ChatContent() {
     setScheduleAttentionDot(readScheduleAttentionDot(session));
   }, [session]);
   useEffect(() => {
-    pushEnabledRef.current = push.enabled;
-  }, [push.enabled]);
+    pushEnabledRef.current = false;
+    if (!session) return;
+    return watchMessagePush(session, enabled => { pushEnabledRef.current = enabled; });
+  }, [session]);
 
   const markScheduleAttention = useCallback((activeSession?: LocalSession | null) => {
     const targetSession = activeSession ?? sessionRef.current;
@@ -1192,7 +1271,7 @@ function ChatContent() {
         incoming.sender_member_id &&
         !membersRef.current.some((m) => m.id === incoming.sender_member_id)
       ) {
-        refreshMemberList(activeSession).catch(() => undefined);
+        refreshMemberList(activeSession, { mode: "background" }).catch(() => undefined);
       }
 
       if (
@@ -1204,7 +1283,7 @@ function ChatContent() {
         pushEnabledRef.current &&
         !notifiedIdsRef.current.has(incoming.id)
       ) {
-        notifiedIdsRef.current.add(incoming.id);
+        rememberRecentId(notifiedIdsRef.current, incoming.id);
         if (typeof document !== "undefined" && document.hidden) {
           playNotificationSound();
           setUnreadCount((c) => c + 1);
@@ -1217,10 +1296,10 @@ function ChatContent() {
 
   const applyMessageRows = useCallback((next: Message[], context: MessageCacheContext) => {
     const activeSession = sessionRef.current;
-    if (!activeSession || !messageIdentityMatches(activeSession, context.identity) || !isMessageContextCurrent(context)) return [];
-    const { rows, added } = timeline.merge(filterVisibleMessages(next, activeSession));
-    setMessages(rows);
-    return added;
+    if (!activeSession || !messageIdentityMatches(activeSession, context.identity) || !isMessageContextCurrent(context)) return;
+    const change = timeline.merge(filterVisibleMessages(next, activeSession));
+    setMessages(change.rows);
+    return change;
   }, [timeline]);
 
   const handleSyncedMessages = useCallback(
@@ -1229,15 +1308,32 @@ function ChatContent() {
       if (!activeSession) return;
       const context = captureMessageCacheContext(activeSession);
       if (!isMessageContextCurrent(context)) return;
-      const visible = filterVisibleMessages(next, activeSession);
-      const unseenMessages = applyMessageRows(visible, context);
-      unseenMessages.forEach(handleIncomingMessageSideEffects);
-      if (activeSession && hasAssistantCardMessage(visible)) {
+      const change = applyMessageRows(next, context);
+      if (!change) return;
+      change.added.forEach(handleIncomingMessageSideEffects);
+      if (hasAssistantCardMessage(change.added) || hasAssistantCardMessage(change.updated)) {
         refreshAssistantCards(activeSession).catch(() => undefined);
       }
     },
     [applyMessageRows, handleIncomingMessageSideEffects, refreshAssistantCards],
   );
+
+  // A redirect or a slow socket can leave a gap after the initial read.
+  // Reconcile it once without advancing the ordered cursor.
+  const catchUpRedirect = useCallback((owner: LocalSession) => {
+    const cursor = redirectCursor.current;
+    if (!cursor || !messageSubscribedRef.current || !inForeground()) return;
+    redirectCursor.current = undefined;
+    const context = captureMessageCacheContext(owner);
+    if (!isMessageContextCurrent(context)) return;
+    void listMessagesDelta(owner, cursor.cursorUpdatedAt, cursor.cursorId).then(async rows => {
+      if (!rows.length || !isMessageContextCurrent(context) || sessionRef.current !== owner) return;
+      const visible = filterVisibleMessages(rows, owner);
+      handleSyncedMessages(visible);
+      const merged = await mergeRealtimeMessages(owner, visible, context);
+      if (sessionRef.current === owner) applyMessageRows(merged, context);
+    }).catch(() => undefined);
+  }, [applyMessageRows, handleSyncedMessages]);
 
   const cacheMessage = useCallback((owner: LocalSession, message: Message, context: MessageCacheContext) => {
     void mergeRealtimeMessage(owner, message, context)
@@ -1251,8 +1347,7 @@ function ChatContent() {
     const context = captureMessageCacheContext(activeSession);
     if (!isMessageContextCurrent(context)) return;
 
-    const ids = [...pendingDeliveredMessageIdsRef.current].slice(0, 300);
-    ids.forEach((id) => pendingDeliveredMessageIdsRef.current.delete(id));
+    const ids = takePendingIds(pendingDeliveredMessageIdsRef.current, 300);
     if (ids.length === 0) return;
 
     try {
@@ -1282,8 +1377,7 @@ function ChatContent() {
     const context = captureMessageCacheContext(activeSession);
     if (!isMessageContextCurrent(context)) return;
 
-    const ids = [...pendingReadMessageIdsRef.current].slice(0, 300);
-    ids.forEach((id) => pendingReadMessageIdsRef.current.delete(id));
+    const ids = takePendingIds(pendingReadMessageIdsRef.current, 300);
     if (ids.length === 0) return;
 
     try {
@@ -1420,38 +1514,49 @@ function ChatContent() {
 
   const flushRealtimeMessages = useCallback(async () => {
     const activeSession = sessionRef.current;
-    if (!activeSession) return;
+    if (!activeSession || realtimeBatchRef.current) return;
     const context = captureMessageCacheContext(activeSession);
+    if (!isMessageContextCurrent(context)) return;
 
     const pendingIds = pendingRealtimeMessageIdsRef.current;
-    const messageIds = [...pendingIds].slice(0, 100);
-    messageIds.forEach((id) => pendingIds.delete(id));
-    if (messageIds.length === 0) return;
+    const messageIds = takePendingIds(pendingIds, 100);
+    if (!messageIds.length) return;
 
+    const controller = new AbortController();
+    realtimeBatchRef.current = controller;
+    const active = () => realtimeBatchRef.current === controller &&
+      sessionRef.current === activeSession && isMessageContextCurrent(context);
+    const unwatch = watchMessageContext(context, () => controller.abort());
+    const timer = window.setTimeout(() => controller.abort(), 8000);
     try {
-      const incoming = await getMessagesByIds(activeSession, messageIds);
-      if (!isMessageContextCurrent(context)) return;
+      const incoming = await getMessagesByIds(activeSession, messageIds, controller.signal);
+      window.clearTimeout(timer);
+      if (!active()) return;
+      const batch = new Set(messageIds);
       const visible = incoming.filter((message) =>
-        isMessageVisibleToSession(message, activeSession),
+        batch.has(message.id) && isMessageVisibleToSession(message, activeSession),
       );
       if (visible.length === 0) return;
 
       handleSyncedMessages(visible);
       const next = await mergeRealtimeMessages(activeSession, visible, context);
-      if (!isMessageContextCurrent(context)) return;
+      if (!active()) return;
       applyMessageRows(next, context);
     } catch {
-      if (!isMessageContextCurrent(context)) return;
-      if (document.visibilityState !== "visible") return;
-      await syncMessages(activeSession, { onMessages: handleSyncedMessages }).catch(
+      if (!active() || !inForeground()) return;
+      void syncMessages(activeSession, { onMessages: handleSyncedMessages }).catch(
         () => undefined,
       );
     } finally {
-      if (isMessageContextCurrent(context) && pendingIds.size > 0 && !realtimeBatchTimerRef.current) {
+      window.clearTimeout(timer);
+      unwatch();
+      const resume = active();
+      if (realtimeBatchRef.current === controller) realtimeBatchRef.current = null;
+      if (resume && pendingIds.size > 0 && realtimeBatchTimerRef.current === null) {
         realtimeBatchTimerRef.current = window.setTimeout(() => {
           realtimeBatchTimerRef.current = null;
           flushRealtimeMessages().catch(() => undefined);
-        }, REALTIME_BATCH_FLUSH_MS);
+        }, 0);
       }
     }
   }, [applyMessageRows, handleSyncedMessages]);
@@ -1459,9 +1564,8 @@ function ChatContent() {
   const scheduleRealtimeBatchFetch = useCallback(
     (messageId: string) => {
       pendingRealtimeMessageIdsRef.current.add(messageId);
-      if (realtimeBatchTimerRef.current) {
-        window.clearTimeout(realtimeBatchTimerRef.current);
-      }
+      // Anchor the window to the first event so a flood cannot starve the batch.
+      if (realtimeBatchTimerRef.current !== null || realtimeBatchRef.current) return;
       realtimeBatchTimerRef.current = window.setTimeout(() => {
         realtimeBatchTimerRef.current = null;
         flushRealtimeMessages().catch(() => undefined);
@@ -1599,25 +1703,39 @@ function ChatContent() {
     let disconnectTimer: number | undefined;
     let pendingResume: number | undefined;
     let lastFull = Date.now();
+    let lastMessages = lastFull;
     let lastImportant = lastFull;
     let lastMetadata = lastFull;
+    let retired = false;
+    // A failed first page may leave the error screen mounted even after
+    // a later foreground sync succeeds, including for an empty family.
+    const refreshMessages = (forceFullRefresh: boolean) => {
+      const context = captureMessageCacheContext(session);
+      if (!isMessageContextCurrent(context)) return;
+      void syncMessages(session, { forceFullRefresh, onMessages: handleSyncedMessages })
+        .then(result => {
+          if (!retired && result.status === "synced" && isMessageContextCurrent(context)) setLoadError(null);
+        }).catch(() => undefined);
+    };
     const refresh = (resuming: boolean) => {
       if (!inForeground()) return;
       const now = Date.now();
       if (now - lastFull >= MESSAGE_FULL_VERIFY_POLL_MS) {
         lastFull = now;
-        forceRefreshMessages(session, handleSyncedMessages).catch(() => undefined);
-      } else {
-        syncMessages(session, { onMessages: handleSyncedMessages }).catch(() => undefined);
+        lastMessages = now;
+        refreshMessages(true);
+      } else if (resuming || !messageSubscribedRef.current || now - lastMessages >= MESSAGE_SUBSCRIBED_POLL_MS) {
+        lastMessages = now;
+        refreshMessages(false);
       }
       if (resuming || now - lastImportant >= IMPORTANT_FALLBACK_POLL_MS) {
         lastImportant = now;
-        refreshImportantNotifications(session).catch(() => undefined);
-        refreshAssistantCards(session).catch(() => undefined);
+        refreshImportantNotifications(session, { mode: "background" }).catch(() => undefined);
+        refreshAssistantCards(session, { mode: "background" }).catch(() => undefined);
       }
       if (resuming || now - lastMetadata >= METADATA_FALLBACK_POLL_MS) {
         lastMetadata = now;
-        refreshMemberList(session).catch(() => undefined);
+        refreshMemberList(session, { mode: "background" }).catch(() => undefined);
       }
     };
     const updateConnection = () => {
@@ -1657,6 +1775,7 @@ function ChatContent() {
     window.addEventListener("focus", updateConnection);
     window.addEventListener("pageshow", updateConnection);
     return () => {
+      retired = true;
       window.clearTimeout(pendingResume);
       window.clearTimeout(disconnectTimer);
       poll();
@@ -1671,6 +1790,7 @@ function ChatContent() {
     refreshAssistantCards,
     refreshImportantNotifications,
     refreshMemberList,
+    setLoadError,
     session,
   ]);
 
@@ -1696,12 +1816,13 @@ function ChatContent() {
     const applyCurrent = <T,>(apply: (value: T) => void) => (value: T) => {
       if (manualRefreshRef.current === context && isMessageContextCurrent(context)) apply(value);
     };
+    const manual = { stillWanted: () => manualRefreshRef.current === context };
     const results = await withTimeout(
       Promise.allSettled([
         forceRefreshMessages(session, applyCurrent(handleSyncedMessages)),
-        refreshMemberList(session, () => manualRefreshRef.current === context),
-        refreshImportantNotifications(session, () => manualRefreshRef.current === context),
-        refreshAssistantCards(session, () => manualRefreshRef.current === context),
+        refreshMemberList(session, manual),
+        refreshImportantNotifications(session, manual),
+        refreshAssistantCards(session, manual),
       ]),
       CHAT_DATA_TIMEOUT_MS,
     ).catch(() => null);
@@ -1761,7 +1882,6 @@ function ChatContent() {
     if (!activeSession || !scroller || loadingOlderMessagesRef.current || reachedHistoryStartRef.current) return;
     const context = captureMessageCacheContext(activeSession);
 
-    const limit = cachedMessageLimitRef.current;
     loadingOlderMessagesRef.current = true;
     setLoadingOlderMessages(true);
     suppressBottomScrollUntilRef.current = Date.now() + 1200;
@@ -1785,16 +1905,15 @@ function ChatContent() {
     }
 
     try {
-      // Read one larger window from the owner index. Once exhausted,
-      // advance by server cursor until the next session bootstrap. A failed
-      // cache read remains retryable, including while offline.
-      if (limit !== null) {
-        const nextLimit = limit + CACHED_MESSAGE_PAGE_SIZE;
-        const cached = await loadCachedMessagesForSession(activeSession, nextLimit, context).catch(() => null);
+      // Page from the same anchor as the server. A failed cache read does
+      // not mark the cache exhausted, so an offline retry can still work.
+      if (first && !cacheExhaustedRef.current) {
+        const cached = await loadCachedMessagesForSession(activeSession, CACHED_MESSAGE_PAGE_SIZE, context, first)
+          .catch(() => null);
         if (!isMessageContextCurrent(context)) return;
         if (cached) {
           const added = prepend(filterVisibleMessages(cached, activeSession));
-          cachedMessageLimitRef.current = added && cached.length >= nextLimit ? nextLimit : null;
+          cacheExhaustedRef.current = !added || cached.length < CACHED_MESSAGE_PAGE_SIZE;
           if (added) return;
         }
       }
@@ -1843,6 +1962,7 @@ function ChatContent() {
   // Bootstrap: validate session, then load data.
   useEffect(() => {
     let cancelled = false;
+    const reconnect = new AbortController();
     async function run() {
       setLoading(true);
       setRefreshState("idle");
@@ -1858,6 +1978,24 @@ function ChatContent() {
         return;
       }
       const context = captureMessageCacheContext(local);
+      // The regular foreground poller needs an authenticated session. Bridge
+      // only a failed validation, including an online event racing its error.
+      let failed = false;
+      let reconnected = false;
+      const retryIfReady = () => {
+        if (!failed || !reconnected || !inForeground() || cancelled || !isMessageContextCurrent(context)) return;
+        reconnect.abort();
+        setRetryNonce(value => value + 1);
+      };
+      const options = { signal: reconnect.signal };
+      window.addEventListener("online", () => { reconnected = true; retryIfReady(); }, options);
+      document.addEventListener("visibilitychange", retryIfReady, options);
+      if (navigator.onLine === false) {
+        failed = true;
+        setLoadError({ kind: "key", key: "chatRefreshOffline" });
+        setLoading(false);
+        return;
+      }
       // Start IndexedDB preload alongside remote validation, but never commit
       // cached rows to state until validate_member confirms active membership.
       const cachedPromise = loadCachedMessagesForSession(
@@ -1866,10 +2004,12 @@ function ChatContent() {
         context,
       ).catch(() => [] as Message[]);
       let fresh: LocalSession | null = null;
+      let firstPage: Promise<MessageSyncResult | undefined> | undefined;
       try {
-        const restored = await safeRestoreSession(local.member_id, local.member_token, "chat");
+        const restored = await restoreEntryMember("/chat", local, context);
         if (cancelled || !isMessageContextCurrent(context)) return;
         if (restored.status === "expired") {
+          reconnect.abort();
           clearSession();
           setSession(null);
           setLoadError({ kind: "key", key: "chatSessionExpired" });
@@ -1877,14 +2017,18 @@ function ChatContent() {
           return;
         }
         if (restored.status === "recoverable_error") {
+          failed = true;
           setLoadError({ kind: "error", error: restored.error });
           setLoading(false);
+          retryIfReady();
           return;
         }
+        reconnect.abort();
         fresh = restored.session;
+        firstPage = restored.firstPage;
         saveSession(fresh);
         setSession(fresh);
-        cachedMessageLimitRef.current = INITIAL_CACHED_MESSAGE_LIMIT;
+        cacheExhaustedRef.current = false;
         noteMessageCacheOpen(fresh).catch(() => undefined);
       } catch (err) {
         if (!cancelled && isMessageContextCurrent(context)) {
@@ -1894,8 +2038,23 @@ function ChatContent() {
         return;
       }
 
-      let hadCachedMessages = false;
       let loadingInitialPage = true;
+      let pagePublished = false;
+      const publishPage = (visible: Message[]) => {
+        // Merge once in arrival order. Yield only on a large first mount.
+        // Corrections to an existing snapshot (including recalls) stay urgent.
+        const rows = timeline.merge(visible, true).rows;
+        const publish = () => {
+          setMessages(rows);
+          setLoading(false);
+        };
+        if (!pagePublished && !messagesRef.current.length && rows.length > RECENT_FULL_ROWS) {
+          startTransition(publish);
+        } else {
+          publish();
+        }
+        pagePublished = true;
+      };
       try {
         const active = () => loadingInitialPage && !cancelled;
         // Membership is confirmed. The cache can paint first, but a late
@@ -1904,24 +2063,28 @@ function ChatContent() {
           if (!active() || !isMessageContextCurrent(context) || !cached.length) return;
           const visible = filterVisibleMessages(cached, fresh);
           if (!visible.length) return;
-          hadCachedMessages = true;
-          setMessages(timeline.merge(visible, true).rows);
-          setLoading(false);
+          publishPage(visible);
         }).catch(() => undefined);
 
-        // Start all four authorized reads together. Only wait for the local
-        // fallback when the network cannot supply a usable first page.
+        // The timeline owns the loading boundary. Slower metadata is still
+        // wanted after it paints, until this bootstrap is retired or superseded.
         setDismissedImportantIds(getDismissedImportantIds(fresh.family_id, fresh.member_id));
+        const initial: ChatReadOptions = { mode: "initial", stillWanted: () => !cancelled };
+        // A missing roster blocks private recipients and assistant assignment.
+        // Offer a retry for that list. Notices and cards retry on the next poll.
+        void refreshMemberList(fresh, {
+          ...initial,
+          onFailure: () => setRefreshState(state => state === "idle" ? "partial" : state),
+        }).catch(() => undefined);
+        void refreshImportantNotifications(fresh, initial).catch(() => undefined);
+        void refreshAssistantCards(fresh, initial).catch(() => undefined);
         const loadLivePage = async () => {
           try {
-            const [sync] = await Promise.all([
-              syncMessages(fresh, {
-                forceFullRefresh: !hasCompletedTabFullSync(fresh, context),
-              }),
-              refreshMemberList(fresh, active),
-              refreshImportantNotifications(fresh, active),
-              refreshAssistantCards(fresh, active).catch(() => undefined),
-            ]);
+            const redirected = firstPage && await firstPage;
+            if (cancelled || !isMessageContextCurrent(context)) throw new Error("message_operation_cancelled");
+            const sync = redirected ?? await syncMessages(fresh, {
+              forceFullRefresh: !hasCompletedTabFullSync(fresh, context),
+            });
             if (!sync.messages.length) await showCached;
             return sync;
           } catch (error) {
@@ -1931,7 +2094,13 @@ function ChatContent() {
         };
         const syncResult = await withTimeout(loadLivePage(), CHAT_DATA_TIMEOUT_MS, "chat_bootstrap_timeout");
         if (cancelled || !isMessageContextCurrent(context)) return;
-        if (syncResult.status === "failed" && !hadCachedMessages && !syncResult.messages.length) {
+        const catchUpFrom = syncResult.redirectCursor ??
+          (!messageSubscribedRef.current ? syncResult.fullCursor : undefined);
+        if (catchUpFrom) {
+          redirectCursor.current = catchUpFrom;
+          catchUpRedirect(fresh);
+        }
+        if (syncResult.status === "failed" && !pagePublished && !syncResult.messages.length) {
           setLoadError({ kind: "key", key: "chatLoadFailed" });
           return;
         }
@@ -1947,18 +2116,18 @@ function ChatContent() {
               return next;
             });
           }
-          setMessages(timeline.merge(visible, true).rows);
+          publishPage(visible);
         }
         setLoadError(null);
       } catch (err) {
         if (!cancelled && isMessageContextCurrent(context)) {
-          if (!hadCachedMessages && messagesRef.current.length === 0) {
+          if (!pagePublished && messagesRef.current.length === 0) {
             setLoadError({ kind: "error", error: err });
           }
         }
       } finally {
         loadingInitialPage = false;
-        if (!cancelled && isMessageContextCurrent(context)) setLoading(false);
+        if (!pagePublished && !cancelled && isMessageContextCurrent(context)) setLoading(false);
       }
     }
     // A loading boundary can mount and immediately retire a tree. Let the
@@ -1966,14 +2135,16 @@ function ChatContent() {
     queueMicrotask(() => { if (!cancelled) void run(); });
     return () => {
       cancelled = true;
+      reconnect.abort();
+      redirectCursor.current = undefined;
       manualRefreshRef.current = null;
     };
-  }, [retryNonce, router, setLoadError, refreshMemberList, refreshImportantNotifications, refreshAssistantCards, timeline]);
+  }, [retryNonce, router, setLoadError, refreshMemberList, refreshImportantNotifications, refreshAssistantCards, timeline, catchUpRedirect]);
 
   // Realtime subscription for lightweight message events.
   useEffect(() => {
-    if (!session || !realtimeConnected) return;
-    const sb = getSupabase();
+    if (!session || !realtimeConnected || !realtime) return;
+    const sb = realtime.getMemberRealtime();
     let active = true;
 
     const messageEventsChannel = sb
@@ -1994,14 +2165,10 @@ function ChatContent() {
         },
       )
       .subscribe((status) => {
-        if (typeof window !== "undefined") {
-          console.log(`[realtime message events] ${status}`);
-        }
-        if (
-          active &&
-          isRealtimeProblemStatus(status) &&
-          document.visibilityState === "visible"
-        ) {
+        if (!active) return;
+        messageSubscribedRef.current = status === "SUBSCRIBED";
+        if (messageSubscribedRef.current) catchUpRedirect(session);
+        if (isRealtimeProblemStatus(status) && inForeground()) {
           syncMessages(session, { onMessages: handleSyncedMessages }).catch(
             () => undefined,
           );
@@ -2029,7 +2196,7 @@ function ChatContent() {
         if (
           active &&
           isRealtimeProblemStatus(status) &&
-          document.visibilityState === "visible"
+          inForeground()
         ) {
           refreshImportantNotifications(session).catch(() => undefined);
         }
@@ -2085,7 +2252,7 @@ function ChatContent() {
         if (
           active &&
           isRealtimeProblemStatus(status) &&
-          document.visibilityState === "visible"
+          inForeground()
         ) {
           refreshMemberList(session).catch(() => undefined);
         }
@@ -2095,6 +2262,7 @@ function ChatContent() {
 
     return () => {
       active = false;
+      messageSubscribedRef.current = false;
       sb.removeChannel(messageEventsChannel);
       sb.removeChannel(importantEventsChannel);
       sb.removeChannel(scheduleEventsChannel);
@@ -2103,14 +2271,18 @@ function ChatContent() {
         window.clearTimeout(realtimeBatchTimerRef.current);
         realtimeBatchTimerRef.current = null;
       }
+      realtimeBatchRef.current?.abort();
+      realtimeBatchRef.current = null;
       pendingRealtimeMessageIds.clear();
     };
   }, [
+    catchUpRedirect,
     handleSyncedMessages,
     markScheduleAttention,
     refreshAssistantCards,
     refreshImportantNotifications,
     refreshMemberList,
+    realtime,
     realtimeConnected,
     router,
     scheduleRealtimeBatchFetch,
@@ -2331,27 +2503,34 @@ function ChatContent() {
     if (!session) return;
     let active = true;
     let lastTarget: string | null = null;
+    let pendingTarget: string | null = null;
     const recoverTarget = () => {
-      if (document.visibilityState !== "visible") return;
-      const mid = new URLSearchParams(window.location.search).get("mid");
+      if (!inForeground()) return;
+      const param = new URLSearchParams(window.location.search).get("mid");
+      const mid = isUuid(param) ? param : null;
       if (mid !== lastTarget) setNotificationTarget(mid ? { id: mid } : null);
       lastTarget = mid;
-      if (!mid) return;
+      if (!mid || pendingTarget === mid) return;
+      pendingTarget = mid;
       void fetchPushMessageNow(mid).then((fetched) => {
-        if (!active || fetched) return;
+        if (!active || fetched || mid !== lastTarget || !inForeground()) return;
         void syncMessages(session, { onMessages: handleSyncedMessages }).catch(() => undefined);
-      }).catch(() => undefined);
+      }).catch(() => undefined).finally(() => {
+        if (pendingTarget === mid) pendingTarget = null;
+      });
     };
     recoverTarget();
     document.addEventListener("visibilitychange", recoverTarget);
     window.addEventListener("focus", recoverTarget);
     window.addEventListener("online", recoverTarget);
+    window.addEventListener("pageshow", recoverTarget);
     window.addEventListener("popstate", recoverTarget);
     return () => {
       active = false;
       document.removeEventListener("visibilitychange", recoverTarget);
       window.removeEventListener("focus", recoverTarget);
       window.removeEventListener("online", recoverTarget);
+      window.removeEventListener("pageshow", recoverTarget);
       window.removeEventListener("popstate", recoverTarget);
     };
   }, [fetchPushMessageNow, handleSyncedMessages, retryNonce, session]);
@@ -2778,14 +2957,19 @@ function ChatContent() {
     if (audioDownloadingRef.current) return;
     audioDownloadingRef.current = true;
     toast.info(t("chatDownloadPreparing"));
+    const context = captureMessageCacheContext(session);
     try {
+      const { resolveMediaUrl } = await import("@/lib/mediaClient");
+      if (!isMessageContextCurrent(context)) return;
       const url = await resolveMediaUrl(session, message.audio_url, {
         messageId: message.id,
       });
+      if (!isMessageContextCurrent(context)) return;
       if (!url) throw new Error("media_sign_failed");
       const res = await fetch(url);
       if (!res.ok) throw new Error("media_sign_failed");
       const blob = await res.blob();
+      if (!isMessageContextCurrent(context)) return;
       const ext = fileExtFromRef(message.audio_url, "webm");
       const stamp = new Date(message.created_at)
         .toISOString()
@@ -2803,11 +2987,14 @@ function ChatContent() {
   async function handleAddMessageToAlbum(message: Message) {
     if (!session || !message.image_url) return;
     setMessageActionMenu(null);
+    const context = captureMessageCacheContext(session);
     try {
+      const { addAlbumItem } = await import("@/lib/albumService");
+      if (!isMessageContextCurrent(context)) return;
       await addAlbumItem(session, message.image_url, message.id);
-      toast.success(t("albumAdded"));
+      if (isMessageContextCurrent(context)) toast.success(t("albumAdded"));
     } catch (err) {
-      toast.error(humanizeError(err, language));
+      if (isMessageContextCurrent(context)) toast.error(humanizeError(err, language));
     }
   }
 
@@ -3163,6 +3350,13 @@ function ChatContent() {
     const context = captureMessageCacheContext(session);
     if (!isMessageContextCurrent(context)) return false;
 
+    // With no roster the parser falls back to the sender even when another
+    // family member was named. Keep the draft and let the user retry.
+    if (draft.to === "assistant" && !membersRef.current.length) {
+      toast.info(t(refreshState === "partial" ? "chatRefreshPartial" : "commonLoading"));
+      return false;
+    }
+
     setSending(true);
     try {
       if (draft.to === "assistant") {
@@ -3262,23 +3456,27 @@ function ChatContent() {
 
   async function handleCreateKeeperRequest(input: CreateKeeperRequestInput) {
     if (!session) return;
+    const context = captureMessageCacheContext(session);
     setKeeperSubmitting(true);
     try {
+      const { createKeeperRequest } = await import("@/lib/keeperService");
+      if (!isMessageContextCurrent(context)) return;
       const result = await createKeeperRequest(session, input);
+      if (!isMessageContextCurrent(context)) return;
       setKeeperDraftText(null);
       setKeeperMode(false);
       removeKeeperParamFromUrl();
       toast.success(t("keeperCreated"));
       const fetched = await fetchRealtimeMessage(result.message_id).catch(() => false);
-      if (!fetched) {
+      if (!fetched && isMessageContextCurrent(context)) {
         await syncMessages(session, { onMessages: handleSyncedMessages }).catch(
           () => undefined,
         );
       }
     } catch (err) {
-      toast.error(humanizeError(err, language) || t("keeperCreateFailed"));
+      if (isMessageContextCurrent(context)) toast.error(humanizeError(err, language) || t("keeperCreateFailed"));
     } finally {
-      setKeeperSubmitting(false);
+      if (isMessageContextCurrent(context)) setKeeperSubmitting(false);
     }
   }
 
@@ -3347,7 +3545,9 @@ function ChatContent() {
       if (controller.signal.aborted || !isMessageContextCurrent(context)) return;
       // Seed the local cache with the exact uploaded bytes so the real bubble
       // renders instantly (no re-download, no flash) once we swap the id.
-      await cacheImageBlob(session, url, blob).catch(() => undefined);
+      await import("@/lib/imageCache").then(({ cacheImageBlob }) => {
+        if (isMessageContextCurrent(context)) return cacheImageBlob(session, url, blob);
+      }).catch(() => undefined);
       if (controller.signal.aborted || !isMessageContextCurrent(context)) return;
       // Uploading is asynchronous. Keep the original audience and require it
       // still to be active at the point when the message would be committed.
@@ -3389,7 +3589,6 @@ function ChatContent() {
       timeline.remove(tempId);
       setMessages(timeline.appendIfMissing(realMessage));
       cacheMessage(session, realMessage, context);
-      releasePreviewUrl(tempId);
     } catch (err) {
       if (controller.signal.aborted || !isMessageContextCurrent(context)) return;
       setMessages(timeline.update(tempId, m => ({ ...m, upload_status: "failed" })));
@@ -3399,14 +3598,6 @@ function ChatContent() {
         imageUploadsRef.current.delete(tempId);
       }
     }
-  }
-
-  function releasePreviewUrl(tempId: string) {
-    const url = previewObjectUrlsRef.current.get(tempId);
-    if (!url) return;
-    previewObjectUrlsRef.current.delete(tempId);
-    // Delay revocation so the bubble can swap to the cached real image first.
-    window.setTimeout(() => URL.revokeObjectURL(url), 15000);
   }
 
   async function handlePickImage(file: File) {
@@ -3429,7 +3620,6 @@ function ChatContent() {
     if (!confirmed || imageUploadsRef.current.has(message.id) ||
         !messagesRef.current.some((m) => m.id === message.id && m.upload_status === "failed")) return;
     pendingImageFilesRef.current.delete(message.id);
-    releasePreviewUrl(message.id);
     setMessages(timeline.remove(message.id));
   }
 
@@ -3592,12 +3782,6 @@ function ChatContent() {
       backgroundRow.image_url === chatBackgroundSource.mediaRef && isMessageVisibleToSession(backgroundRow, session)
     : !chatBackgroundSource.legacy || (legacyAccess?.source === chatBackgroundSource &&
         legacyAccess.family === session.family_id && legacyAccess.member === session.member_id));
-  const backgroundImage = useCachedImage(
-    session,
-    backgroundAllowed ? chatBackgroundSource?.mediaRef : null,
-    { messageId: chatBackgroundSource?.messageId ?? backgroundRow?.id ?? null },
-  );
-  const chatBackgroundUrl = backgroundAllowed ? backgroundImage.url : null;
 
   const messageActionsRef = useRef<ChatMessageActions>({});
   useLayoutEffect(() => {
@@ -3623,46 +3807,45 @@ function ChatContent() {
   }, [messages, historyBreaks]);
   const highlight = useRowSelection(highlightedMessageId);
   const submitting = useRowSelection(assistantSubmittingCardId);
-  const messageRows = useMemo(() => {
+  const renderMessageRow = useCallback((rows: Message[], index: number, fullFrom: number) => {
     if (!session) return null;
-    // Once paging begins, even the last screen can be far from the reader.
-    // Permit compaction of those rows only after an actual measurement.
-    const recentMode = messages.length > INITIAL_CACHED_MESSAGE_LIMIT ? "measure" : "full";
-    return messages.flatMap((m, index) => {
-      const isMine = m.sender_member_id === session.member_id;
-      const canOpenActions = canOpenMessageActions(m);
-      const previous = messages[index - 1];
-      const row = (
-        <ChatMessageRow
-          key={m.id}
-          compactMode={index < messages.length - RECENT_FULL_ROWS ? "estimate" : recentMode}
-          messageNodes={messageRefs}
-          actions={rowActions}
-          canOpenActions={canOpenActions}
-          previous={previous && !historyBreaks.has(previous.id) ? previous : undefined}
-          session={session}
-          message={m}
-          sender={
-            m.sender_member_id
-              ? memberMap.get(m.sender_member_id) ?? null
-              : null
-          }
-          recipient={
-            m.recipient_member_id
-              ? memberMap.get(m.recipient_member_id) ?? null
-              : null
-          }
-          isMine={isMine}
-          highlight={highlight}
-          assistantCard={assistantCardsByMessageId.get(m.id) ?? null}
-          submitting={submitting}
-          currentMemberId={session.member_id}
-        />
-      );
-      if (!historyBreaks.has(m.id) || index + 1 === messages.length) return row;
-      return [row, <HistoryGap key={"gap-" + m.id} after={m.id} onFill={fillHistoryBreak} />];
-    });
-  }, [session, messages, memberMap, rowActions, canOpenMessageActions, highlight,
+    const m = rows[index];
+    // Once paging begins the reader may be far from the most recent rows.
+    // Keep those rows expanded until the observer confirms they are outside.
+    const recentMode = rows.length > INITIAL_CACHED_MESSAGE_LIMIT ? "observe" : "full";
+    const isMine = m.sender_member_id === session.member_id;
+    const canOpenActions = canOpenMessageActions(m);
+    const previous = rows[index - 1];
+    const row = (
+      <ChatMessageRow
+        key={m.id}
+        compactMode={index < fullFrom ? "defer" : recentMode}
+        messageNodes={messageRefs}
+        actions={rowActions}
+        canOpenActions={canOpenActions}
+        previous={previous && !historyBreaks.has(previous.id) ? previous : undefined}
+        session={session}
+        message={m}
+        sender={
+          m.sender_member_id
+            ? memberMap.get(m.sender_member_id) ?? null
+            : null
+        }
+        recipient={
+          m.recipient_member_id
+            ? memberMap.get(m.recipient_member_id) ?? null
+            : null
+        }
+        isMine={isMine}
+        highlight={highlight}
+        assistantCard={assistantCardsByMessageId.get(m.id) ?? null}
+        submitting={submitting}
+        currentMemberId={session.member_id}
+      />
+    );
+    if (!historyBreaks.has(m.id) || index + 1 === rows.length) return row;
+    return [row, <HistoryGap key={"gap-" + m.id} after={m.id} onFill={fillHistoryBreak} />];
+  }, [session, memberMap, rowActions, canOpenMessageActions, highlight,
     assistantCardsByMessageId, submitting, historyBreaks, fillHistoryBreak]);
 
   if (!isSupabaseConfigured()) {
@@ -3681,7 +3864,13 @@ function ChatContent() {
     return (
       <ChatLoadErrorState
         message={loadError}
-        onRetry={() => setRetryNonce((value) => value + 1)}
+        onRetry={() => {
+          // Retire the previous poller before starting another validation.
+          setSession(null);
+          resetTimeline();
+          setMessages([]);
+          setRetryNonce((value) => value + 1);
+        }}
         onBackHome={() => {
           clearSession();
           router.replace("/");
@@ -3798,7 +3987,7 @@ function ChatContent() {
             <button type="button" ref={familyButtonRef} className="chat-family-trigger native-press"
               aria-label={t("chatFamilyMenu") + " · " + session.family_name}
               aria-haspopup="dialog" title={session.family_name}
-              onClick={() => familyMenuRef.current?.showModal()}>
+              onClick={() => setFamilyMenuOpen(true)}>
               <Bars2Icon className="h-6 w-6" aria-hidden />
             </button>
           )}
@@ -3863,7 +4052,8 @@ function ChatContent() {
           </div>
         ) : null}
       </div>
-      <dialog ref={familyMenuRef} aria-labelledby="chat-family-name" className="chat-family-menu"
+      {familyMenuOpen && <dialog ref={familyMenuRef} aria-labelledby="chat-family-name" className="chat-family-menu"
+        onClose={() => setFamilyMenuOpen(false)}
         onClick={event => {
           if (event.target === event.currentTarget) event.currentTarget.close();
         }}>
@@ -3876,7 +4066,7 @@ function ChatContent() {
               <h1 id="chat-family-name" className="font-bold text-ink [overflow-wrap:anywhere]">{session.family_name}</h1>
               <p className="flex flex-wrap gap-x-2 text-sm text-slate-600">
                 <span className="truncate">{currentMember?.nickname ?? session.nickname}</span>
-                <span>{t("membersCount", { count: members.filter(m => m.status === "active").length })}</span>
+                {members.length > 0 && <span>{t("membersCount", { count: members.filter(m => m.status === "active").length })}</span>}
               </p>
             </div>
             <button type="button" className="btn-icon inline-flex shrink-0 items-center justify-center rounded-full" aria-label={t("commonCancel")}
@@ -3898,7 +4088,7 @@ function ChatContent() {
             {t(refreshing ? "chatRefreshing" : "meRefresh")}
           </button>
         </div>
-      </dialog>
+      </dialog>}
 
       <div
         ref={scrollRef}
@@ -3919,16 +4109,6 @@ function ChatContent() {
         aria-label={`${session.family_name} ${t("chatFamily")}`}
         aria-live="polite"
         aria-relevant="additions"
-        style={{
-          ...(chatBackgroundUrl
-            ? {
-                backgroundImage: `linear-gradient(rgba(247, 246, 242, 0.78), rgba(247, 246, 242, 0.78)), url("${chatBackgroundUrl}")`,
-                backgroundPosition: "center",
-                backgroundRepeat: "no-repeat",
-                backgroundSize: "cover",
-              }
-            : {}),
-        }}
       >
         <div
           ref={messagesContentRef}
@@ -3944,12 +4124,19 @@ function ChatContent() {
           {messages.length === 0 && !assistantReplyPending ? (
             <ChatEmptyState />
           ) : (
-            <FillingAfter.Provider value={fillingAfter}>{messageRows}</FillingAfter.Provider>
+            <FillingAfter.Provider value={fillingAfter}>
+              <ChatThreadRows messages={messages} recentRows={RECENT_FULL_ROWS}
+                unchangedPrefix={timeline.unchangedPrefix} renderRow={renderMessageRow} />
+            </FillingAfter.Provider>
           )}
           {assistantReplyPending ? <AssistantReplyPendingBubble /> : null}
           <div ref={messagesEndRef} aria-hidden className="h-1" />
         </div>
       </div>
+      {backgroundAllowed && chatBackgroundSource && (
+        <ChatWallpaper target={scrollRef} session={session} source={chatBackgroundSource.mediaRef}
+          messageId={chatBackgroundSource.messageId ?? backgroundRow?.id ?? null} />
+      )}
 
       <p
         id="chat-keyboard-help"
@@ -4007,13 +4194,14 @@ function ChatContent() {
             onClick={jumpToLatest}>
             {awayFromLatest ? <ArrowDownIcon aria-hidden /> : <ChatBubbleOvalLeftIcon aria-hidden />}
           </button>
+          {/* Warm this media destination while the dock is visible. */}
           <Link href="/album" className="native-press" aria-label={t("albumMineTitle")} title={t("albumMineTitle")}>
             <PhotoIcon aria-hidden />
           </Link>
-          <Link href="/members" className="native-press" aria-label={t("chatMembers")} title={t("chatMembers")}>
+          <Link {...dockLink("/members")} className="native-press" aria-label={t("chatMembers")} title={t("chatMembers")}>
             <UsersIcon aria-hidden />
           </Link>
-          <Link href="/schedule" className="native-press relative"
+          <Link {...dockLink("/schedule")} className="native-press relative"
             aria-label={scheduleAttentionDot ? t("scheduleTitle") + " · " + t("chatNewSchedule") : t("scheduleTitle")}
             title={t("scheduleTitle")} onClick={clearScheduleAttention}>
             <CalendarDaysIcon aria-hidden />
@@ -4021,7 +4209,7 @@ function ChatContent() {
               <span aria-hidden className="absolute left-1/2 top-1 ml-1.5 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white" />
             )}
           </Link>
-          <Link href="/me" className="native-press" aria-label={t("meTitle")} title={t("meTitle")}>
+          <Link {...dockLink("/me")} className="native-press" aria-label={t("meTitle")} title={t("meTitle")}>
             <UserCircleIcon aria-hidden />
           </Link>
         </nav>

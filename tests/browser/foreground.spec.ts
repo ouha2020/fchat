@@ -1,4 +1,152 @@
-import { test, expect } from "./fixtures";
+import { test, expect, session } from "./fixtures";
+
+test("offline cold entry waits for a visible reconnect and a fresh check before showing a cached thread", async ({ app, page }) => {
+  app.makeMessages(120);
+  await page.goto("/chat");
+  await expect(page.locator("[data-message-id]")).toHaveCount(100);
+  await page.addInitScript(() => Object.defineProperty(navigator, "onLine", { configurable: true, value: false }));
+  const check = app.hold("validate_member");
+  const mid = app.messages[0].id;
+  const reads = () => ["validate_member", "list_messages_for_member", "get_message_for_member"].map(k => app.count(k));
+  try {
+    await page.goto("/chat?mid=" + mid);
+    await expect(page.locator('section[role="alert"]')).toContainText("当前离线");
+    expect(reads()).toEqual([1, 1, 0]);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      Reflect.deleteProperty(navigator, "onLine");
+      window.dispatchEvent(new Event("online"));
+    });
+    await expect(page.locator("[data-message-id]")).toHaveCount(0);
+    expect(reads()).toEqual([1, 1, 0]);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, "visibilityState");
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("pageshow"));
+    });
+    await check.arrived;
+    await expect(page.locator("[data-message-id]")).toHaveCount(0);
+    expect(reads()).toEqual([2, 1, 0]);
+  } finally {
+    check.release();
+  }
+  await expect(page.locator(`[data-message-id="${mid}"]`)).toBeInViewport();
+  await expect(page.getByRole("textbox").first()).toBeEditable();
+  expect(reads()).toEqual([2, 2, 1]);
+});
+
+test("a reconnect racing a temporary validation failure retries once and stops at expiry", async ({ app, page }) => {
+  const first = app.hold("validate_member", { status: 400, data: { message: "network" } });
+  app.hold("validate_member", { data: [] }).release();
+  try {
+    await page.goto("/chat");
+    await first.arrived;
+    // The early document check can arrive before hydration. Trigger the
+    // reconnect during the mounted page's restore, while the RPC is held.
+    await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--chat-viewport-height") !== "");
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("online"));
+    });
+  } finally { first.release(); }
+  await expect.poll(() => app.count("validate_member")).toBe(2);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("family-chat:session"))).toBeNull();
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page.locator("[data-message-id]")).toHaveCount(0);
+  expect(app.count("validate_member")).toBe(2);
+  expect(app.count("list_messages_for_member")).toBe(0);
+});
+
+for (const size of [0, 3]) {
+  test(`a failed initial list recovers on reconnect with ${size} messages`, async ({ app, page }) => {
+    app.makeMessages(size);
+    app.hold("list_messages_for_member", { status: 400, data: { message: "unavailable" } }).release();
+    await page.goto("/chat");
+    await expect(page.locator('section[role="alert"]')).toContainText("聊天加载失败");
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(page.getByRole("textbox").first()).toBeEditable();
+    await expect(page.locator("[data-message-id]")).toHaveCount(size);
+    expect(app.count("list_messages_for_member")).toBe(2);
+    expect(app.count("validate_member")).toBe(1);
+  });
+}
+
+test("invalid notification identifiers do not trigger target lookups or a second sync", async ({ app, page }) => {
+  app.makeMessages(5);
+  await page.goto("/chat?mid=invalid");
+  await expect(page.locator("[data-message-id]")).toHaveCount(5);
+  expect(app.count("get_message_for_member")).toBe(0);
+  expect(app.count("list_messages_for_member")).toBe(1);
+});
+
+test("a healthy message channel halves idle polling without reloading unchanged cards or missing edits", async ({ app, page }) => {
+  await page.clock.install({ time: new Date("2026-10-02T00:00:00Z") });
+  app.makeMessages(3);
+  const card = app.messages[2];
+  Object.assign(card, { message_type: "system", system_event_type: "assistant_card_created",
+    recipient_member_id: session.member_id,
+    system_event_payload: { actor_type: "assistant", card_id: "fixture", status: "pending" } });
+  const cards = () => app.count("list_assistant_action_cards_for_member");
+  const deltas = () => app.count("list_messages_after_seq");
+  await page.goto("/chat");
+  await expect(page.locator("[data-message-id]")).toHaveCount(3);
+  await expect.poll(() => app.channels.some(c => c.topic.includes("message_events:"))).toBe(true);
+  await page.clock.fastForward(16_000);
+  await page.clock.fastForward(15_000);
+  await expect.poll(deltas).toBe(1);
+  await expect.poll(cards).toBe(2);
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect(cards()).toBe(2);
+  card.system_event_type = "assistant_card_confirmed";
+  card.updated_at = "2026-10-02T00:00:10Z";
+  app.messageEvent(card.id);
+  await expect.poll(() => app.count("get_messages_by_ids_for_member")).toBe(1);
+  await expect.poll(cards).toBe(3);
+  await page.clock.fastForward(151_000);
+  await expect.poll(() => app.count("list_messages_for_member")).toBe(2);
+});
+
+test("a closed message channel compensates immediately and restores the 15 second fallback", async ({ app, page }) => {
+  await page.clock.install({ time: new Date("2026-10-02T00:00:00Z") });
+  app.makeMessages(3);
+  await page.goto("/chat");
+  await expect(page.locator("[data-message-id]")).toHaveCount(3);
+  await expect.poll(() => app.channels.some(c => c.topic.includes("message_events:"))).toBe(true);
+  const channel = app.channels.find(c => c.topic.includes("message_events:"))!;
+  const { joinRef, topic } = channel;
+  channel.socket.send(JSON.stringify(channel.array ? [joinRef, null, topic, "phx_close", {}] :
+    { join_ref: joinRef, ref: null, topic, event: "phx_close", payload: {} }));
+  await expect.poll(() => app.count("list_messages_after_seq")).toBe(1);
+  app.makeMessages(4);
+  await page.clock.fastForward(16_000);
+  await expect(page.locator("[data-message-id]")).toHaveCount(4);
+  expect(app.count("list_messages_after_seq")).toBe(2);
+});
+
+test("foreground reads share an outstanding list but explicit refresh supersedes it", async ({ app, page }) => {
+  app.makeMessages(2);
+  const name = "list_family_members_for_member";
+  const gate = app.hold(name);
+  try {
+    await page.goto("/chat");
+    await gate.arrived;
+    await expect(page.locator("[data-message-id]")).toHaveCount(2);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect.poll(() => app.count("list_important_notifications_for_member")).toBe(2);
+    expect(app.count(name)).toBe(1);
+    app.members[1].status = "removed";
+    await page.getByRole("button", { name: /家庭菜单/ }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "刷新", exact: true }).click();
+    await expect(page.locator(".chat-refresh-status")).toHaveText("刷新成功");
+    expect(app.count(name)).toBe(2);
+  } finally {
+    gate.release();
+  }
+  await gate.finished;
+  await page.getByRole("button", { name: "更多操作", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: /悄悄话/ })).toBeDisabled();
+});
 
 test("chat navigation keeps presence active and an actual hide sends one inactive signal", async ({ app, page }) => {
   app.makeMessages(3);

@@ -19,10 +19,14 @@ export function useComposerFit(
     const node = field.current;
     if (!visible || !node || window.CSS?.supports("field-sizing", "content") ||
         typeof ResizeObserver === "undefined") return;
-    let width = node.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (node.clientWidth === width) return;
-      width = node.clientWidth;
+    let width: number | undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry?.contentRect.width;
+      if (!next || next === width) return;
+      const initial = width === undefined;
+      width = next;
+      // The initial layout effect already sized this exact field.
+      if (initial) return;
       resizeComposer(node);
     });
     observer.observe(node);

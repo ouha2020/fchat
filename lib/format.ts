@@ -1,7 +1,7 @@
 import { translate, type Language } from "@/lib/i18n";
 
-export function formatTime(iso: string, language: Language = "zh"): string {
-  const date = new Date(iso);
+export function formatTime(iso: string | Date, language: Language = "zh"): string {
+  const date = typeof iso === "string" ? new Date(iso) : iso;
   const now = new Date();
   const sameDay =
     date.getFullYear() === now.getFullYear() &&
@@ -55,9 +55,25 @@ const calendarPatterns = {
 
 const calendarFormats = new Map<string, Intl.DateTimeFormat>();
 
+// Only the day separator is on the first chat render. Its three fixed
+// formats use the same local calendar fields as the row grouping logic.
+const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function chatDay(date: Date, language: string) {
+  const year = date.getFullYear();
+  const month = date.getMonth();
+  const day = date.getDate();
+  const weekday = date.getDay();
+  if (language === "en") return `${weekdays[weekday]}, ${months[month]} ${day}, ${year}`;
+  const label = `${year}年${month + 1}月${day}日`;
+  return language === "ja" ? `${label}(${"日月火水木金土"[weekday]})` : `${label}周${"日一二三四五六"[weekday]}`;
+}
+
 export function calendarLabel(value: string | Date, language: string, pattern: keyof typeof calendarPatterns) {
   const date = typeof value === "string" ? new Date(value) : value;
   if (!Number.isFinite(date.getTime())) return "—";
+  if (pattern === "chatDay" && date.getFullYear() > 0) return chatDay(date, language);
   const locale = language === "ja" ? "ja-JP" : language === "en" ? "en-US" : "zh-CN";
   const key = locale + "/" + pattern;
   let formatter = calendarFormats.get(key);

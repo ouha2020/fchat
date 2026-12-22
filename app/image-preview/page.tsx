@@ -11,9 +11,11 @@ import { loadSession, type LocalSession } from "@/lib/authLocal";
 import { setChatBackground } from "@/lib/chatBackground";
 import { calendarLabel } from "@/lib/format";
 import { getMessageById } from "@/lib/messageService";
+import { safeRestoreSession } from "@/lib/memberRestore";
+import { isMessageVisibleToSession } from "@/lib/messageList";
 import { useCachedImage } from "@/lib/imageCache";
 import { safeHttpUrl } from "@/lib/security";
-import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
+import { captureMessageCacheContext, isMessageContextCurrent, messageIdentityMatches } from "@/lib/messageCacheLifecycle";
 
 export default function ImagePreviewPage() {
   return (
@@ -30,7 +32,7 @@ export default function ImagePreviewPage() {
 function ImagePreviewContent() {
   const [attempt, setAttempt] = useState(0);
   const params = useSearchParams();
-  return <ImageViewer key={JSON.stringify([params.get("mid"), attempt])} onRetry={() => setAttempt((n) => n + 1)} />;
+  return <ImageViewer key={JSON.stringify([params.get("mid"), params.get("src"), attempt])} onRetry={() => setAttempt((n) => n + 1)} />;
 }
 
 function ImageViewer({ onRetry }: { onRetry: () => void }) {
@@ -43,7 +45,7 @@ function ImageViewer({ onRetry }: { onRetry: () => void }) {
   const lastTouchAtRef = useRef(0);
   const confirming = useRef(false);
   const [session, setSession] = useState<LocalSession | null>(null);
-  const [mediaRef, setMediaRef] = useState<string | null>(messageId ? null : legacySrc);
+  const [mediaRef, setMediaRef] = useState<string | null>(null);
   const [messageDate, setMessageDate] = useState<string | null>(null);
   const [privatePhoto, setPrivatePhoto] = useState(false);
   // Distinguishes "still figuring out which image to show" from "there is
@@ -53,6 +55,7 @@ function ImageViewer({ onRetry }: { onRetry: () => void }) {
   const [notice, setNotice] = useState<string | null>(null);
   const media = useCachedImage(session, mediaRef, {
     messageId,
+    preview: true,
   });
   const [decodeFailed, setDecodeFailed] = useState(false);
   const src = decodeFailed ? null : media.url;
@@ -60,23 +63,36 @@ function ImageViewer({ onRetry }: { onRetry: () => void }) {
   useEffect(() => {
     setRefMissing(false);
     const currentSession = loadSession();
-    setSession(currentSession);
-    if (!messageId || !currentSession) {
-      setMediaRef(messageId ? null : legacySrc);
-      setMessageDate(null);
-      if (messageId || !legacySrc) setRefMissing(true);
+    if (!currentSession || (!messageId && !legacySrc)) {
+      setRefMissing(true);
       return;
     }
     let cancelled = false;
     const context = captureMessageCacheContext(currentSession);
-    getMessageById(currentSession, messageId)
-      .then((message) => {
+    // Neither a direct preview nor a legacy link may expose cached bytes
+    // while the current member is still unverified. No chat handoff here.
+    void safeRestoreSession(currentSession.member_id, currentSession.member_token)
+      .then(async result => {
+        if (cancelled || !isMessageContextCurrent(context)) return;
+        if (result.status !== "valid" || !messageIdentityMatches(result.session, context.identity)) {
+          setRefMissing(true);
+          return;
+        }
+        const verified = result.session;
+        if (!messageId) {
+          setSession(verified);
+          setMediaRef(legacySrc);
+          return;
+        }
+        const message = await getMessageById(verified, messageId);
         if (cancelled || !isMessageContextCurrent(context)) return;
         const ref =
-          message?.message_type === "image" && !message.deleted_at
+          message?.id === messageId && message.message_type === "image" && !message.deleted_at &&
+            isMessageVisibleToSession(message, verified)
             ? message.image_url
             : null;
-        setPrivatePhoto(!!message?.recipient_member_id);
+        setSession(verified);
+        setPrivatePhoto(!!ref && !!message?.recipient_member_id);
         setMessageDate(ref ? message?.created_at ?? null : null);
         setMediaRef(ref);
         if (!ref) setRefMissing(true);

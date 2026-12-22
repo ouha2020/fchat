@@ -2,6 +2,72 @@ import { test, expect, session, otherMemberId } from "./fixtures";
 
 const replacement = { ...session, member_id: otherMemberId, member_token: "replacement-synthetic-token", nickname: "新会话成员" };
 
+test("a verified redirect starts one message read while the chat route is still in flight", async ({ app, page }) => {
+  app.makeMessages(7);
+  const pageRows = app.messages.slice(0, 5);
+  const changed = new Date("2026-10-01T00:01:00Z").toISOString();
+  const recall = { ...pageRows[1], deleted_at: changed, updated_at: changed };
+  const hidden = { ...app.messages[5], recipient_member_id: "another-recipient" };
+  app.hold("list_messages_for_member", { data: pageRows.slice().reverse() }).release();
+  const delta = app.hold("list_messages_delta", { data: [hidden, app.messages[6], recall] },
+    body => body.p_cursor_id === pageRows[4].id && body.p_cursor_updated_at === pageRows[4].updated_at);
+  const validation = app.hold("validate_member");
+  let resume!: () => void;
+  const routeReady = new Promise<void>(resolve => { resume = resolve; });
+  let waiting = false;
+  await page.route(url => url.pathname === "/chat", async route => {
+    waiting = true;
+    await routeReady;
+    await route.fallback();
+  });
+  try {
+    await page.goto("/");
+    await validation.arrived;
+    expect(app.count("list_messages_for_member")).toBe(0);
+    validation.release();
+    await expect.poll(() => waiting && app.count("list_messages_for_member")).toBe(1);
+    await expect(page.locator("[data-message-id]")).toHaveCount(0);
+    expect(app.count("list_family_members_for_member")).toBe(0);
+  } finally {
+    validation.release();
+    resume();
+  }
+  try {
+    await expect(page.locator("[data-message-id]")).toHaveCount(5);
+    await expect.poll(() => app.count("list_messages_delta")).toBe(1);
+    await expect(page.getByText("回归消息 2", { exact: true })).toHaveCount(1);
+  } finally { delta.release(); }
+  await expect(page.getByText("回归消息 7", { exact: true })).toHaveCount(1);
+  await expect(page.getByText("回归消息 2", { exact: true })).toHaveCount(0);
+  await expect(page.locator(`[data-message-id="${hidden.id}"]`)).toHaveCount(0);
+  expect(app.count("list_messages_delta")).toBe(1);
+  expect(app.count("validate_member")).toBe(1);
+  expect(app.count("list_messages_for_member")).toBe(1);
+});
+
+test("a slow direct chat subscription fills the gap once from the initial page cursor", async ({ page, app }) => {
+  app.makeMessages(4);
+  const [first, second, third, fourth] = app.messages;
+  app.hold("list_messages_for_member", { data: [second, first] }).release();
+  const hidden = { ...fourth, recipient_member_id: "someone-else" };
+  const delta = app.hold("list_messages_delta", { data: [third, hidden] },
+    body => body.p_cursor_id === second.id && body.p_cursor_updated_at === second.updated_at);
+  let resume!: () => void;
+  app.messageJoinGate = new Promise<void>(resolve => { resume = resolve; });
+  try {
+    await page.goto("/chat");
+    await expect(page.locator("[data-message-id]")).toHaveCount(2);
+    expect(app.count("list_messages_delta")).toBe(0);
+  } finally {
+    resume();
+    delta.release();
+  }
+  await expect(page.getByText("回归消息 3", { exact: true })).toHaveCount(1);
+  await expect(page.locator(`[data-message-id="${hidden.id}"]`)).toHaveCount(0);
+  expect(app.count("list_messages_for_member")).toBe(1);
+  expect(app.count("list_messages_delta")).toBe(1);
+});
+
 test("home validation is consumed once and a quick chat return waits for fresh authorization", async ({ page, app }) => {
   await page.clock.setFixedTime(new Date("2026-10-05T00:00:00Z"));
   app.makeMessages(3);
@@ -30,7 +96,7 @@ test("home validation is consumed once and a quick chat return waits for fresh a
   expect(app.count("list_messages_for_member")).toBe(1);
 });
 
-for (const path of ["/", "/join", "/members", "/settings", "/album", "/me", "/schedule"]) {
+for (const path of ["/", "/chat", "/join", "/members", "/settings", "/album", "/me", "/schedule"]) {
   test(`a delayed restore on ${path} cannot restore or erase a replacement identity`, async ({ page, context, app }) => {
     const stale = app.hold("validate_member", { data: [session] });
     await page.goto(path); await stale.arrived;

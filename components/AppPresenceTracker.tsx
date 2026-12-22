@@ -6,7 +6,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { loadSession, subscribeSessionChanges, type LocalSession } from "@/lib/authLocal";
 import { foregroundInterval, inForeground } from "@/lib/foreground";
 import { messageIdentityMatches } from "@/lib/messageCacheLifecycle";
-import { updatePushPresence } from "@/lib/pushNotificationService";
+import { updatePushPresence } from "@/lib/appPresence";
 
 export default function AppPresenceTracker() {
   const currentPage = pageName(usePathname());

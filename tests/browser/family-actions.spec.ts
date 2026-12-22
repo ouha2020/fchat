@@ -184,17 +184,28 @@ test("member search, sort and album return keep the intended member and restore 
 test("member calendars show only the chosen assignee and retain both return steps after filtering", async ({ page, app }) => {
   await page.clock.setFixedTime(new Date("2026-10-07T08:00:00Z"));
   app.items[0] = { ...app.items[0], assignee_member_id: session.member_id, assignee_nickname: session.nickname };
+  const assignees: Array<string | null> = [];
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().endsWith("/rpc/search_schedule_items_for_member")) {
+      assignees.push(request.postDataJSON().p_assignee_member_id);
+    }
+  });
   await page.goto("/me");
   await page.locator('a[href="/members?from=me"]').click();
   for (const [item, other] of [app.items, [...app.items].reverse()]) {
+    const firstRead = assignees.length;
     await page.getByRole("link", { name: `查看 ${item.assignee_nickname} 负责的日程` }).click();
     await expect(page.getByText(item.title, { exact: true }).first()).toBeVisible();
     await expect(page.getByText(other.title, { exact: true })).toHaveCount(0);
+    expect(assignees.length).toBeGreaterThan(firstRead);
+    expect(assignees.slice(firstRead).every(id => id === item.assignee_member_id)).toBe(true);
     await page.getByRole("button", { name: "仅未完成" }).click();
     await expect(page).toHaveURL(/open=1/);
     await page.reload();
     await expect(page.getByText(item.title, { exact: true }).first()).toBeVisible();
     await expect(page.getByText(other.title, { exact: true })).toHaveCount(0);
+    expect(assignees.length).toBeGreaterThan(firstRead + 1);
+    expect(assignees.slice(firstRead).every(id => id === item.assignee_member_id)).toBe(true);
     await page.getByRole("link", { name: "返回成员页" }).click();
     await expect(page.getByRole("link", { name: "返回个人页" })).toHaveAttribute("href", "/me");
   }
@@ -264,10 +275,24 @@ test("system health drops stale clipboard success, clears secret on pagehide and
       document.addEventListener("resolve-write", () => resolve(), { once: true });
     }),
   } }));
-  await page.goto("/admin/system-health");
   const secret = page.getByPlaceholder("SYSTEM_HEALTH_SECRET");
   const run = page.getByRole("button", { name: "重新检查" });
   const copy = page.getByRole("button", { name: "复制诊断报告" });
+  let resume!: () => void;
+  const scripts = new Promise<void>(resolve => { resume = resolve; });
+  await page.route(/\/_next\/static\/.*\.js(?:\?|$)/, async route => {
+    await scripts;
+    await route.fallback();
+  });
+  try {
+    await page.goto("/admin/system-health", { waitUntil: "commit" });
+    await expect(secret).toBeDisabled();
+    await expect(run).toBeDisabled();
+    expect(reads).toBe(0);
+  } finally {
+    resume();
+  }
+  await expect(run).toBeEnabled();
   await run.click();
   await expect(secret).toBeFocused();
   expect(reads).toBe(0);

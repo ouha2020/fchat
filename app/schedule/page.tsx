@@ -15,21 +15,20 @@ import {
 import { CalendarDaysIcon, PlusIcon } from "@/components/ui/FamilyIcons";
 import Link from "next/link";
 import { pageOrigin } from "@/lib/pageOrigin";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffectEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffectEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import AppLoading from "@/components/AppLoading";
 import { useDialog } from "@/components/Dialog";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useToast } from "@/components/Toast";
 import { clearSession, loadSession, saveSession, type LocalSession } from "@/lib/authLocal";
 import { humanizeError, isNetworkError } from "@/lib/errors";
-import { validateMember } from "@/lib/familyService";
+import { restoreEntryMember } from "@/lib/documentMemberCheck";
 import { getJapanHoliday, type JapanHoliday } from "@/lib/japanHolidays";
 import { createLatestRequestGate } from "@/lib/latestRequest";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
 import { getCurrentLocation } from "@/lib/locationService";
 import { listMembers } from "@/lib/memberService";
-import { uploadChatAudio } from "@/lib/messageService";
 import { sendScheduleCollaborationNotification } from "@/lib/scheduleCollaborationClient";
 import { resolveScheduleCreationNotification, type ScheduleCollaborationNotifyType } from "@/lib/scheduleCollaborationPolicy";
 import { canManageScheduleItem, canSetScheduleItemStatus, isConfirmedScheduleAssignee } from "@/lib/scheduleAssignmentPolicy";
@@ -50,7 +49,8 @@ import {
   snoozeScheduleReminder,
   updateScheduleItem,
 } from "@/lib/scheduleService";
-import { getSupabase, isSupabaseConfigured } from "@/lib/supabaseClient";
+import { useMemberRealtime } from "@/lib/useMemberRealtime";
+import { isSupabaseConfigured } from "@/lib/supabaseConfig";
 import type { FamilyMember } from "@/types/member";
 import type {
   ScheduleItem,
@@ -122,6 +122,17 @@ const VISIBILITY_FILTERS: ScheduleVisibilityFilter[] = [
 ];
 
 export default function SchedulePage() {
+  const { t } = useLanguage();
+  return (
+    <Suspense fallback={<AppLoading tone="schedule" message={t("commonLoading")} />}>
+      <ScheduleContent />
+    </Suspense>
+  );
+}
+
+function ScheduleContent() {
+  const params = useSearchParams();
+  const realtime = useMemberRealtime();
   const router = useRouter();
   const dialog = useDialog();
   const toast = useToast();
@@ -131,21 +142,20 @@ export default function SchedulePage() {
   const [members, setMembers] = useState<FamilyMember[]>([]);
   const [items, setItems] = useState<ScheduleItem[]>([]);
   const [myTodayItems, setMyTodayItems] = useState<ScheduleItem[]>([]);
-  const [viewMode, setViewMode] = useState<ScheduleViewMode>("month");
-  const [queryItemId, setQueryItemId] = useState<string | null>(null);
-  const [selectedDate, setSelectedDate] = useState<Date>(() =>
-    startOfDay(new Date()),
-  );
-  const [searchText, setSearchText] = useState("");
-  const [debouncedSearchText, setDebouncedSearchText] = useState("");
-  const [assigneeFilter, setAssigneeFilter] =
-    useState<ScheduleAssigneeFilter>("all");
-  const [typeFilter, setTypeFilter] = useState<ScheduleTypeFilter>("all");
-  const [visibilityFilter, setVisibilityFilter] =
-    useState<ScheduleVisibilityFilter>("all");
+  // A client transition can render before history points at this route.
+  // Read the destination's filters, never the previous page's query.
+  const [initial] = useState(() => readScheduleLocation(params));
+  const [viewMode, setViewMode] = useState(initial.view);
+  const [queryItemId, setQueryItemId] = useState(initial.item);
+  const [selectedDate, setSelectedDate] = useState(initial.date);
+  const [searchText, setSearchText] = useState(initial.search);
+  const [debouncedSearchText, setDebouncedSearchText] = useState(initial.search);
+  const [assigneeFilter, setAssigneeFilter] = useState(initial.assignee);
+  const [typeFilter, setTypeFilter] = useState(initial.type);
+  const [visibilityFilter, setVisibilityFilter] = useState(initial.visibility);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [openOnly, setOpenOnly] = useState(false);
+  const [openOnly, setOpenOnly] = useState(initial.openOnly);
   const [rangeFailed, setRangeFailed] = useState(false);
   const [itemsLoading, setItemsLoading] = useState(false);
   const [loadIssue, setLoadError] = useState<MemberLoadError | null>(null);
@@ -224,7 +234,7 @@ export default function SchedulePage() {
     retryAt: 0,
     noticeShown: false,
   });
-  const [origin, setOrigin] = useState<ReturnType<typeof pageOrigin> | null>(null);
+  const [origin, setOrigin] = useState(initial.origin);
   const [searchOpen, setSearchOpen] = useState(false);
 
   const invalidateDetailReads = useCallback(() => {
@@ -260,12 +270,10 @@ export default function SchedulePage() {
     .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at)), [items, openOnly]);
   const groupedItems = useMemo(() => groupItemsByDay(visibleItems), [visibleItems]);
   const visibleDays = useMemo(
-    () => daysForView(viewMode, selectedDate),
-    [selectedDate, viewMode],
-  );
-  const monthCalendarDays = useMemo(
-    () => calendarDaysForMonth(selectedDate),
-    [selectedDate],
+    () => !session || viewMode === "day" ? [] : viewMode === "month"
+      ? calendarDaysForMonth(selectedDate)
+      : daysForView(viewMode, selectedDate),
+    [selectedDate, viewMode, session],
   );
   const hasActiveFilters =
     debouncedSearchText.trim().length > 0 ||
@@ -298,26 +306,18 @@ export default function SchedulePage() {
 
   useEffect(() => {
     const readUrlState = () => {
-      const params = new URLSearchParams(window.location.search);
-      const nextView = parseViewMode(params.get("view"));
-      const nextDate = parseDateParam(params.get("date"));
-      const nextQuery = (params.get("q") ?? "").trim().slice(0, 40);
-      const nextType = parseTypeFilter(params.get("type"));
-      const nextVisibility = parseVisibilityFilter(params.get("visibility"));
-      const nextAssignee = parseAssigneeFilter(params.getAll("assignee"));
-
-      setOpenOnly(params.get("open") === "1");
-      setViewMode(nextView);
-      setSelectedDate(nextDate);
-      setSearchText(nextQuery);
-      setDebouncedSearchText(nextQuery);
-      setTypeFilter(nextType);
-      setVisibilityFilter(nextVisibility);
-      setAssigneeFilter(nextAssignee);
-      setQueryItemId(params.get("item"));
-      setOrigin(pageOrigin(params));
+      const next = readScheduleLocation(new URLSearchParams(window.location.search));
+      setOpenOnly(next.openOnly);
+      setViewMode(next.view);
+      setSelectedDate(next.date);
+      setSearchText(next.search);
+      setDebouncedSearchText(next.search);
+      setTypeFilter(next.type);
+      setVisibilityFilter(next.visibility);
+      setAssigneeFilter(next.assignee);
+      setQueryItemId(next.item);
+      setOrigin(next.origin);
     };
-    readUrlState();
     window.addEventListener("popstate", readUrlState);
     return () => window.removeEventListener("popstate", readUrlState);
   }, []);
@@ -330,7 +330,8 @@ export default function SchedulePage() {
   }, [searchText]);
 
   useEffect(() => {
-    if (!origin) return;
+    // A normalization redirect must not retire the document validation.
+    if (!session) return;
     const params = new URLSearchParams();
     params.set("view", viewMode);
     params.set("date", toDateInput(selectedDate));
@@ -352,6 +353,7 @@ export default function SchedulePage() {
     debouncedSearchText,
     queryItemId,
     origin,
+    session,
     openOnly,
     router,
     selectedDate,
@@ -434,17 +436,16 @@ export default function SchedulePage() {
 
     async function run() {
       try {
-        const fresh = await validateMember(
-          localSession.member_id,
-          localSession.member_token,
-        );
+        const restored = await restoreEntryMember("/schedule", localSession, context);
         if (!isCurrent()) return;
-        if (!fresh) {
+        if (restored.status === "recoverable_error") throw restored.error;
+        if (restored.status === "expired") {
           clearSession();
           setLoadError("chatSessionExpired");
           setLoading(false);
           return;
         }
+        const fresh = restored.session;
         saveSession(fresh);
         startRange(fresh);
         setSession(fresh);
@@ -838,9 +839,9 @@ export default function SchedulePage() {
   }, [openScheduleItem, scheduleRefresh, session]);
 
   useEffect(() => {
-    if (!session || !isSupabaseConfigured()) return;
+    if (!session || !realtime || !isSupabaseConfigured()) return;
 
-    const sb = getSupabase();
+    const sb = realtime.getMemberRealtime();
     const channel = sb
       .channel(`schedule-events:${session.member_id}`)
       .on(
@@ -882,7 +883,7 @@ export default function SchedulePage() {
     return () => {
       void sb.removeChannel(channel);
     };
-  }, [scheduleRefresh, session, t, toast]);
+  }, [scheduleRefresh, session, t, toast, realtime]);
 
   useEffect(() => {
     if (!session) return;
@@ -1211,8 +1212,15 @@ export default function SchedulePage() {
     const writeKey = `comment:${selectedItem.id}`;
     if (!beginWrite(writeKey)) return;
     try {
+      const context = captureMessageCacheContext(session);
+      const { uploadChatAudio } = await import("@/lib/messageService");
+      if (signal?.aborted || !isMessageContextCurrent(context)) return;
+      if (visit !== detailVisitRef.current || currentAudience !== recordAudience.current) {
+        toast.info(t("recordAudienceChanged"));
+        return;
+      }
       const url = await uploadChatAudio(session, blob, mimeType, signal);
-      if (signal?.aborted) return;
+      if (signal?.aborted || !isMessageContextCurrent(context)) return;
       if (visit !== detailVisitRef.current || currentAudience !== recordAudience.current) {
         toast.info(t("recordAudienceChanged"));
         return;
@@ -1359,12 +1367,12 @@ export default function SchedulePage() {
     <div className="app-page schedule-page">
       <header className="mb-3 flex items-center gap-2">
         <Link
-          href={origin?.href ?? "/chat"}
+          href={origin.href}
           onNavigate={(event) => {
             if (pendingWrites.current.has("create") || !mayDiscard(createDirty)) event.preventDefault();
           }}
           className="tool-icon-button !bg-white"
-          aria-label={t(origin?.label ?? "commonBackToChat")}
+          aria-label={t(origin.label)}
         >
           <ArrowLeftIcon className="tool-icon" aria-hidden="true" />
         </Link>
@@ -1493,7 +1501,7 @@ export default function SchedulePage() {
         ) : viewMode === "month" ? (
           <MonthView
             groupedItems={groupedItems}
-            visibleDays={monthCalendarDays}
+            visibleDays={visibleDays}
             selectedDate={selectedDate}
             t={t}
             language={language}
@@ -2362,7 +2370,7 @@ function MonthView({
   const todayKey = toDateKey(new Date());
   const selectedKey = toDateKey(selectedDate);
   const selectedMonth = selectedDate.getMonth();
-  const weekDayLabels = weekDaysForLocale(language);
+  const weekDayLabels = useMemo(() => weekDaysForLocale(language), [language]);
 
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -2392,7 +2400,7 @@ function MonthView({
           const isCurrentMonth = day.getMonth() === selectedMonth;
           const isLastColumn = index % 7 === 6;
           const isLastRow = index >= visibleDays.length - 7;
-          const visibleItems = dayItems.slice(0, 3);
+          const visibleItems = dayItems.length > 3 ? dayItems.slice(0, 3) : dayItems;
           const extraCount = Math.max(0, dayItems.length - visibleItems.length);
 
           return (
@@ -2414,9 +2422,9 @@ function MonthView({
             >
               <button
                 type="button"
-                aria-label={isCurrentMonth ? `${formatDate(day.toISOString(), language)} ${t("scheduleItemCount", {
+                aria-label={isCurrentMonth ? `${formatDate(day, language)} ${t("scheduleItemCount", {
                   count: dayItems.length,
-                })}` : t("schedulePickDay", { date: formatDate(day.toISOString(), language) })}
+                })}` : t("schedulePickDay", { date: formatDate(day, language) })}
                 aria-current={isToday ? "date" : undefined}
                 aria-pressed={isSelected}
                 className="absolute inset-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600"
@@ -2610,6 +2618,20 @@ function visibilityFilterLabel(
   if (value === "all") return t("scheduleAllVisibility");
   if (value === "private") return t("scheduleVisibilityPrivate");
   return t("scheduleVisibilityFamily");
+}
+
+function readScheduleLocation(params: Pick<URLSearchParams, "get" | "getAll">) {
+  return {
+    view: parseViewMode(params.get("view")),
+    date: parseDateParam(params.get("date")),
+    search: (params.get("q") ?? "").trim().slice(0, 40),
+    type: parseTypeFilter(params.get("type")),
+    visibility: parseVisibilityFilter(params.get("visibility")),
+    assignee: parseAssigneeFilter(params.getAll("assignee")),
+    item: params.get("item"),
+    openOnly: params.get("open") === "1",
+    origin: pageOrigin(params),
+  };
 }
 
 function parseViewMode(value: string | null): ScheduleViewMode {

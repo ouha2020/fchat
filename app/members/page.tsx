@@ -20,16 +20,16 @@ import MemberAvatarCircle from "@/components/MemberAvatarCircle";
 import { useDialog } from "@/components/Dialog";
 import { useToast } from "@/components/Toast";
 import RoleBadge from "@/components/RoleBadge";
-import { removeMemberWithAccount } from "@/lib/accountClient";
+import { getAccountSession, removeMemberWithAccount } from "@/lib/accountClient";
 import { clearSession, loadSession, saveSession, type LocalSession } from "@/lib/authLocal";
 import { humanizeError } from "@/lib/errors";
 import { validateMember } from "@/lib/familyService";
-import { getSupabaseAuth } from "@/lib/supabaseAuthClient";
 import { formatRelative } from "@/lib/format";
 import { listMembers } from "@/lib/memberService";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
 import { pageOrigin } from "@/lib/pageOrigin";
-import { getSupabase, isSupabaseConfigured } from "@/lib/supabaseClient";
+import { getMemberRealtime } from "@/lib/memberRealtime";
+import { isSupabaseConfigured } from "@/lib/supabaseConfig";
 import type { FamilyMember } from "@/types/member";
 
 export default function MembersPage() {
@@ -127,7 +127,7 @@ function MembersContent() {
         if (!cancelled && refreshVersion.current === version && isMessageContextCurrent(context)) setMembers(rows);
       }).catch(() => undefined);
     };
-    const sb = getSupabase();
+    const sb = getMemberRealtime();
     const channel = sb
       .channel(`members-page:${session.family_id}`)
       .on(
@@ -169,7 +169,7 @@ function MembersContent() {
     removing.current = true;
     setBusyId(target.id);
     try {
-      const { data } = await getSupabaseAuth().auth.getSession();
+      const { data } = await getAccountSession();
       if (!isMessageContextCurrent(context)) return;
       if (!data.session) {
         toast.info(t("authNeedOwnerLogin"));

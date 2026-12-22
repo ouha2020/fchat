@@ -11,6 +11,74 @@ async function startAsGuest(page: Page) {
 test.describe("guest entry", () => {
   test.beforeEach(({ page }) => startAsGuest(page));
 
+  test("first sign-in uses Auth once and member reads keep their anonymous transport", async ({ app, page }) => {
+    app.makeMessages(1);
+    let signIns = 0;
+    let ownerReads = 0;
+    let ownerAuthorized = false;
+    await page.route("http://127.0.0.1:4319/auth/v1/token?grant_type=password", async route => {
+      signIns++;
+      await route.fulfill({ json: {
+        access_token: "synthetic-owner", refresh_token: "synthetic-refresh",
+        expires_in: 3600, token_type: "bearer",
+        user: { id: "80000000-0000-4000-8000-000000000001", email: "owner@example.invalid" },
+      } });
+    });
+    await page.route("http://127.0.0.1:3101/api/auth/family-code", async route => {
+      ownerReads++;
+      ownerAuthorized = route.request().headers().authorization === "Bearer synthetic-owner";
+      await route.fulfill({ json: { status: "has_family", session } });
+    });
+    const post = page.waitForRequest(r => r.url().endsWith("/validate_member") && r.method() === "POST");
+    await page.goto("/login");
+    await page.locator("#email").fill("owner@example.invalid");
+    await page.locator("#password").fill("Synthetic-2026");
+    expect(signIns).toBe(0);
+    await page.locator("form").evaluate((form: HTMLFormElement) => { form.requestSubmit(); form.requestSubmit(); });
+    const request = await post;
+    const headers = await request.allHeaders();
+    expect(headers.apikey).toBeTruthy();
+    expect(headers.authorization === "Bearer " + headers.apikey).toBe(true);
+    expect(headers.authorization === "Bearer synthetic-owner").toBe(false);
+    expect(request.postDataJSON().p_member_id).toBe(session.member_id);
+    await expect(page.locator("[data-message-id]")).toHaveCount(1);
+    expect([signIns, ownerReads, ownerAuthorized]).toEqual([1, 1, true]);
+  });
+
+  test("password recovery loads on demand and submits the correct redirect once", async ({ page }) => {
+    const targets: (string | null)[] = [];
+    await page.route("http://127.0.0.1:4319/auth/v1/recover**", async route => {
+      targets.push(new URL(route.request().url()).searchParams.get("redirect_to"));
+      await route.fulfill({ json: {} });
+    });
+    await page.goto("/forgot-password");
+    await page.locator("#email").fill("owner@example.invalid");
+    expect(targets).toHaveLength(0);
+    await page.locator("form").evaluate((form: HTMLFormElement) => { form.requestSubmit(); form.requestSubmit(); });
+    await expect(page.locator(".success-note")).toBeVisible();
+    expect(targets).toEqual(["http://127.0.0.1:3101/reset-password"]);
+  });
+
+  test("both welcome crops use one responsive image request", async ({ page }) => {
+    const requests: string[] = [];
+    page.on("request", request => {
+      if (request.resourceType() === "image" && request.url().includes("welcome-home-main.webp")) {
+        requests.push(request.url());
+      }
+    });
+    await page.goto("/");
+    const images = page.locator(".welcome-illustration img");
+    await expect(images).toHaveCount(2);
+    const sources = await images.evaluateAll(nodes => Promise.all(nodes.map(async node => {
+      const image = node as HTMLImageElement;
+      await image.decode();
+      return image.currentSrc;
+    })));
+    expect(sources[0]).toContain("welcome-home-main.webp");
+    expect(sources[1]).toBe(sources[0]);
+    expect(requests).toEqual([sources[0]]);
+  });
+
   test("welcome copy follows language and all seven entry controls fit on mobile", async ({ page }) => {
     await page.goto("/");
     const controls = page.locator("main :is(a,button)");

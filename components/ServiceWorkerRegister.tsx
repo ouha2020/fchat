@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { loadSession } from "@/lib/authLocal";
-import { checkPushSubscriptionHealth } from "@/lib/pushNotificationService";
+import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
 import { registerAfterLoad } from "@/lib/serviceWorkerRegistration";
 
 export default function ServiceWorkerRegister() {
@@ -14,7 +14,11 @@ export default function ServiceWorkerRegister() {
       const type = event.data?.type;
       if (type !== "family-chat:subscription-changed" && type !== "family-chat:subscription-expired") return;
       const session = loadSession();
-      if (session) void checkPushSubscriptionHealth(session, { force: true }).catch(() => undefined);
+      if (!session) return;
+      const context = captureMessageCacheContext(session);
+      void import("@/lib/pushNotificationService").then(({ checkPushSubscriptionHealth }) => {
+        if (isMessageContextCurrent(context)) return checkPushSubscriptionHealth(session, { force: true });
+      }).catch(() => undefined);
     };
     navigator.serviceWorker.addEventListener("message", onRotation);
     return () => navigator.serviceWorker.removeEventListener("message", onRotation);

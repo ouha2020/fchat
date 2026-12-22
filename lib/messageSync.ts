@@ -2,12 +2,12 @@
 
 import type { LocalSession } from "@/lib/authLocal";
 import {
-  compareCreatedAtAsc,
-  cursorFromMessages,
+  pageCheckpoint,
   getSyncState,
   loadCachedMessages,
   registerCacheOpen,
-  seqFromMessages,
+  type MessageSyncState,
+  type SyncCursor,
   upsertMessagesAndSyncState,
   upsertMessagesToCache,
 } from "@/lib/messageCache";
@@ -17,8 +17,8 @@ import {
   listMessagesDelta,
 } from "@/lib/messageService";
 import type { Message } from "@/types/message";
-import { mergeMessagesById } from "@/lib/messageList";
-import { assertMessageContext, captureMessageCacheContext, isMessageContextCurrent, type MessageCacheContext } from "@/lib/messageCacheLifecycle";
+import { filterVisibleMessages, mergeMessagesById } from "@/lib/messageList";
+import { assertMessageContext, captureMessageCacheContext, isMessageContextCurrent, messageIdentityMatches, type MessageCacheContext } from "@/lib/messageCacheLifecycle";
 
 const FULL_REFRESH_LIMIT = 100;
 const DELTA_LIMIT = 300;
@@ -52,14 +52,17 @@ export interface MessageSyncResult {
   status: "synced" | "locked" | "failed" | "cancelled";
   messages: Message[];
   isHistoryPartial?: boolean;
+  redirectCursor?: SyncCursor;
+  fullCursor?: SyncCursor;
 }
 
 export async function loadCachedMessagesForSession(
   session: LocalSession,
   limit = FULL_REFRESH_LIMIT,
   context = captureMessageCacheContext(session),
+  before?: Pick<Message, "created_at" | "id">,
 ): Promise<Message[]> {
-  return loadCachedMessages(session, limit, context);
+  return loadCachedMessages(session, limit, context, before);
 }
 
 export async function syncMessages(
@@ -103,7 +106,7 @@ export async function syncMessages(
 
     const result = shouldFullRefresh
       ? await runFullRefresh(session, true, context, options.onMessages)
-      : await runDeltaSync(session, context, options.onMessages);
+      : await runDeltaSync(session, state, context, options.onMessages);
     return result;
   } catch {
     if (!isMessageContextCurrent(context)) return { status: "cancelled", messages: [] };
@@ -131,13 +134,7 @@ export async function mergeRealtimeMessage(
 ): Promise<Message[]> {
   // A targeted fetch can arrive ahead of missing rows. Only an ordered sync
   // page may advance the checkpoint used to recover those rows.
-  assertMessageContext(context);
-  const messages = await upsertMessagesToCache(session, [message], context).catch(() => {
-    assertMessageContext(context);
-    return [message];
-  });
-  assertMessageContext(context);
-  return mergeMessagesById(messages, [message]);
+  return mergeRealtimeMessages(session, [message], context);
 }
 
 export async function mergeRealtimeMessages(
@@ -145,28 +142,26 @@ export async function mergeRealtimeMessages(
   incoming: Message[],
   context = captureMessageCacheContext(session),
 ): Promise<Message[]> {
-  assertMessageContext(context);
+  assertMessageContext(context, session);
   if (incoming.length === 0) {
     return loadCachedMessagesForSession(session, FULL_REFRESH_LIMIT, context);
   }
-  const messages = await upsertMessagesToCache(session, incoming, context).catch(() => {
-    assertMessageContext(context);
-    return incoming;
+  // The mounted timeline already has the recent window. Only reconcile
+  // these IDs, including any newer revisions or tombstones already on disk.
+  const messages = await upsertMessagesToCache(session, incoming, context, "written").catch(() => {
+    assertMessageContext(context, session);
+    return [];
   });
-  assertMessageContext(context);
-  return mergeMessagesById(messages, incoming);
+  assertMessageContext(context, session);
+  return messages.length ? messages : filterVisibleMessages(incoming, session);
 }
 
 async function runDeltaSync(
   session: LocalSession,
+  state: MessageSyncState,
   context: MessageCacheContext,
   onMessages?: (messages: Message[]) => void,
 ): Promise<MessageSyncResult> {
-  let state = await getSyncState(session, context).catch(() => null);
-  assertMessageContext(context);
-  if (!state?.cursorUpdatedAt || !state.cursorId) {
-    return runFullRefresh(session, true, context, onMessages);
-  }
   if (typeof state.lastSyncedSeq === "number") {
     try {
       return await runSeqSync(session, state.lastSyncedSeq, context, onMessages);
@@ -192,20 +187,19 @@ async function runDeltaSync(
       assertMessageContext(context);
       if (rows.length === 0) break;
 
-      const cursor = cursorFromMessages(rows);
+      const { cursor, lastSyncedSeq } = pageCheckpoint(rows);
       latestMessages = await persistSyncPage(session, rows, {
         ...cursor,
-        lastSyncedSeq: seqFromMessages(rows),
+        lastSyncedSeq,
       }, context, latestMessages);
       assertMessageContext(context);
-      latestMessages = latestMessages.sort(compareCreatedAtAsc);
       onMessages?.(latestMessages);
 
       state = {
         ...state,
         cursorUpdatedAt: cursor.cursorUpdatedAt,
         cursorId: cursor.cursorId,
-        lastSyncedSeq: seqFromMessages(rows) ?? state.lastSyncedSeq,
+        lastSyncedSeq: lastSyncedSeq ?? state.lastSyncedSeq,
       };
       pages += 1;
       if (rows.length < DELTA_LIMIT) break;
@@ -223,7 +217,9 @@ async function runDeltaSync(
   }
 
   assertMessageContext(context);
-  if (latestMessages.length > 0) onMessages?.(latestMessages);
+  // An empty delta can still have a newer cached window from another tab.
+  // Nonempty pages have already been delivered inside the loop.
+  if (pages === 0 && latestMessages.length > 0) onMessages?.(latestMessages);
   return { status: "synced", messages: latestMessages };
 }
 
@@ -244,14 +240,12 @@ async function runSeqSync(
     assertMessageContext(context);
     if (rows.length === 0) break;
 
-    const cursor = cursorFromMessages(rows);
-    const latestSeq = seqFromMessages(rows);
+    const { cursor, lastSyncedSeq: latestSeq } = pageCheckpoint(rows);
     latestMessages = await persistSyncPage(session, rows, {
       ...cursor,
       lastSyncedSeq: latestSeq,
     }, context, latestMessages);
     assertMessageContext(context);
-    latestMessages = latestMessages.sort(compareCreatedAtAsc);
     onMessages?.(latestMessages);
 
     if (typeof latestSeq === "number") currentSeq = Math.max(currentSeq, latestSeq);
@@ -265,8 +259,45 @@ async function runSeqSync(
   }
 
   assertMessageContext(context);
-  if (latestMessages.length > 0) onMessages?.(latestMessages);
+  if (pages === 0 && latestMessages.length > 0) onMessages?.(latestMessages);
   return { status: "synced", messages: latestMessages };
+}
+
+// A validated home redirect can overlap the network read with loading the
+// chat route. The same lock spans the read and commit. No rows, checkpoints
+// or "full sync completed" flags are written until chat takes the handoff.
+export function beginRedirectRead(session: LocalSession, context: MessageCacheContext) {
+  if (!context.version || !messageIdentityMatches(context.identity, session) ||
+      !isMessageContextCurrent(context) || hasCompletedTabFullSync(session, context)) return;
+  const lock = acquireSyncLock(session, context);
+  if (!lock) return;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LOCK_TTL_MS - 1_000);
+  const page = listMessages(session, FULL_REFRESH_LIMIT, controller.signal)
+    .catch(() => null).finally(() => clearTimeout(timer));
+  let taken = false;
+  return {
+    cancel() {
+      if (taken) return;
+      taken = true;
+      clearTimeout(timer);
+      controller.abort();
+      releaseSyncLock(session, lock);
+    },
+    async take() {
+      if (taken) return;
+      taken = true;
+      try {
+        const rows = await page;
+        if (!rows || controller.signal.aborted || !isMessageContextCurrent(context)) return;
+        const checkpoint = pageCheckpoint(rows);
+        const result = await commitFullRefresh(session, rows, true, context, checkpoint);
+        return { ...result, redirectCursor: checkpoint.cursor };
+      } finally {
+        releaseSyncLock(session, lock);
+      }
+    },
+  };
 }
 
 async function runFullRefresh(
@@ -277,12 +308,18 @@ async function runFullRefresh(
 ): Promise<MessageSyncResult> {
   assertMessageContext(context);
   const rows = await listMessages(session, FULL_REFRESH_LIMIT);
+  return commitFullRefresh(session, rows, isHistoryPartial, context, pageCheckpoint(rows), onMessages);
+}
+
+async function commitFullRefresh(
+  session: LocalSession, rows: Message[], isHistoryPartial: boolean, context: MessageCacheContext,
+  checkpoint: ReturnType<typeof pageCheckpoint>,
+  onMessages?: (messages: Message[]) => void,
+): Promise<MessageSyncResult> {
   assertMessageContext(context);
-  const cursor = cursorFromMessages(rows);
-  const latestSeq = seqFromMessages(rows);
   const messages = await persistSyncPage(session, rows, {
-    ...cursor,
-    lastSyncedSeq: latestSeq,
+    ...checkpoint.cursor,
+    lastSyncedSeq: checkpoint.lastSyncedSeq,
     lastFullRefreshAt: new Date().toISOString(),
     openCount: 0,
     isHistoryPartial,
@@ -296,9 +333,9 @@ async function runFullRefresh(
     if (oldest === undefined) break;
     completedTabFullSyncs.delete(oldest);
   }
-  const sorted = messages.sort(compareCreatedAtAsc);
-  onMessages?.(sorted);
-  return { status: "synced", messages: sorted, isHistoryPartial };
+  // mergeMessagesById in persistSyncPage already orders by created_at and ID.
+  onMessages?.(messages);
+  return { status: "synced", messages, isHistoryPartial, fullCursor: checkpoint.cursor };
 }
 
 function syncLockKey(session: LocalSession): string {

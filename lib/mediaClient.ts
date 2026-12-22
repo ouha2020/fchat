@@ -61,7 +61,8 @@ const SIGNED_URL_MAX_RETRIES = 3;
 
 export function clearSignedMediaCacheForSession(session: LocalSession): void {
   const prefix = `${mediaCacheOwner(session)}|`;
-  const currentPrefix = `${prefix}${mediaCacheGenerationKey(mediaCacheGeneration(session))}|`;
+  const generation = mediaCacheGeneration(session);
+  const currentPrefix = `${prefix}${mediaCacheGenerationKey(generation)}|${generation.context.generation}|`;
   for (const key of signedUrlCache.keys()) {
     if (key.startsWith(prefix) && !key.startsWith(currentPrefix)) signedUrlCache.delete(key);
   }
@@ -285,22 +286,21 @@ export async function resolveMediaUrl(
 
   const generation = mediaCacheGeneration(session);
   if (!isMediaCacheGenerationCurrent(session, generation)) return null;
-  const ownerPrefix = `${mediaCacheOwner(session)}|${mediaCacheGenerationKey(generation)}`;
+  const ownerPrefix = `${mediaCacheOwner(session)}|${mediaCacheGenerationKey(generation)}|${generation.context.generation}`;
   const cacheKey = [
     ownerPrefix,
     options.messageId ?? "",
     options.contextEventId ?? "",
     trimmed,
   ].join("|");
-  for (const [key, entry] of signedUrlCache) {
-    if (entry.expiresAt <= Date.now()) signedUrlCache.delete(key);
-  }
+  // The LRU already caps unused entries. Expire only the requested key here.
   const cached = signedUrlCache.get(cacheKey);
   if (!options.forceRefresh && cached && cached.expiresAt > Date.now()) {
     signedUrlCache.delete(cacheKey);
     signedUrlCache.set(cacheKey, cached);
     return cached.url;
   }
+  if (cached) signedUrlCache.delete(cacheKey);
   const pending = pendingSignedUrls.get(cacheKey);
   if (pending) return pending.promise;
 
@@ -363,15 +363,24 @@ export function useResolvedMedia(
       options.enabled,
     ],
   );
-  const [media, setMedia] = useState<ResolvedMedia>(() => initialMedia(ref));
+  // Leaving and re-entering the viewport should not reset a playing audio element.
+  const { messageId, contextEventId, refreshKey, forceRefresh } = stableOptions;
+  const source = useMemo(() => ({ session, ref, messageId, contextEventId, refreshKey, forceRefresh }),
+    [session, ref, messageId, contextEventId, refreshKey, forceRefresh]);
+  const [result, setResult] = useState<{ source: typeof source; media: ResolvedMedia } | null>(null);
 
   useEffect(() => {
     if (!stableOptions.enabled) return;
     let cancelled = false;
     let resolving = false;
+    let denied = false;
     let refreshTimer: number | null = null;
     let retriesLeft = SIGNED_URL_MAX_RETRIES;
     const isStorageRef = isStorageBackedMediaRef(ref ?? null) && Boolean(session);
+    const publish = (media: ResolvedMedia) => {
+      setResult((prior) => prior?.source === source && prior.media.status === media.status &&
+        prior.media.url === media.url ? prior : { source, media });
+    };
 
     const clearRefreshTimer = () => {
       if (refreshTimer) {
@@ -382,14 +391,16 @@ export function useResolvedMedia(
 
     const resolve = () => {
       clearRefreshTimer();
-      if (cancelled || resolving || document.visibilityState !== "visible") return;
+      if (cancelled || denied || resolving || document.visibilityState !== "visible" ||
+          (isStorageRef && navigator.onLine === false)) return;
       resolving = true;
       resolveMediaUrl(session, ref, stableOptions)
         .then((resolved) => {
           if (cancelled) return;
           // null here is a permanent failure (ref deleted / access revoked);
           // retrying would just poll the sign endpoint forever.
-          setMedia({ url: resolved, status: resolved ? "ready" : "error" });
+          denied = !resolved;
+          publish({ url: resolved, status: resolved ? "ready" : "error" });
           if (isStorageRef && resolved) {
             retriesLeft = SIGNED_URL_MAX_RETRIES;
             refreshTimer = window.setTimeout(resolve, SIGNED_URL_TTL_MS);
@@ -399,10 +410,10 @@ export function useResolvedMedia(
           if (cancelled) return;
           if (isStorageRef && retriesLeft > 0) {
             retriesLeft -= 1;
-            setMedia({ url: null, status: "loading" });
+            publish({ url: null, status: "loading" });
             refreshTimer = window.setTimeout(resolve, SIGNED_URL_RETRY_MS);
           } else {
-            setMedia({ url: null, status: "error" });
+            publish({ url: null, status: "error" });
           }
         }).finally(() => { resolving = false; });
     };
@@ -411,17 +422,18 @@ export function useResolvedMedia(
       clearRefreshTimer();
       if (document.visibilityState === "visible") resolve();
     };
-    setMedia(initialMedia(ref));
+    if (isStorageRef) window.addEventListener("online", resolve);
     document.addEventListener("visibilitychange", handleVisibility);
     resolve();
     return () => {
       cancelled = true;
       clearRefreshTimer();
+      window.removeEventListener("online", resolve);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [session, ref, stableOptions]);
+  }, [session, ref, source, stableOptions]);
 
-  return media;
+  return result?.source === source ? result.media : initialMedia(ref);
 }
 
 function initialMedia(ref: string | null | undefined): ResolvedMedia {

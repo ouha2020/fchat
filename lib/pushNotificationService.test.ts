@@ -40,8 +40,30 @@ describe("immediate message notification", () => {
     expect(send).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(5000);
     expect(send).toHaveBeenCalledTimes(2);
-    expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+    const [[firstUrl, { signal: first, ...initial }], [retryUrl, { signal: second, ...retry }]] = send.mock.calls;
+    expect([retryUrl, retry]).toEqual([firstUrl, initial]);
+    expect(first).toBeInstanceOf(AbortSignal);
+    expect(second).toBeInstanceOf(AbortSignal);
+    expect(second).not.toBe(first);
     expect(send.mock.calls[1][1].keepalive).toBe(true);
+  });
+
+  it("aborts a stalled attempt and retries once with a live signal", async () => {
+    vi.useFakeTimers();
+    const send = vi.fn((_url: string, { signal }: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }));
+    vi.stubGlobal("fetch", send);
+    requestMessagePush(session, "message");
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(send).toHaveBeenCalledOnce();
+    expect(send.mock.calls[0][1].signal?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(send.mock.calls[1][1].signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(send.mock.calls[1][1].signal?.aborted).toBe(true);
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   it.each(["logout", "forbidden", "queued"])("does not retry after %s", async reason => {

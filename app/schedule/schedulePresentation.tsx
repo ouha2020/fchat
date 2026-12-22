@@ -141,6 +141,6 @@ export function formatTime(value: string, language: string): string {
   return calendarLabel(value, language, "time");
 }
 
-export function formatDate(value: string, language: string): string {
+export function formatDate(value: string | Date, language: string): string {
   return calendarLabel(value, language, "day");
 }

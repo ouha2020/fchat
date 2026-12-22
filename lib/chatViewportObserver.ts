@@ -1,6 +1,6 @@
 type RowCallbacks = {
   visibility: (visible: boolean) => void;
-  height: (height: number) => void;
+  height?: (height: number) => void;
 };
 
 type ObserverPool = {
@@ -25,12 +25,7 @@ export function observeChatMessage(element: Element, callbacks: RowCallbacks): (
         },
         { root, rootMargin: "600px 0px" },
       ),
-      resize: typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => {
-        for (const entry of entries) {
-          const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
-          if (Number.isFinite(height) && height > 0) rows.get(entry.target)?.height(height);
-        }
-      }),
+      resize: null,
     };
     pools.set(root, pool);
   }
@@ -38,14 +33,23 @@ export function observeChatMessage(element: Element, callbacks: RowCallbacks): (
   activePool.rows.set(element, callbacks);
   if (activePool.intersection) activePool.intersection.observe(element);
   else callbacks.visibility(true);
-  activePool.resize?.observe(element);
+  // Text-only threads need intersection notifications but no size observer.
+  if (callbacks.height && typeof ResizeObserver !== "undefined") {
+    activePool.resize ??= new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+        if (Number.isFinite(height) && height > 0) activePool.rows.get(entry.target)?.height?.(height);
+      }
+    });
+    activePool.resize.observe(element);
+  }
 
   return () => {
     // A queued notification must not update a row after it was removed.
     if (activePool.rows.get(element) !== callbacks) return;
     activePool.rows.delete(element);
     activePool.intersection?.unobserve(element);
-    activePool.resize?.unobserve(element);
+    if (callbacks.height) activePool.resize?.unobserve(element);
     if (activePool.rows.size === 0) {
       activePool.intersection?.disconnect();
       activePool.resize?.disconnect();

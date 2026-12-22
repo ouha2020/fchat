@@ -124,6 +124,40 @@ test("local history persists only this member's rows and retains no recalled con
     privateMarker: true, recalled: true, redacted: true });
 });
 
+test("cache keyset paging handles equal timestamps, missing anchors and newer arrivals", async ({ page }) => {
+  const rows = Array.from({ length: 306 }, (_, index) => makeMessage({
+    id: String(index * 2).padStart(4, "0"), family_id: session.family_id,
+    created_at: "2026-10-01T09:00:00.000Z",
+  }));
+  const result = await page.evaluate(async ({ session, rows }) => {
+    const cache = window.__messageCacheTest;
+    const context = cache.captureMessageCacheContext(session);
+    await cache.upsertMessagesToCache(session, rows, context);
+    const latest = await cache.loadCachedMessages(session, 100, context);
+    await cache.upsertMessagesToCache(session, [{ ...rows[0], id: "9000" }], context);
+    const open = IDBIndex.prototype.openCursor;
+    let visited = 0;
+    IDBIndex.prototype.openCursor = function (...args) {
+      const request = open.apply(this, args);
+      request.addEventListener("success", () => { if (request.result) visited++; });
+      return request;
+    };
+    try {
+      const second = await cache.loadCachedMessages(session, 100, context, latest[0]);
+      const third = await cache.loadCachedMessages(session, 100, context, {
+        id: "0211", created_at: second[0].created_at,
+      });
+      const rest = await cache.loadCachedMessages(session, 100, context, third[0]);
+      return { ids: [...rest, ...third, ...second, ...latest].map(m => m.id), visited };
+    } finally {
+      IDBIndex.prototype.openCursor = open;
+    }
+  }, { session, rows });
+  expect(result.ids).toEqual(rows.map(m => m.id));
+  // Up to one seek and one equal boundary per page, not a scan of all newer rows.
+  expect(result.visited).toBeLessThanOrEqual(206 + 3 * 2);
+});
+
 test("native IndexedDB keeps its 1000 row bound, strips client fields, and returns the recent window", async ({ page }) => {
   const rows = Array.from({ length: 1003 }, (_, index) => makeMessage({ id: String(index).padStart(4, "0"),
     family_id: session.family_id, created_at: new Date(Date.UTC(2026, 9, 1, 0, 0, index)).toISOString(),
@@ -137,6 +171,42 @@ test("native IndexedDB keeps its 1000 row bound, strips client fields, and retur
       seq: (await cache.getSyncState(session))?.lastSyncedSeq };
   }, { session, rows });
   expect(result).toEqual({ recent: 100, total: 1000, first: "0003", clientFields: false, seq: 1003 });
+});
+
+test("steady realtime writes evict only overflow keys and return only reconciled IDs", async ({ page }) => {
+  const rows = Array.from({ length: 1002 }, (_, index) => makeMessage({
+    id: String(index).padStart(4, "0"), family_id: session.family_id,
+    created_at: new Date(Date.UTC(2026, 9, 1, 0, 0, index)).toISOString(),
+  }));
+  const result = await page.evaluate(async ({ session, rows }) => {
+    const cache = window.__messageCacheTest;
+    const context = cache.captureMessageCacheContext(session);
+    await cache.upsertMessagesAndSyncState(session, rows.slice(0, 1000), { lastSyncedSeq: 1000 }, context);
+    const index = IDBIndex.prototype;
+    const { getAll, openKeyCursor, openCursor } = index;
+    let scans = 0, evictions = 0, windows = 0;
+    index.getAll = function (...args) { scans++; return getAll.apply(this, args); };
+    index.openCursor = function (...args) { windows++; return openCursor.apply(this, args); };
+    index.openKeyCursor = function (...args) {
+      const request = openKeyCursor.apply(this, args);
+      request.addEventListener("success", () => { if (request.result) evictions++; });
+      return request;
+    };
+    try {
+      const recalled = { ...rows[999], deleted_at: rows[1001].created_at };
+      const first = await cache.upsertMessagesToCache(session, [recalled, rows[999], rows[1000]], context, "written");
+      const second = await cache.upsertMessagesToCache(session, [rows[999], rows[1001]], context, "written");
+      const stats = { scans, evictions, windows };
+      const all = await cache.loadCachedMessages(session, 2000, context);
+      return { ...stats, lengths: [first.length, second.length, all.length],
+        redacted: [first, second, all].every(batch => batch.find(row => row.id === "0999")?.content === null),
+        first: all[0].id, last: all.at(-1)?.id, seq: (await cache.getSyncState(session, context))?.lastSyncedSeq };
+    } finally {
+      Object.assign(index, { getAll, openKeyCursor, openCursor });
+    }
+  }, { session, rows });
+  expect(result).toEqual({ scans: 0, evictions: 2, windows: 0, lengths: [2, 2, 1000],
+    redacted: true, first: "0002", last: "1001", seq: 1000 });
 });
 
 test("a delayed old cleanup keeps new login rows and rejects an old write context", async ({ page }) => {
@@ -161,9 +231,10 @@ test("a delayed old cleanup keeps new login rows and rejects an old write contex
 test("invalidation during a native IndexedDB write aborts both messages and checkpoint", async ({ page }) => {
   const result = await page.evaluate(async ({ session, row }) => {
     const cache = window.__messageCacheTest; const context = cache.captureMessageCacheContext(session);
-    const get = IDBObjectStore.prototype.get; let interrupted = false;
-    IDBObjectStore.prototype.get = function (key) {
-      const request = get.call(this, key);
+    // Interrupt the actual put even on a fresh cache with no per-ID reads.
+    const put = IDBObjectStore.prototype.put; let interrupted = false;
+    IDBObjectStore.prototype.put = function (...args) {
+      const request = put.apply(this, args);
       if (this.name === "messages" && !interrupted) {
         interrupted = true;
         request.addEventListener("success", () => cache.invalidateMessageCacheContext(session), { once: true });
@@ -173,7 +244,7 @@ test("invalidation during a native IndexedDB write aborts both messages and chec
     let rejected = false;
     try { await cache.upsertMessagesAndSyncState(session, [row], { lastSyncedSeq: 99 }, context); }
     catch { rejected = true; }
-    finally { IDBObjectStore.prototype.get = get; }
+    finally { IDBObjectStore.prototype.put = put; }
     await cache.clearMessageCacheForSession(session, true);
     return { interrupted, rejected, rows: (await cache.loadCachedMessages(session)).length,
       state: await cache.getSyncState(session) };

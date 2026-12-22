@@ -16,8 +16,17 @@ class Query {
   private sort?: string;
   private count?: number;
 
-  constructor(private rows: Row[]) {}
-  select() { return this; }
+  private joinMessages = false;
+  constructor(private rows: Row[], private messages: Row[]) {}
+  select(columns = "") {
+    this.joinMessages = columns.includes("messages!inner(created_at)");
+    return this;
+  }
+  private value(row: Row, key: string) {
+    if (key !== "messages.created_at") return row[key];
+    if (!this.joinMessages) throw new Error("Missing inner message join");
+    return this.messages.find(message => message.id === row.message_id)?.created_at;
+  }
   eq(key: string, value: unknown) { return this.where(row => row[key] === value); }
   is(key: string, value: null) { return this.eq(key, value); }
   not(key: string, op: "is", value: null) {
@@ -25,9 +34,9 @@ class Query {
     return this.where(row => row[key] !== value);
   }
   in(key: string, values: unknown[]) { return this.where(row => values.includes(row[key])); }
-  lt(key: string, value: string | number) { return this.where(row => (row[key] as typeof value) < value); }
-  lte(key: string, value: string) { return this.where(row => (row[key] as string) <= value); }
-  gt(key: string, value: string) { return this.where(row => (row[key] as string) > value); }
+  lt(key: string, value: string | number) { return this.where(row => (this.value(row, key) as typeof value) < value); }
+  lte(key: string, value: string) { return this.where(row => (this.value(row, key) as string) <= value); }
+  gt(key: string, value: string) { return this.where(row => (this.value(row, key) as string) > value); }
   order(key: string) { this.sort = key; return this; }
   limit(count: number) { this.count = count; return this; }
   update(changes: Row) { this.changes = changes; return this; }
@@ -52,9 +61,9 @@ export function fixture() {
   const now = new Date().toISOString();
   const target = { family_id: "home", member_id: "child" };
   const message = { id: "msg", family_id: "home", sender_member_id: "parent", recipient_member_id: "child",
-    message_type: "text", deleted_at: null as string | null, push_requested_at: null };
+    message_type: "text", created_at: now, deleted_at: null as string | null, push_requested_at: null };
   const recipient = { ...target, message_id: "msg", delivery_state: "pending", read_at: null,
-    delivered_at: null, notified_at: null, created_at: now };
+    delivered_at: null as string | null, notified_at: null, created_at: now };
   const subscription = { ...target, id: "phone", endpoint: "https://push.example.test/phone",
     enabled: true, messages_enabled: true, location_enabled: true, auth: "fixture", p256dh: "fixture" };
   const presence = { ...target, current_page: "chat", is_active: false,
@@ -72,7 +81,7 @@ export function fixture() {
     family_schedule_items: [item], family_schedule_reminder_deliveries: [reminder],
   };
   const db = {
-    from: (name: string) => new Query(tables[name]),
+    from: (name: string) => new Query(tables[name], tables.messages),
     rpc(name: string, args: { p_mode: string }) {
       if (name === "ensure_overdue_schedule_reminders") return { error: null };
       if (name !== "claim_schedule_reminder_deliveries") throw new Error(name);
@@ -83,42 +92,71 @@ export function fixture() {
     },
   };
   return { db, message, recipient, members, logs, subscriptions, presence, item, reminder,
+    messages: tables.messages, recipients: tables.message_recipients,
     sendNotification: vi.fn().mockResolvedValue({ statusCode: 201 }) };
 }
 
-// Execute the repository's Deno entry points, with the clock,
-// database and transport injected. No network or production secrets.
-export function edgeWorker(name: "schedule-reminders" | "message-push", state: ReturnType<typeof fixture>) {
-  const source = readFileSync(new URL("../../supabase/functions/" + name + "/index.ts", import.meta.url), "utf8");
-  const { outputText } = ts.transpileModule(source, {
+function transpileEdge(file: string) {
+  const source = readFileSync(new URL("../../supabase/functions/" + file, import.meta.url), "utf8");
+  return ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  });
-  type Handler = (mode: string) => Promise<{ ok: boolean }>;
+  }).outputText;
+}
+
+type Worker = "schedule-reminders" | "message-push";
+type Handler = (request: Request) => Promise<Response>;
+const runtime = transpileEdge("_shared/runtime.ts");
+
+// Run the real secret check and mode selection. Only the database and
+// notification transport are synthetic. No environment or network access.
+export function edgeHandler(name: Worker, state: ReturnType<typeof fixture>, secrets: Record<string, string>) {
   let handler: Handler;
+  const variables: Record<string, string> = {
+    SUPABASE_URL: "https://fixture.invalid", SUPABASE_SERVICE_ROLE_KEY: "fixture", ...secrets,
+  };
+  const Deno = {
+    env: { get: (key: string) => variables[key] },
+    serve: (callback: Handler) => { handler = callback; },
+  };
+  const runtimeExports = {};
+  runInNewContext(runtime, {
+    Date, Deno, Response, URL, exports: runtimeExports,
+    require: (id: string) => {
+      if (id !== "npm:@supabase/supabase-js@2") throw new Error("Unexpected dependency " + id);
+      return { createClient: () => state.db };
+    },
+  });
   const modules: Record<string, unknown> = {
     "jsr:@supabase/functions-js/edge-runtime.d.ts": {},
     "../_shared/delivery-options.ts": options,
-    "../_shared/runtime.ts": {
-      getServiceClient: () => state.db, requireCronSecret: () => null,
-      readMode: (mode: string) => mode, jsonResponse: (body: unknown) => body,
-      unique: (values: unknown[]) => [...new Set(values.filter(Boolean))],
-      isPresent: (value: unknown) => value != null,
-    },
+    "../_shared/runtime.ts": runtimeExports,
     "../_shared/web-push.ts": {
       ...push, getWebPush: () => state, numericPushStatus: push.pushErrorStatus,
       truncateError: () => "fixture",
     },
   };
-  runInNewContext(outputText, {
-    Date, console, exports: {}, Deno: { serve: (callback: Handler) => { handler = callback; } },
+  runInNewContext(transpileEdge(name + "/index.ts"), {
+    Date, console, exports: {}, Deno,
     require: (id: string) => {
       if (!(id in modules)) throw new Error("Unexpected dependency " + id);
       return modules[id];
     },
   });
+  return (request: Request) => handler(request);
+}
+
+export function edgeWorker(name: Worker, state: ReturnType<typeof fixture>) {
+  const key = name === "message-push" ? "PUSH_FLUSH_SECRET" : "SCHEDULE_REMINDER_SECRET";
+  const handler = edgeHandler(name, state, { [key]: "fixture-" + name });
   return async (mode: "flush" | "retry") => {
-    const result = await handler(mode);
-    if (!result.ok) throw new Error(name + " failed");
+    const response = await handler(new Request("https://fixture.invalid/" + name + "?mode=" + mode, {
+      method: "POST", headers: { "x-cron-secret": "fixture-" + name },
+    }));
+    const result = await response.json();
+    if (!response.ok || !result.ok) throw new Error(name + " failed");
+    if (name === "message-push" && response.headers.get("x-hometree-task") !== name + "-" + mode) {
+      throw new Error("Wrong task attribution");
+    }
     return result;
   };
 }

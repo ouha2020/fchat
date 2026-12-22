@@ -4,7 +4,7 @@ import { flushPendingPushNotifications, retryFailedPushNotifications, sendImmedi
 import { flushDueScheduleReminders } from "@/lib/scheduleReminderServer";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { getWebPush, WEB_PUSH_DELIVERY_OPTIONS } from "@/lib/webPushServer";
-import { edgeWorker, fixture } from "./helpers/pushDelivery";
+import { edgeHandler, edgeWorker, fixture } from "./helpers/pushDelivery";
 
 vi.mock("@/lib/supabaseAdmin", () => ({ getSupabaseAdmin: vi.fn() }));
 vi.mock("@/lib/webPushServer", async importOriginal => ({
@@ -15,6 +15,22 @@ const immediate = () => sendImmediateMessageNotification(
   { family_id: "home", member_id: "parent", nickname: "parent" }, "msg",
 );
 const advance = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 1000);
+
+it.each(["flush", "retry"])("rejects %s without the dedicated message secret before reading data", async mode => {
+  const state = fixture();
+  const read = vi.spyOn(state.db, "from");
+  const request = new Request("https://fixture.invalid/message-push?mode=" + mode, {
+    method: "POST",
+    headers: { authorization: "Bearer synthetic-gateway", "x-cron-secret": "synthetic-schedule" },
+  });
+  const scheduleOnly = { SCHEDULE_REMINDER_SECRET: "synthetic-schedule" };
+  const unconfigured = edgeHandler("message-push", state, scheduleOnly);
+  const configured = edgeHandler("message-push", state, { ...scheduleOnly, PUSH_FLUSH_SECRET: "synthetic-push" });
+  expect((await unconfigured(request)).status).toBe(503);
+  expect((await configured(request)).status).toBe(401);
+  expect(read).not.toHaveBeenCalled();
+  expect(state.sendNotification).not.toHaveBeenCalled();
+});
 
 describe.each(["Next", "Edge"])("%s notification delivery", runtime => {
   let state: ReturnType<typeof fixture>;
@@ -41,6 +57,89 @@ describe.each(["Next", "Edge"])("%s notification delivery", runtime => {
     }
   });
   afterEach(() => vi.useRealTimers());
+
+  if (runtime === "Next") {
+    it("does not claim an expired immediate request after a long device suspension", async () => {
+      advance(3601);
+      await expect(immediate()).resolves.toMatchObject({ skippedReason: "message_expired" });
+      expect(state.message.push_requested_at).toBeNull();
+      expect(state.recipient.notified_at).toBeNull();
+      expect(state.sendNotification).not.toHaveBeenCalled();
+    });
+  }
+
+  it("leaves the historical backlog untouched and excludes it before the batch limit", async () => {
+    const old = new Date(Date.now() - 8 * 86400_000).toISOString();
+    for (let i = 0; i < 120; i++) {
+      const id = "old-" + i;
+      state.messages.push({ ...state.message, id, created_at: old });
+      // Some old messages acquired a new recipient during a backfill.
+      state.recipients.unshift({ ...state.recipient, message_id: id,
+        created_at: i % 2 ? old : state.recipient.created_at });
+    }
+    advance(61);
+    await expect(flush()).resolves.toMatchObject({ scanned: 1, sent: 1 });
+    expect(state.logs).toMatchObject([{ message_id: "msg", status: "sent" }]);
+    expect(state.recipients.slice(0, -1).every(row => row.notified_at === null)).toBe(true);
+    expect(state.sendNotification).toHaveBeenCalledOnce();
+    expect(state.sendNotification.mock.calls[0][2]).toEqual({ TTL: 3539, urgency: "high" });
+  });
+
+  it("excludes expired original messages even when their failed logs are recent", async () => {
+    state.sendNotification.mockRejectedValueOnce({ statusCode: 503 });
+    await immediate();
+    const old = new Date(Date.now() - 7200_000).toISOString();
+    for (let i = 0; i < 110; i++) {
+      const id = "stale-" + i;
+      state.messages.push({ ...state.message, id, created_at: old });
+      state.recipients.push({ ...state.recipient, message_id: id });
+      state.logs.unshift({ ...state.logs[0], id, message_id: id,
+        created_at: i % 2 ? old : state.message.created_at });
+    }
+    advance(300);
+    await expect(retry()).resolves.toMatchObject({ scanned: 1, sent: 1 });
+    expect(state.sendNotification).toHaveBeenCalledTimes(2);
+    expect(state.sendNotification.mock.calls[1][2]).toEqual({ TTL: 3300, urgency: "high" });
+    expect(state.logs.slice(0, -1).every(row => row.retry_count === 0)).toBe(true);
+  });
+
+  it.each(["flush", "retry"])("stops %s exactly one hour after creation", async mode => {
+    if (mode === "retry") {
+      state.sendNotification.mockRejectedValueOnce({ statusCode: 503 });
+      await immediate();
+      state.sendNotification.mockClear();
+    }
+    advance(3600);
+    await expect(mode === "flush" ? flush() : retry()).resolves.toMatchObject({ scanned: 0 });
+    expect(state.sendNotification).not.toHaveBeenCalled();
+  });
+
+  it("rechecks expiry while draining a slow batch and does not schedule stale retries", async () => {
+    state.messages.push({ ...state.message, id: "next" });
+    state.recipients.push({ ...state.recipient, message_id: "next" });
+    advance(3599);
+    state.sendNotification.mockImplementationOnce(async () => {
+      advance(2);
+      throw { statusCode: 503 };
+    });
+    await flush();
+    expect(state.sendNotification).toHaveBeenCalledOnce();
+    expect(state.sendNotification.mock.calls[0][2].TTL).toBe(1);
+    expect(state.logs).toMatchObject([{ status: "failed", next_retry_at: null }]);
+    expect(state.recipients[1].notified_at).toBeNull();
+  });
+
+  it.each(["flush", "retry"])("respects delivered_at even if the state lags during %s", async mode => {
+    if (mode === "retry") {
+      state.sendNotification.mockRejectedValueOnce({ statusCode: 503 });
+      await immediate();
+      state.sendNotification.mockClear();
+    }
+    state.recipient.delivered_at = new Date().toISOString();
+    advance(180);
+    await (mode === "flush" ? flush() : retry());
+    expect(state.sendNotification).not.toHaveBeenCalled();
+  });
 
   it.each([true, false])("recovers after a lost pagehide heartbeat (immediate request %s)", async sent => {
     state.presence.is_active = true;

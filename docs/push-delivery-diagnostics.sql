@@ -10,22 +10,24 @@ order by records desc;
 
 -- 2. 单位为消息收件人。排除本人、系统消息、已撤回、已送达、已读和已离开成员。
 -- quiet_without_receipt 是可疑线索；同一成员其他设备在线也可能按设计静默。
--- old_backlog 检查所有历史记录，启用停摆的任务前必须先评估旧通知集中发出的风险。
+-- 一小时按原消息与收件记录中较早的时间计算，old_backlog 只作参考，不计入当前积压。
 with pending as (
-  select r.message_id, r.member_id, r.created_at, r.notified_at, m.push_requested_at
+  select r.message_id, r.member_id, least(r.created_at, m.created_at) as created_at,
+         r.notified_at, m.push_requested_at
   from public.message_recipients r
   join public.messages m on m.id = r.message_id and m.family_id = r.family_id
   join public.family_members f on f.id = r.member_id and f.family_id = r.family_id
   where r.delivery_state = 'pending' and r.read_at is null and r.delivered_at is null
     and f.status = 'active' and m.sender_member_id <> r.member_id
     and m.deleted_at is null and m.message_type <> 'system'
-    and r.created_at < now() - interval '3 minutes'
+    and greatest(r.created_at, m.created_at) < now() - interval '3 minutes'
     and (r.notified_at is null or r.created_at >= now() - interval '24 hours')
 )
-select count(*) filter (where notified_at is null) as overdue_flush,
-       count(*) filter (where notified_at is null and push_requested_at is null) as missing_immediate,
-       count(*) filter (where notified_at is null and created_at < now() - interval '1 hour') as old_backlog,
-       min(created_at) filter (where notified_at is null) as oldest_pending,
+select count(*) filter (where notified_at is null and created_at > now() - interval '1 hour') as overdue_flush,
+       count(*) filter (where notified_at is null and push_requested_at is null
+                         and created_at > now() - interval '1 hour') as missing_immediate,
+       count(*) filter (where notified_at is null and created_at <= now() - interval '1 hour') as old_backlog,
+       min(created_at) filter (where notified_at is null and created_at > now() - interval '1 hour') as oldest_pending,
        count(*) filter (where notified_at is not null and exists (
          select 1 from public.push_delivery_logs l
          where l.message_id = p.message_id and l.member_id = p.member_id
@@ -37,11 +39,16 @@ select count(*) filter (where notified_at is null) as overdue_flush,
 from pending p;
 
 -- 3. 待重试记录与失效引用。按 5 分钟调度时，持续逾期 10 分钟以上需要排查。
-select count(*) filter (where message_id is null or member_id is null or subscription_id is null) as orphaned,
-       count(*) filter (where message_id is not null and member_id is not null and subscription_id is not null
-                         and next_retry_at < now() - interval '10 minutes') as overdue_retry
-from public.push_delivery_logs
-where status = 'failed' and next_retry_at <= now() and retry_count < 3;
+select count(*) filter (where m.id is null or l.member_id is null or l.subscription_id is null) as orphaned,
+       count(*) filter (where m.id is not null and l.member_id is not null and l.subscription_id is not null
+                         and least(l.created_at, m.created_at) > now() - interval '1 hour'
+                         and greatest(l.created_at, m.created_at) <= now()
+                         and l.next_retry_at < now() - interval '10 minutes') as overdue_retry,
+       count(*) filter (where m.id is not null and l.member_id is not null and l.subscription_id is not null
+                         and least(l.created_at, m.created_at) <= now() - interval '1 hour') as expired_retry
+from public.push_delivery_logs l
+left join public.messages m on m.id = l.message_id and m.family_id = l.family_id
+where l.status = 'failed' and l.next_retry_at <= now() and l.retry_count < 3;
 
 -- 4. 订阅与日程。gone 通常为 404/410，停用的旧设备也会保留记录。
 select platform, enabled, messages_enabled, disabled_reason, count(*) as devices
@@ -72,9 +79,11 @@ left join cron.job_run_details d on d.jobid = j.jobid and d.start_time > now() -
 group by e.jobname, j.jobid, j.active, j.schedule
 order by e.jobname;
 
--- 6. 需要 pg_net。这里统计项目内所有 HTTP 任务，只用于辅助定位超时与网关错误。
-select status_code, timed_out, count(*) as responses
+-- 6. 只识别消息函数成功响应中的任务标记，未标记的超时和网关错误无法直接归因。
+select case when headers ->> 'x-hometree-task' in ('message-push-flush', 'message-push-retry')
+            then headers ->> 'x-hometree-task' else 'unattributed' end as task,
+       status_code, timed_out, count(*) as responses
 from net._http_response
 where created > now() - interval '30 minutes'
-group by status_code, timed_out
+group by 1, status_code, timed_out
 order by responses desc;

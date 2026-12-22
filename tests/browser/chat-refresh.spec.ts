@@ -24,6 +24,81 @@ async function pull(page: Page, dx = 0, dy = 120, multi = false) {
   }, { dx, dy, multi });
 }
 
+test("the live thread and family composer do not wait for assistant, member or notice reads", async ({ page, app }) => {
+  app.makeMessages(2);
+  app.notices = [{ id: "50000000-0000-4000-8000-000000000001", messageId: app.messages[0].id }];
+  const gates = ["list_family_members_for_member", "list_important_notifications_for_member",
+    "list_assistant_action_cards_for_member"].map(name => app.hold(name));
+  try {
+    await page.goto("/chat");
+    await Promise.all(gates.map(gate => gate.arrived));
+    await expect(page.locator("[data-message-id]")).toHaveCount(2);
+    await page.getByRole("textbox").fill("合成未发送草稿");
+  } finally {
+    gates.forEach(gate => gate.release());
+  }
+  await expect(page.locator(".chat-notice-trigger")).toContainText("1");
+  await expect(page.getByRole("textbox")).toHaveValue("合成未发送草稿");
+  expect(app.count(messagesRpc)).toBe(1);
+});
+
+test("a named assistant draft waits for the roster instead of assigning the sender", async ({ page, app }) => {
+  const members = app.hold("list_family_members_for_member");
+  const command = "@小芽 明天8点提醒回归家人带伞";
+  const input = page.getByRole("textbox");
+  try {
+    await page.goto("/chat");
+    await members.arrived;
+    await input.fill(command);
+    await input.press("Enter");
+    await expect(page.getByText("加载中…", { exact: true }).first()).toBeVisible();
+    await expect(input).toHaveValue(command);
+    expect(app.count("create_assistant_action_cards_batch")).toBe(0);
+  } finally {
+    members.release();
+  }
+  await members.finished;
+  await page.getByRole("button", { name: /家庭菜单/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("2 位家人");
+  await page.keyboard.press("Escape");
+  const request = page.waitForRequest(req => req.method() === "POST" && req.url().endsWith("/create_assistant_action_cards_batch"));
+  await input.press("Enter");
+  expect((await request).postDataJSON().p_cards[0].payload.assignee_member_id).toBe(otherMemberId);
+  await expect(input).toHaveValue("");
+  expect(app.count("send_message")).toBe(0);
+});
+
+test("a pre-addressed whisper stays private until the late membership response", async ({ page, app }) => {
+  app.makeMessages(2);
+  const members = app.hold("list_family_members_for_member");
+  app.hold("list_important_notifications_for_member", unavailable).release();
+  app.hold("list_assistant_action_cards_for_member", unavailable).release();
+  try {
+    await page.goto(`/chat?whisper=${otherMemberId}`);
+    await members.arrived;
+    await expect(page.locator("[data-message-id]")).toHaveCount(2);
+    await expect(page.getByRole("textbox")).not.toBeEditable();
+    await expect(page.getByRole("button", { name: "发送", exact: true })).toBeDisabled();
+  } finally {
+    members.release();
+  }
+  await expect(page.getByRole("textbox", { name: /回归家人/ })).toBeEditable();
+  expect(app.count("send_message")).toBe(0);
+});
+
+test("a failed initial roster can be retried without losing the private target or thread", async ({ page, app }) => {
+  app.makeMessages(2);
+  app.hold("list_family_members_for_member", unavailable).release();
+  await page.goto(`/chat?whisper=${otherMemberId}`);
+  await expect(page.locator("[data-message-id]")).toHaveCount(2);
+  await expect(failure(page)).toHaveText("部分内容刷新失败");
+  await expect(page.getByRole("textbox")).not.toBeEditable();
+  await page.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: /回归家人/ })).toBeEditable();
+  await expect(feedback(page)).toHaveText("刷新成功");
+  expect(app.count("send_message")).toBe(0);
+});
+
 test("chat refresh ignores sideways, short and multi-touch gestures but accepts a vertical pull", async ({ page, app }) => {
   app.makeMessages(2);
   await page.goto("/chat");

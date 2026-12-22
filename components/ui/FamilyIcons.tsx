@@ -1,8 +1,14 @@
 import Image from "next/image";
 
 type IconProps = { className?: string };
+export function familyIconProps(name: string, className?: string) {
+  return {
+    src: `/ui-icons/sprout/${name}.png`, width: 96, height: 96, sizes: "32px", alt: "",
+    "aria-hidden": true, draggable: false, className: `shrink-0 object-contain ${className ?? "h-8 w-8"}`,
+  } as const;
+}
 function FamilyIcon({ name, className }: IconProps & { name: string }) {
-  return <Image src={`/ui-icons/sprout/${name}.png`} width={96} height={96} sizes="32px" alt="" aria-hidden="true" draggable={false} className={`shrink-0 object-contain ${className ?? "h-8 w-8"}`} />;
+  return <Image {...familyIconProps(name, className)} alt="" />;
 }
 export function HomeIcon(props: IconProps) { return <FamilyIcon name="home" {...props} />; }
 export function CalendarDaysIcon(props: IconProps) { return <FamilyIcon name="calendar" {...props} />; }

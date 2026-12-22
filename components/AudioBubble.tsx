@@ -10,6 +10,7 @@ interface Props {
   url: string | null;
   durationMs: number | null;
   isMine: boolean;
+  nearViewport?: boolean;
   highlighted?: boolean;
   /** The signed URL failed permanently — render "unavailable" instead of loading. */
   loadFailed?: boolean;
@@ -38,6 +39,7 @@ export default function AudioBubble({
   url,
   durationMs,
   isMine,
+  nearViewport = true,
   highlighted,
   loadFailed = false,
   onPlaybackError,
@@ -49,6 +51,7 @@ export default function AudioBubble({
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
+    if (!nearViewport) return;
     if (isMine) {
       setPlayed(true);
       return;
@@ -58,7 +61,7 @@ export default function AudioBubble({
     } catch {
       setPlayed(false);
     }
-  }, [isMine, messageId]);
+  }, [isMine, messageId, nearViewport]);
 
   useEffect(() => {
     setPlaying(false);
@@ -150,7 +153,10 @@ export default function AudioBubble({
   // Pseudo-random but stable bar heights. Seeded by the message id — signed
   // media URLs rotate every few minutes, so seeding by URL would reshuffle
   // the bars while the bubble is on screen.
-  const heights = useMemo(() => makeWaveform(messageId, BAR_COUNT), [messageId]);
+  // Keep the actual control, label and audio session mounted when scrolled
+  // out of view. No offscreen waveform nodes or continuously running CSS.
+  const heights = useMemo(() => nearViewport ? makeWaveform(messageId, BAR_COUNT) : [],
+    [messageId, nearViewport]);
   const durationLabel = formatDuration(durationMs ?? 0);
   const progress = Math.min(1, elapsed / Math.max(1, durationMs ?? 0));
   const actionLabel = loadFailed

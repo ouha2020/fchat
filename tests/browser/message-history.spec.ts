@@ -111,6 +111,12 @@ for (const timing of ["before", "after"]) {
 
 test("a pending image and incoming realtime message survive a recent cache snapshot", async ({ page, app }) => {
   app.makeMessages(200); await page.goto("/chat"); await loadHistory(page, 200);
+  await page.evaluate(() => {
+    const revoke = URL.revokeObjectURL.bind(URL);
+    const released = new Set<string>();
+    URL.revokeObjectURL = url => { released.add(url); revoke(url); };
+    Reflect.set(window, "previewReleased", (url: string) => released.has(url));
+  });
   const upload = app.hold("/api/upload/image");
   await page.locator('.native-input-bar input[type="file"]').setInputFiles({ name: "synthetic.png", mimeType: "image/png", buffer: testPng });
   await upload.arrived; await expect(page.locator("[data-message-id]")).toHaveCount(201);
@@ -126,9 +132,13 @@ test("a pending image and incoming realtime message survive a recent cache snaps
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await expect(animation).toHaveCount(0);
   await expect(page.locator('[data-message-id] img[src^="blob:"]')).toBeVisible();
+  const preview = await page.locator('[data-message-id] img[src^="blob:"]').getAttribute("src");
+  const released = () => page.evaluate(url => Reflect.get(window, "previewReleased")(url), preview);
+  expect(await released()).toBe(false);
   upload.release(); await upload.finished; await expect.poll(() => app.count("send_message")).toBe(1);
   await expect(page.locator("[data-message-id]")).toHaveCount(202);
   const sent = app.messages.at(-1)!; await expect(page.locator(`[data-message-id="${sent.id}"] img`)).toBeVisible();
+  await expect.poll(released, { timeout: 3000 }).toBe(true);
   await expect(page.getByText("回归消息 10", { exact: true })).toHaveCount(1);
 });
 

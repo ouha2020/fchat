@@ -23,15 +23,15 @@ export function normalizeMessage(message: Message): Message {
     recipient_member_id: message.recipient_member_id ?? null,
     system_event_type: message.system_event_type ?? null,
     system_event_payload: message.system_event_payload ?? null,
-    updated_at:
-      message.updated_at ??
-      message.deleted_at ??
-      message.created_at ??
-      new Date(0).toISOString(),
+    updated_at: messageUpdatedAt(message),
   });
 }
 
-function normalizeFamilySeq(value: Message["family_seq"] | string | undefined): number | null {
+export function messageUpdatedAt(message: Message): string {
+  return message.updated_at ?? message.deleted_at ?? message.created_at ?? "1970-01-01T00:00:00.000Z";
+}
+
+export function normalizeFamilySeq(value: Message["family_seq"] | string | undefined): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string" && value.trim()) {
     const parsed = Number(value);

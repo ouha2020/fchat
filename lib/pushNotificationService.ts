@@ -3,7 +3,10 @@
 import { registerAppWorker } from "@/lib/serviceWorkerRegistration";
 import type { LocalSession } from "@/lib/authLocal";
 import type { TranslationKey } from "@/lib/i18n";
-import { assertMessageContext, captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
+import { assertMessageContext, captureMessageCacheContext } from "@/lib/messageCacheLifecycle";
+
+export { updatePushPresence } from "./appPresence";
+export { requestMessagePush } from "./messagePushClient";
 
 export type PushPlatform = "ios" | "android" | "desktop" | "unknown";
 
@@ -199,58 +202,6 @@ export async function unsubscribePush(session: LocalSession): Promise<void> {
   if (!response.ok) throw new Error("push_unsubscribe_failed");
   savePushPreferences(session, { ...getPushPreferences(session), messagesEnabled: false });
   await subscription.unsubscribe().catch(() => undefined);
-}
-
-export function updatePushPresence(
-  session: LocalSession,
-  isActive: boolean,
-  keepalive = false,
-  currentPage = "app",
-): void {
-  fetch("/api/push/presence", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      memberId: session.member_id,
-      memberToken: session.member_token,
-      currentPage,
-      isActive,
-    }),
-    keepalive,
-  }).catch(() => undefined);
-}
-
-export function requestMessagePush(
-  session: LocalSession,
-  messageId: string,
-): void {
-  const context = captureMessageCacheContext(session);
-  const request = () => fetch("/api/push/send-message-notification", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      memberId: session.member_id,
-      memberToken: session.member_token,
-      messageId,
-    }),
-    keepalive: true,
-  });
-
-  // The server claims each message once. A lost HTTP request can be retried
-  // safely, but individual provider failures belong to the server's queue.
-  const dispatch = async () => {
-    if (!isMessageContextCurrent(context)) return;
-    try {
-      const response = await request();
-      if (response.ok && (await response.json()).ok === true) return;
-      if (!response.ok && response.status < 500) return;
-    } catch {
-      // A network change may interrupt the POST before it reaches the server.
-    }
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    if (isMessageContextCurrent(context)) await request();
-  };
-  void dispatch().catch(() => undefined);
 }
 
 export interface PushDiagnostics {

@@ -10,7 +10,8 @@ export default function ChatMessageViewport({
   forceActive = false,
   needsMedia = true,
   keepImageHeight = false,
-  estimate,
+  continuation,
+  deferText,
   compactContent,
   children,
 }: {
@@ -20,41 +21,42 @@ export default function ChatMessageViewport({
   needsMedia?: boolean;
   keepImageHeight?: boolean;
   compactContent?: ReactNode;
-  estimate?: string;
+  continuation?: boolean;
+  deferText: boolean;
   children: (mediaActive: boolean) => ReactNode;
 }) {
   const elementRef = useRef<HTMLDivElement | null>(null);
-  const [nearViewport, setNearViewport] = useState(false);
+  // Recent rows stay expanded until their first intersection result.
+  const [nearViewport, setNearViewport] = useState<boolean | undefined>(deferText ? false : undefined);
   const restoreLink = useRef(false);
   const [focused, setFocused] = useState(false);
   const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
-
-  const observe = needsMedia || compactContent != null;
-  useEffect(() => {
-    const element = elementRef.current;
-    if (!element || !observe) return;
-    return observeChatMessage(element, {
-      visibility: setNearViewport,
-      // Do not turn the initial estimate into a permanent measurement.
-      height: height => {
-        if (!element.style.blockSize) setMeasuredHeight(height);
-      },
-    });
-  }, [observe]);
 
   const attachNode = useCallback((node: HTMLDivElement | null) => {
     elementRef.current = node;
     registerNode(node);
   }, [registerNode]);
 
-  // Short older rows start above the viewport. Expand inside the
-  // observer buffer and use the measured height after leaving it again.
-  // Retain real text for find-in-page and an accessible album link for Tab.
-  const active = nearViewport || forceActive || focused;
-  const compact = compactContent != null && !active && (measuredHeight !== null || estimate !== undefined);
+  // The compact row wraps the actual text. Its height follows the available
+  // width and font size without mounting every bubble to measure it.
+  const active = nearViewport === true || forceActive || focused;
+  const compact = compactContent != null && !active && (deferText || nearViewport === false);
   // Unmount the decoded bitmap off screen without shrinking the row back to
   // the generic loading height and shifting the reader's scroll position.
   const reserveHeight = keepImageHeight && !active && measuredHeight !== null;
+  const observe = needsMedia || compactContent != null;
+  const measure = needsMedia && compactContent == null && !reserveHeight;
+  useEffect(() => {
+    const element = elementRef.current;
+    if (!element || !observe) return;
+    return observeChatMessage(element, {
+      visibility: setNearViewport,
+      height: !measure ? undefined : height => {
+        if (!element.style.blockSize) setMeasuredHeight(height);
+      },
+    });
+  }, [observe, measure]);
+
   useLayoutEffect(() => {
     if (compact || !restoreLink.current) return;
     restoreLink.current = false;
@@ -65,6 +67,8 @@ export default function ChatMessageViewport({
     <div
       ref={attachNode}
       data-message-id={messageId}
+      data-continuation={continuation}
+      data-compact-text={compact || undefined}
       tabIndex={-1}
       className="[overflow-clip-margin:4px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
       onFocusCapture={(event) => {
@@ -72,11 +76,10 @@ export default function ChatMessageViewport({
         setFocused(true);
       }}
       onBlurCapture={() => setFocused(false)}
-      style={compact || reserveHeight ? {
-        blockSize: measuredHeight ?? estimate,
+      style={reserveHeight ? {
+        blockSize: measuredHeight,
         overflow: "clip",
-        overflowWrap: "anywhere",
-      } : measuredHeight !== null && !forceActive ? {
+      } : !compact && measuredHeight !== null && !forceActive ? {
         contentVisibility: "auto",
         containIntrinsicBlockSize: `auto ${measuredHeight}px`,
       } : undefined}

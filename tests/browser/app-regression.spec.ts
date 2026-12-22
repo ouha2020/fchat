@@ -224,6 +224,11 @@ for (const width of [360, 390, 430]) {
 test("1000 chat messages share observers, retain anchors and release observers on navigation", async ({ page, app }) => {
   test.setTimeout(90_000);
   app.makeMessages(1000);
+  // The first page is text only. Old media need size tracking when paged in.
+  for (const index of [320, 500]) {
+    Object.assign(app.messages[index], { message_type: "audio", content: null, audio_duration_ms: 3000,
+      audio_url: `storage://chat-audios/${session.family_id}/history-${index}.webm` });
+  }
   await page.addInitScript(() => {
     const intersections = new Map<IntersectionObserver, Set<Element>>();
     const resizes = new Map<ResizeObserver, Set<Element>>();
@@ -251,6 +256,9 @@ test("1000 chat messages share observers, retain anchors and release observers o
   await page.goto("/chat");
   const rows = page.locator("[data-message-id]");
   await expect(rows).toHaveCount(100);
+  const metrics = () => page.evaluate(() =>
+    (window as unknown as { __chatObservers: () => { intersection: number; resize: number } }).__chatObservers());
+  await expect.poll(metrics).toEqual({ intersection: 1, resize: 0 });
   for (let count = 200; count <= 1000; count += 100) {
     await page.locator("[data-chat-scroll]").evaluate((element) => { element.scrollTop = 0; element.dispatchEvent(new Event("scroll")); });
     await expect(rows).toHaveCount(count);
@@ -262,8 +270,6 @@ test("1000 chat messages share observers, retain anchors and release observers o
   await expect(far.locator("a").first()).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(rows.nth(801).locator("a").first()).toBeFocused();
-  const metrics = () => page.evaluate(() =>
-    (window as unknown as { __chatObservers: () => { intersection: number; resize: number } }).__chatObservers());
   await expect.poll(metrics).toEqual({ intersection: 1, resize: 1 });
   for (const width of [360, 390, 430]) {
     await page.setViewportSize({ width, height: 780 });

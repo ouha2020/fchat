@@ -24,6 +24,24 @@ const MAX_READY_OBJECT_URLS = 32;
 // Bound retained, encoded blobs. In-use images stay pinned until released.
 const MAX_READY_BYTES = 16 * 1024 * 1024;
 
+// Cache writes are already serialized and recheck the original generation.
+// Allow a small number to finish after paint, then apply backpressure to
+// transfers rather than retaining an unbounded backlog of encoded blobs.
+let writing = 0;
+let writingBytes = 0;
+function persistDownload(session: LocalSession, ref: string, blob: Blob, generation: MediaCacheGeneration) {
+  // A suspended native put can outlive a transfer's abort timeout.
+  if (writing >= 8 || writingBytes + blob.size > 2 * MAX_READY_BYTES) return;
+  const defer = writing < 4 && writingBytes + blob.size <= MAX_READY_BYTES;
+  writing++;
+  writingBytes += blob.size;
+  const write = writeCachedImageBlob(session, ref, blob, generation).catch(() => undefined).finally(() => {
+    writing--;
+    writingBytes -= blob.size;
+  });
+  return defer ? undefined : write;
+}
+
 interface ReadyObjectUrlEntry {
   owner: string;
   generation: MediaCacheGeneration;
@@ -120,6 +138,7 @@ interface CachedImageOptions {
   contextEventId?: string | null;
   enabled?: boolean;
   thumbnail?: boolean;
+  preview?: boolean;
 }
 
 export interface CachedImage extends ResolvedMedia {
@@ -183,16 +202,16 @@ export function useCachedImage(
   const contextEventId = options.contextEventId ?? null;
   const enabled = options.enabled ?? true;
   const thumbnail = options.thumbnail ?? false;
-  const request = useMemo(() => ({ session, ref, messageId, contextEventId, enabled }),
-    [session, ref, messageId, contextEventId, enabled]);
-  const [result, setResult] = useState<{ request: typeof request; media: CachedImage } | null>(null);
-
+  const preview = options.preview ?? false;
   const isStorageRef = Boolean(session && ref && isStorageBackedMediaRef(ref));
   const generation = enabled && isStorageRef && session ? mediaCacheGeneration(session) : null;
   const cacheKey = enabled && isStorageRef && session && ref && generation
     ? JSON.stringify([mediaCacheOwner(session), mediaCacheGenerationKey(generation),
         generation.context.generation, messageId, contextEventId, ref])
     : null;
+  const request = useMemo(() => ({ session, ref, messageId, contextEventId, enabled, cacheKey }),
+    [session, ref, messageId, contextEventId, enabled, cacheKey]);
+  const [result, setResult] = useState<{ request: typeof request; media: CachedImage } | null>(null);
   const readyEntry = cacheKey && session && generation
     ? getReadyObjectUrl(cacheKey, session, generation)
     : null;
@@ -231,6 +250,12 @@ export function useCachedImage(
     }
 
     const owner = mediaCacheOwner(session);
+    let progressFrame = 0;
+    let fraction = 0;
+    const stopProgress = () => {
+      if (progressFrame) cancelAnimationFrame(progressFrame);
+      progressFrame = 0;
+    };
     const release = subscribeImage(cacheKey, async (signal, progress) => {
       const cancelled = () => signal.aborted || !current();
       if (cancelled()) return null;
@@ -254,9 +279,12 @@ export function useCachedImage(
             continue;
           }
           if (!response.ok) return response.status >= 500 ? signed : null;
-          const blob = await downloadBlobWithProgress(response, progress, cancelled);
+          // Grid tiles have no progress ring. Keep their body in the browser
+          // instead of collecting every chunk and updating React per packet.
+          const blob = await (thumbnail || preview ? response.blob() : downloadBlobWithProgress(response, progress, cancelled));
           if (cancelled()) return null;
-          await writeCachedImageBlob(session, ref, blob, activeGeneration);
+          const backpressure = persistDownload(session, ref, blob, activeGeneration);
+          if (backpressure) await backpressure;
           return cancelled() ? null : blob;
         } catch {
           // Some browsers can display signed images but disallow reading their bytes.
@@ -266,9 +294,16 @@ export function useCachedImage(
       return null;
     }, {
       progress: progress => {
-        if (current()) setResult({ request, media: { url: null, status: "loading", progress } });
+        if (thumbnail || preview) return;
+        fraction = progress;
+        if (progressFrame) return;
+        progressFrame = requestAnimationFrame(() => {
+          progressFrame = 0;
+          if (current()) setResult({ request, media: { url: null, status: "loading", progress: fraction } });
+        });
       },
       complete: source => {
+        stopProgress();
         if (!current()) return;
         let url: string | null = null;
         if (source instanceof Blob) {
@@ -297,12 +332,13 @@ export function useCachedImage(
         }
         setResult({ request, media: { url, status: url ? "ready" : "error", progress: null } });
       },
-    });
+    }, preview);
     return () => {
+      stopProgress();
       release();
       releaseRetained();
     };
-  }, [request, session, ref, messageId, contextEventId, enabled, cacheKey, thumbnail]);
+  }, [request, session, ref, messageId, contextEventId, enabled, cacheKey, thumbnail, preview]);
 
   // Offscreen storage tiles must keep url null so the browser drops <img> bitmaps.
   if (!enabled && isStorageRef) {

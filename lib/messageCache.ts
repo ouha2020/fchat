@@ -1,9 +1,9 @@
 "use client";
 
 import type { LocalSession } from "@/lib/authLocal";
-import { normalizeMessage, redactRecalledMessage } from "@/lib/messageNormalization";
+import { messageUpdatedAt, normalizeFamilySeq, normalizeMessage, redactRecalledMessage } from "@/lib/messageNormalization";
 import type { Message } from "@/types/message";
-import { filterVisibleMessages, isMessageVisibleToSession, mergeMessagesById } from "@/lib/messageList";
+import { filterVisibleMessages, isMessageVisibleToSession, mergeMessageRevision } from "@/lib/messageList";
 import {
   assertMessageContext, captureMessageCacheContext, currentMessageCacheVersion,
   invalidateMessageCacheContext, isMessageContextCurrent, watchMessageContext,
@@ -20,6 +20,7 @@ const MAX_RETAINED_MESSAGES = 1000;
 
 export interface MessageSyncState {
   cacheVersion?: string;
+  historySanitized?: boolean;
   ownerKey: string;
   familyId: string;
   memberId: string;
@@ -60,6 +61,7 @@ export async function loadCachedMessages(
   session: LocalSession,
   limit = MIN_RETAINED_MESSAGES,
   context = captureMessageCacheContext(session),
+  before?: Pick<Message, "created_at" | "id">,
 ): Promise<Message[]> {
   assertMessageContext(context, session);
   if (!context.version) return [];
@@ -72,7 +74,10 @@ export async function loadCachedMessages(
     const result: Message[] = [];
     const tx = db.transaction(MESSAGE_STORE, "readonly");
     const index = tx.objectStore(MESSAGE_STORE).index(OWNER_CREATED);
-    const range = IDBKeyRange.bound([ownerKey, ""], [ownerKey, "\uffff"]);
+    // On the same timestamp the index orders by the store's primary key,
+    // which is the fixed owner prefix followed by the message ID.
+    const range = IDBKeyRange.bound([ownerKey, ""], [ownerKey, before?.created_at ?? "\uffff"]);
+    const boundary = before && `${ownerKey}:${before.id}`;
     const request = index.openCursor(range, "prev");
     tx.onabort = () => reject(tx.error ?? new Error("indexeddb_transaction_aborted"));
     request.onerror = () => reject(request.error ?? new Error("indexeddb_request_failed"));
@@ -80,6 +85,14 @@ export async function loadCachedMessages(
       const cursor = request.result;
       if (!cursor) return resolve(result);
       const record = cursor.value as CachedMessageRecord;
+      if (before && boundary && record.created_at === before.created_at && record.cacheKey >= boundary) {
+        if (record.cacheKey > boundary && typeof cursor.continuePrimaryKey === "function") {
+          cursor.continuePrimaryKey(cursor.key, boundary);
+        } else {
+          cursor.continue();
+        }
+        return;
+      }
       if (record.cacheVersion === context.version && isMessageVisibleToSession(record, session)) {
         result.push(recordToMessage(record));
         if (result.length >= count) return resolve(result);
@@ -137,8 +150,9 @@ export async function upsertMessagesToCache(
   session: LocalSession,
   messages: Message[],
   context = captureMessageCacheContext(session),
+  result: "recent" | "written" = "recent",
 ): Promise<Message[]> {
-  return upsertMessagesAndSyncState(session, messages, undefined, context);
+  return upsertMessagesAndSyncState(session, messages, undefined, context, result);
 }
 
 export async function upsertMessagesAndSyncState(
@@ -146,60 +160,82 @@ export async function upsertMessagesAndSyncState(
   messages: Message[],
   patch?: SyncStatePatch,
   context = captureMessageCacheContext(session),
+  result: "recent" | "written" = "recent",
 ): Promise<Message[]> {
   assertMessageContext(context, session);
   if (!context.version) return [];
   const db = await openDb();
   assertMessageContext(context);
   const ownerKey = messageOwnerKey(session);
+  const visible = new Map<string, Message>();
+  for (const row of filterVisibleMessages(messages, session)) {
+    const normalized = normalizeMessage(row);
+    const previous = visible.get(row.id);
+    visible.set(row.id, previous ? mergeMessageRevision(previous, normalized) : normalized);
+  }
+
+  const written: Message[] = [];
+  let firstWindow: Message[] | undefined;
   await runTransaction(db, [MESSAGE_STORE, SYNC_STORE], "readwrite", (tx) => {
     const messageStore = tx.objectStore(MESSAGE_STORE);
     const stateStore = tx.objectStore(SYNC_STORE);
+    const save = (message: Message, previous?: Message) => {
+      const merged = previous ? mergeMessageRevision(previous, message) : message;
+      const { local_preview_url: _preview, upload_status: _status, upload_progress: _progress, ...persisted } = merged;
+      const cacheKey = `${ownerKey}:${message.id}`;
+      messageStore.put({ ...persisted, ownerKey, cacheKey, cacheVersion: context.version! } satisfies CachedMessageRecord);
+      if (result === "written") written.push(persisted);
+      return persisted;
+    };
 
-    const finishWrites = () => {
-      const prune = () => queuePruneOwnerMessages(messageStore, ownerKey, tx, context);
-      if (!patch) { prune(); return; }
-      const stateRequest = stateStore.get(ownerKey);
-      stateRequest.onsuccess = () => {
-        if (!guardTransaction(tx, context)) return;
-        const raw = stateRequest.result as MessageSyncState | undefined;
-        const existing = raw?.cacheVersion === context.version ? raw : undefined;
-        const patchedLastSyncedSeq =
-          patch.lastSyncedSeq === undefined
-            ? existing?.lastSyncedSeq ?? null
-            : maxSeq(existing?.lastSyncedSeq ?? null, patch.lastSyncedSeq);
-        const next: MessageSyncState = {
+    const stateRequest = stateStore.get(ownerKey);
+    stateRequest.onsuccess = () => {
+      if (!guardTransaction(tx, context)) return;
+      const raw = stateRequest.result as MessageSyncState | undefined;
+      const existing = raw?.cacheVersion === context.version ? raw : undefined;
+      if (patch || !existing?.historySanitized) {
+        stateStore.put({
           ...defaultSyncState(session),
           ...existing,
           ...patch,
           cacheVersion: context.version!,
-          lastSyncedSeq: patchedLastSyncedSeq,
+          historySanitized: true,
+          lastSyncedSeq: maxSeq(existing?.lastSyncedSeq ?? null, patch?.lastSyncedSeq ?? null),
           updatedAt: new Date().toISOString(),
+        } satisfies MessageSyncState);
+      }
+
+      // Inspect pre-existing rows once per login, before adding the new page.
+      // The marker, cleanup, writes and checkpoint commit in one transaction.
+      if (!existing?.historySanitized) {
+        queueLegacyCleanup(messageStore, ownerKey, tx, context, history => {
+          visible.forEach((row, id) => history.set(id, save(row, history.get(id))));
+          if (history.size > MAX_RETAINED_MESSAGES) queueTrimHistory(messageStore, ownerKey, tx, context);
+          // A fresh database already has the entire first window in hand.
+          if (result === "recent" && history.size <= MIN_RETAINED_MESSAGES) {
+            firstWindow = [...history.values()].sort(compareCreatedAtAsc);
+          }
+        });
+        return;
+      }
+
+      let pending = visible.size;
+      visible.forEach((row, id) => {
+        const request = messageStore.get(`${ownerKey}:${id}`);
+        request.onsuccess = () => {
+          if (!guardTransaction(tx, context)) return;
+          const current = request.result as CachedMessageRecord | undefined;
+          const previous = current?.cacheVersion === context.version && isMessageVisibleToSession(current, session)
+            ? recordToMessage(current) : undefined;
+          save(row, previous);
+          if (--pending === 0) queueTrimHistory(messageStore, ownerKey, tx, context);
         };
-        stateStore.put(next);
-        prune();
-      };
+      });
     };
-    const visible = filterVisibleMessages(messages, session);
-    let pending = visible.length;
-    if (!pending) finishWrites();
-    visible.forEach((message) => {
-      const normalized = normalizeMessage(message);
-      const cacheKey = `${ownerKey}:${normalized.id}`;
-      const request = messageStore.get(cacheKey);
-      request.onsuccess = () => {
-        if (!guardTransaction(tx, context)) return;
-        const current = request.result as CachedMessageRecord | undefined;
-        const merged = current?.cacheVersion === context.version && isMessageVisibleToSession(current, session)
-          ? mergeMessagesById([current], [normalized])[0] : normalized;
-        const { local_preview_url: _preview, upload_status: _status, upload_progress: _progress, ...persisted } = merged;
-        messageStore.put({ ...persisted, ownerKey, cacheKey, cacheVersion: context.version! } satisfies CachedMessageRecord);
-        pending -= 1;
-        if (!pending) finishWrites();
-      };
-    });
   }, context);
-  return loadCachedMessages(session, MIN_RETAINED_MESSAGES, context);
+  assertMessageContext(context, session);
+  if (result === "written") return written;
+  return firstWindow ?? loadCachedMessages(session, MIN_RETAINED_MESSAGES, context);
 }
 
 export async function clearMessageCacheForSession(session: LocalSession, alreadyInvalidated = false): Promise<void> {
@@ -224,19 +260,33 @@ export async function clearMessageCacheForSession(session: LocalSession, already
   });
 }
 
+// The last revision and the highest family sequence may belong to different
+// rows. Preserve the original timestamp string for the server's cursor.
+export function pageCheckpoint(messages: readonly Message[]) {
+  let cursorId: string | null = null;
+  let cursorUpdatedAt: string | null = null;
+  let newest = -Infinity;
+  let lastSyncedSeq: number | null = null;
+  for (const row of messages) {
+    const updated = messageUpdatedAt(row);
+    const time = Date.parse(updated);
+    if (cursorId === null || (time - newest || row.id.localeCompare(cursorId)) >= 0) {
+      cursorId = row.id;
+      cursorUpdatedAt = updated;
+      newest = time;
+    }
+    lastSyncedSeq = maxSeq(lastSyncedSeq, normalizeFamilySeq(row.family_seq));
+  }
+  return { cursor: { cursorId, cursorUpdatedAt }, lastSyncedSeq };
+}
+
 export function cursorFromMessages(messages: Message[]): SyncCursor {
-  const latest = [...messages].map(normalizeMessage).sort(compareUpdatedCursorAsc).at(-1);
-  return {
-    cursorUpdatedAt: latest?.updated_at ?? null,
-    cursorId: latest?.id ?? null,
-  };
+  return pageCheckpoint(messages).cursor;
 }
 
 export function seqFromMessages(messages: Message[]): number | null {
-  return messages.reduce<number | null>((latest, message) => {
-    const normalized = normalizeMessage(message);
-    return maxSeq(latest, normalized.family_seq);
-  }, null);
+  return messages.reduce<number | null>((latest, row) =>
+    maxSeq(latest, normalizeFamilySeq(row.family_seq)), null);
 }
 
 export function compareCreatedAtAsc(a: Message, b: Message): number {
@@ -245,11 +295,7 @@ export function compareCreatedAtAsc(a: Message, b: Message): number {
 }
 
 export function compareUpdatedCursorAsc(a: Message, b: Message): number {
-  const left = normalizeMessage(a);
-  const right = normalizeMessage(b);
-  const byTime =
-    new Date(left.updated_at).getTime() - new Date(right.updated_at).getTime();
-  return byTime || left.id.localeCompare(right.id);
+  return Date.parse(messageUpdatedAt(a)) - Date.parse(messageUpdatedAt(b)) || a.id.localeCompare(b.id);
 }
 
 function defaultSyncState(session: LocalSession): MessageSyncState {
@@ -309,31 +355,53 @@ async function openDb(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
-function queuePruneOwnerMessages(
+function queueLegacyCleanup(
+  store: IDBObjectStore,
+  ownerKey: string,
+  tx: IDBTransaction,
+  context: MessageCacheContext,
+  ready: (history: Map<string, Message>) => void,
+): void {
+  const request = store.index("ownerKey").getAll(IDBKeyRange.only(ownerKey));
+  request.onsuccess = () => {
+    if (!guardTransaction(tx, context)) return;
+    const history = new Map<string, Message>();
+    for (const record of request.result as CachedMessageRecord[]) {
+      if (record.cacheVersion !== context.version || !isMessageVisibleToSession(record, context.identity)) {
+        store.delete(record.cacheKey);
+        continue;
+      }
+      const clean = redactRecalledMessage(record);
+      if (clean !== record) store.put(clean);
+      history.set(record.id, recordToMessage(record));
+    }
+    ready(history);
+  };
+}
+
+function queueTrimHistory(
   store: IDBObjectStore,
   ownerKey: string,
   tx: IDBTransaction,
   context: MessageCacheContext,
 ): void {
-  const request = store.index("ownerKey").getAll(IDBKeyRange.only(ownerKey));
-  request.onsuccess = () => {
+  const index = store.index(OWNER_CREATED);
+  const range = IDBKeyRange.bound([ownerKey, ""], [ownerKey, "\uffff"]);
+  const count = index.count(range);
+  count.onsuccess = () => {
     if (!guardTransaction(tx, context)) return;
-    const records = (request.result as CachedMessageRecord[]).filter((record) => {
-      if (record.cacheVersion !== context.version || !isMessageVisibleToSession(record, context.identity)) {
-        store.delete(record.cacheKey);
-        return false;
-      }
-      const clean = redactRecalledMessage(record);
-      if (clean !== record) store.put(clean);
-      return true;
-    });
-    if (records.length <= MAX_RETAINED_MESSAGES) return;
-
-    records
-      .sort((a, b) => -compareCreatedAtAsc(a, b))
-      .forEach((record, index) => {
-        if (index >= MAX_RETAINED_MESSAGES) store.delete(record.cacheKey);
-      });
+    let excess = count.result - MAX_RETAINED_MESSAGES;
+    if (excess <= 0) return;
+    // The index already orders ties by primary key. Never clone message
+    // bodies or visit the retained portion of the history to evict old rows.
+    const oldest = index.openKeyCursor(range, "next");
+    oldest.onsuccess = () => {
+      if (!guardTransaction(tx, context)) return;
+      const cursor = oldest.result;
+      if (!cursor) return;
+      store.delete(cursor.primaryKey);
+      if (--excess > 0) cursor.continue();
+    };
   };
 }
 

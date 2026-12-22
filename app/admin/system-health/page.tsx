@@ -43,6 +43,7 @@ export default function SystemHealthPage() {
   const [secret, setSecret] = useState("");
   const [report, setReport] = useState<HealthReport | null>(null);
   const [loading, setLoading] = useState(false);
+  const [interactive, setInteractive] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -61,6 +62,8 @@ export default function SystemHealthPage() {
       setCopyError(false);
     };
     window.addEventListener("pagehide", clearPage);
+    // The pre-rendered form has no submit handler or pagehide cleanup yet.
+    setInteractive(true);
     return () => {
       request.current?.abort();
       copies.invalidate();
@@ -174,7 +177,7 @@ export default function SystemHealthPage() {
             className="field"
             type="password"
             ref={secretInput}
-            disabled={loading}
+            disabled={!interactive || loading}
             aria-required="true"
             aria-invalid={!!error && !secret.trim()}
             aria-describedby={error ? "health-error" : undefined}
@@ -195,7 +198,7 @@ export default function SystemHealthPage() {
           />
         </label>
         <div className="flex flex-col gap-2 sm:flex-row">
-          <button className="btn-primary flex-1" disabled={loading} type="submit">
+          <button className="btn-primary flex-1" disabled={!interactive || loading} type="submit">
             {loading ? t("healthRunning") : t("healthRun")}
           </button>
           <button

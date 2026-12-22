@@ -94,9 +94,9 @@ export default function ScheduleReminderNotifier() {
     });
 
     const startRealtime = async () => {
-      const { getSupabase } = await import("@/lib/supabaseClient");
+      const { getMemberRealtime } = await import("@/lib/memberRealtime");
       if (cancelled || !isMessageContextCurrent(context)) return;
-      const sb = getSupabase();
+      const sb = getMemberRealtime();
       const channel = sb
         .channel(`schedule-reminder-notifier:${session.member_id}`)
         .on(

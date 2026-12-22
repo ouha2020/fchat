@@ -1,7 +1,10 @@
 "use client";
 
-import { memo, useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore, type MutableRefObject } from "react";
+import { memo, PureComponent, useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore, type MutableRefObject, type ReactElement } from "react";
+import type { Message } from "@/types/message";
 import { calendarLabel, formatTime } from "@/lib/format";
+import { hasLinkCandidate } from "@/lib/linkify";
+import { firstExpandedRow } from "@/lib/chatTimeline";
 import ChatMessage, { type ChatMessageProps } from "@/components/ChatMessage";
 import { useLanguage } from "@/components/LanguageProvider";
 import ChatMessageViewport from "@/components/ChatMessageViewport";
@@ -18,10 +21,10 @@ function createSelection() {
   let selected: string | null = null;
   const subscribers = new Map<string, () => void>();
   return {
-    matches: (key?: string) => selected === key,
-    subscribe(key: string | undefined, notify: () => void) {
-      if (key) subscribers.set(key, notify);
-      return () => { if (key && subscribers.get(key) === notify) subscribers.delete(key); };
+    matches: (key: string) => selected === key,
+    subscribe(key: string, notify: () => void) {
+      subscribers.set(key, notify);
+      return () => { if (subscribers.get(key) === notify) subscribers.delete(key); };
     },
     select(key: string | null) {
       if (key === selected) return;
@@ -41,9 +44,17 @@ export function useRowSelection(id: string | null) {
   return selection;
 }
 
-function useSelected(selection: Selection, id?: string) {
+function useSelected(selection: Selection, id: string) {
   const subscribe = useCallback((notify: () => void) => selection.subscribe(id, notify), [selection, id]);
   return useSyncExternalStore(subscribe, () => selection.matches(id), () => false);
+}
+
+function CardMessage({ submitting, ...props }: ChatMessageProps & {
+  assistantCard: NonNullable<ChatMessageProps["assistantCard"]>;
+  submitting: Selection;
+}) {
+  const busy = useSelected(submitting, props.assistantCard.id);
+  return <ChatMessage {...props} assistantCardSubmitting={busy} />;
 }
 
 type Props = Omit<ChatMessageProps, keyof ChatMessageActions | "mediaActive" | "highlighted" | "assistantCardSubmitting"> & {
@@ -52,7 +63,7 @@ type Props = Omit<ChatMessageProps, keyof ChatMessageActions | "mediaActive" | "
   actions: ChatMessageActions;
   messageNodes: MutableRefObject<Map<string, HTMLDivElement>>;
   canOpenActions: boolean;
-  compactMode: "full" | "measure" | "estimate";
+  compactMode: "full" | "observe" | "defer";
   previous?: ChatMessageProps["message"];
 };
 
@@ -79,10 +90,10 @@ const ChatMessageRow = memo(function ChatMessageRow({
   const { message } = props;
   const { id } = message;
   const highlighted = useSelected(highlight, id);
-  const assistantCardSubmitting = useSelected(submitting, props.assistantCard?.id);
   const date = new Date(message.created_at);
   const priorDate = previous && new Date(previous.created_at);
-  const startsDay = date.toDateString() !== priorDate?.toDateString();
+  const startsDay = !priorDate || date.getDate() !== priorDate.getDate() ||
+    date.getMonth() !== priorDate.getMonth() || date.getFullYear() !== priorDate.getFullYear();
   const interval = priorDate ? date.getTime() - priorDate.getTime() : Infinity;
   // Never visually merge audiences or cross a recall, system event or day boundary.
   const continuation = !startsDay && interval >= 0 && interval <= 5 * 60_000 &&
@@ -95,13 +106,14 @@ const ChatMessageRow = memo(function ChatMessageRow({
     else messageNodes.current.delete(id);
   }, [id, messageNodes]);
   const { sender } = props;
-  const compactContent = compactMode !== "full" && sender && message.message_type === "text" &&
+  const compactContent = compactMode !== "full" && message.sender_member_id && message.message_type === "text" &&
     !message.recipient_member_id && !message.effect_id && !message.deleted_at && !message.upload_status &&
-    message.content && !/https?:\/\/|www\./i.test(message.content) ? (
+    message.content && !hasLinkCandidate(message.content) ? (
       <>
-        <a data-continuation={continuation} className="sr-only"
+        {sender ? <a className="sr-only"
           href={`/album?member=${encodeURIComponent(sender.id)}`}
-          aria-label={`${t("albumOpenAria")} · ${sender.nickname} · ${formatTime(message.created_at, language)}`} />
+          aria-label={`${t("albumOpenAria")} · ${sender.nickname} · ${formatTime(date, language)}`} />
+          : <span className="sr-only">{t("commonUnknownMember")} · {formatTime(date, language)}</span>}
         {message.content}
       </>
     ) : null;
@@ -119,26 +131,78 @@ const ChatMessageRow = memo(function ChatMessageRow({
         registerNode={registerNode}
         messageId={id}
         compactContent={compactContent}
-        // Only short, ordinary messages above the recent window may use
-        // an initial estimate. Long text needs its actual wrapped height.
-        estimate={compactMode === "estimate" && compactContent && message.content && /^[^\r\n]{1,10}$/.test(message.content)
-          ? (continuation ? "2.75rem" : "5.5rem") : undefined}
-        needsMedia={Boolean(sender?.avatar_url) || message.message_type === "image" || message.message_type === "audio"}
+        continuation={message.deleted_at || message.message_type === "system" ? undefined : continuation}
+        deferText={compactMode === "defer" && compactContent !== null}
+        needsMedia={(!continuation && Boolean(sender?.avatar_url)) || message.message_type === "image" || message.message_type === "audio"}
         keepImageHeight={message.message_type === "image" && !!message.image_url && !message.deleted_at}
         forceActive={highlighted || Boolean(message.upload_status)}
       >
-        {(mediaActive) => (
-          <ChatMessage {...props} {...actions}
-            highlighted={highlighted}
-            assistantCardSubmitting={assistantCardSubmitting}
-            continuation={continuation}
-            mediaActive={mediaActive}
-            onRequestActions={canOpenActions ? actions.onRequestActions : undefined}
-          />
-        )}
+        {(mediaActive) => {
+          const content = { ...props, ...actions, highlighted, continuation, mediaActive,
+            onRequestActions: canOpenActions ? actions.onRequestActions : undefined };
+          return props.assistantCard
+            ? <CardMessage {...content} assistantCard={props.assistantCard} submitting={submitting} />
+            : <ChatMessage {...content} />;
+        }}
       </ChatMessageViewport>
     </>
   );
 });
 
 export default ChatMessageRow;
+
+type ThreadProps = {
+  messages: Message[];
+  recentRows: number;
+  unchangedPrefix: (before: Message[], after: Message[]) => number;
+  renderRow: (messages: Message[], index: number, fullFrom: number) => ReactElement | ReactElement[] | null;
+};
+
+type ThreadState = {
+  input: ThreadProps | null;
+  elements: ReactElement[];
+};
+
+// Retain flat sibling keys for scroll anchors, focused links and playing audio.
+// Derived React state keeps interrupted renders isolated. A new roster, card,
+// gap, session or action policy changes renderRow and discards the prefix.
+export class ChatThreadRows extends PureComponent<ThreadProps, ThreadState> {
+  state: ThreadState = { input: null, elements: [] };
+
+  static getDerivedStateFromProps(input: ThreadProps, { input: prior, elements }: ThreadState): ThreadState | null {
+    const { messages, recentRows, renderRow, unchangedPrefix } = input;
+    let start = 0;
+    let shift = 0;
+    if (prior && prior.renderRow === renderRow && prior.recentRows === recentRows &&
+        prior.unchangedPrefix === unchangedPrefix) {
+      if (messages === prior.messages) return null;
+      // A gap inserts another element. Only use positional slicing on a
+      // continuous page. Rebuild the tail as it crosses the compact boundary.
+      if (elements.length === prior.messages.length) {
+        shift = messages.length - prior.messages.length;
+        start = Math.max(0, Math.min(unchangedPrefix(prior.messages, messages),
+          Math.min(messages.length, prior.messages.length) - recentRows));
+      }
+    }
+    const next = start ? elements.slice(0, start) : [];
+    const fullFrom = firstExpandedRow(messages, recentRows);
+    for (let index = start; index < messages.length; index++) {
+      // Paging older history shifts the entire suffix. Its day labels and
+      // grouping depend on both the row and its immediate predecessor.
+      const old = index - shift;
+      if (prior && shift > 0 && old > 0 && old < prior.messages.length - recentRows &&
+          messages[index] === prior.messages[old] && messages[index - 1] === prior.messages[old - 1]) {
+        next.push(elements[old]);
+        continue;
+      }
+      const row = renderRow(messages, index, fullFrom);
+      if (Array.isArray(row)) next.push(...row);
+      else if (row) next.push(row);
+    }
+    return { input, elements: next };
+  }
+
+  render() {
+    return this.state.elements;
+  }
+}

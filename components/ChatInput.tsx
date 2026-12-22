@@ -343,9 +343,10 @@ export default function ChatInput({
 
     const updateMaxHeight = () => {
       frame = 0;
-      const shellRect = inputShellRef.current?.getBoundingClientRect();
       const viewportTop = visualViewport?.offsetTop ?? 0;
       const viewportHeight = visualViewport?.height ?? window.innerHeight;
+      if (document.hidden || !Number.isFinite(viewportHeight) || viewportHeight <= 0) return;
+      const shellRect = inputShellRef.current?.getBoundingClientRect();
       const fallbackTop = viewportTop + viewportHeight;
       const shellTop = shellRect?.top ?? fallbackTop;
       const availableHeight =
@@ -362,7 +363,7 @@ export default function ChatInput({
     };
 
     const queueUpdate = () => {
-      if (frame) window.cancelAnimationFrame(frame);
+      if (frame || document.hidden) return;
       frame = window.requestAnimationFrame(updateMaxHeight);
     };
 
@@ -371,6 +372,8 @@ export default function ChatInput({
     visualViewport?.addEventListener("scroll", queueUpdate);
     window.addEventListener("resize", queueUpdate);
     window.addEventListener("orientationchange", queueUpdate);
+    window.addEventListener("pageshow", queueUpdate);
+    document.addEventListener("visibilitychange", queueUpdate);
 
     return () => {
       if (frame) window.cancelAnimationFrame(frame);
@@ -378,6 +381,8 @@ export default function ChatInput({
       visualViewport?.removeEventListener("scroll", queueUpdate);
       window.removeEventListener("resize", queueUpdate);
       window.removeEventListener("orientationchange", queueUpdate);
+      window.removeEventListener("pageshow", queueUpdate);
+      document.removeEventListener("visibilitychange", queueUpdate);
     };
   }, [actionsOpen, whisperPickerOpen]);
 

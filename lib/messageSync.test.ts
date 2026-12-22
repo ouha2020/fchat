@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getSyncState, loadCachedMessages, upsertMessagesAndSyncState, upsertMessagesToCache } from "@/lib/messageCache";
-import { listMessagesAfterSeq, listMessagesDelta } from "@/lib/messageService";
-import { mergeRealtimeMessage, mergeRealtimeMessages, syncMessages } from "@/lib/messageSync";
+import { listMessages, listMessagesAfterSeq, listMessagesDelta } from "@/lib/messageService";
+import { beginRedirectRead, hasCompletedTabFullSync, mergeRealtimeMessage, mergeRealtimeMessages, syncMessages } from "@/lib/messageSync";
 import { makeMessage, makeSession } from "@/tests/helpers/messages";
 import type { MessageSyncState } from "@/lib/messageCache";
 import type { Message } from "@/types/message";
@@ -18,6 +18,7 @@ vi.mock("@/lib/messageCache", async (importOriginal) => ({
 }));
 vi.mock("@/lib/messageService", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/messageService")>(),
+  listMessages: vi.fn(),
   listMessagesAfterSeq: vi.fn(),
   listMessagesDelta: vi.fn(),
 }));
@@ -56,7 +57,71 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
+describe("authorized home redirect", () => {
+  const key = "sync_lock:f1:alice";
+  it("defers writes and uses the same lock and checkpoint as a full sync exactly once", async () => {
+    const context = captureMessageCacheContext(session);
+    vi.mocked(listMessages).mockResolvedValue([missing]);
+    const read = beginRedirectRead(session, context)!;
+    expect(listMessages).toHaveBeenCalledWith(session, 100, expect.any(AbortSignal));
+    await Promise.resolve();
+    expect(upsertMessagesAndSyncState).not.toHaveBeenCalled();
+    expect(hasCompletedTabFullSync(session, context)).toBe(false);
+    expect(beginRedirectRead(session, context)).toBeUndefined();
+    const page = read.take();
+    read.cancel();
+    expect(window.localStorage.getItem(key)).not.toBeNull();
+    expect(await page).toMatchObject({ status: "synced", messages: [missing] });
+    expect(window.localStorage.getItem(key)).toBeNull();
+    expect(state.lastSyncedSeq).toBe(2);
+    expect(await read.take()).toBeUndefined();
+    expect(hasCompletedTabFullSync(session, context)).toBe(true);
+    expect(beginRedirectRead(session, context)).toBeUndefined();
+    expect(listMessages).toHaveBeenCalledOnce();
+    expect(upsertMessagesAndSyncState).toHaveBeenCalledOnce();
+  });
+
+  it.each(["abandoned", "new generation", "failed"])("drops an uncommitted page when %s", async reason => {
+    const context = captureMessageCacheContext(session);
+    let finish!: () => void;
+    vi.mocked(listMessages).mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => reason === "failed" ? reject(Error("offline")) : resolve([missing]);
+    }));
+    const read = beginRedirectRead(session, context)!;
+    if (reason === "abandoned") {
+      read.cancel();
+      expect(vi.mocked(listMessages).mock.calls[0][2]?.aborted).toBe(true);
+    }
+    const pending = read.take();
+    if (reason === "new generation") invalidateMessageCacheContext(session);
+    finish();
+    expect(await pending).toBeUndefined();
+    expect(window.localStorage.getItem(key)).toBeNull();
+    expect(upsertMessagesAndSyncState).not.toHaveBeenCalled();
+  });
+});
+
 describe("targeted message fetches preserve the recovery checkpoint", () => {
+  it.each(["seq", "legacy"])("publishes each %s page once, including an empty delta after a cross-tab write", async mode => {
+    if (mode === "legacy") {
+      state.lastSyncedSeq = null;
+      vi.mocked(listMessagesDelta).mockResolvedValueOnce([missing]).mockResolvedValue([]);
+    } else {
+      vi.mocked(listMessagesAfterSeq).mockResolvedValueOnce([missing]).mockResolvedValue([]);
+    }
+    const onMessages = vi.fn();
+    await syncMessages(session, { onMessages });
+    expect(getSyncState).toHaveBeenCalledTimes(1);
+    expect(onMessages).toHaveBeenCalledTimes(1);
+    expect(onMessages).toHaveBeenCalledWith([missing]);
+    cached.set(notified.id, notified);
+    state.cursorUpdatedAt = new Date().toISOString();
+    state.lastSyncedSeq = mode === "legacy" ? null : 3;
+    await syncMessages(session, { onMessages });
+    expect(onMessages).toHaveBeenCalledTimes(2);
+    expect(onMessages).toHaveBeenLastCalledWith([missing, notified]);
+  });
+
   it("discards a late seq page after logout without persisting, emitting, or falling back", async () => {
     let finish!: (rows: Message[]) => void;
     const onMessages = vi.fn();

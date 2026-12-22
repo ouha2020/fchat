@@ -92,6 +92,7 @@ export class AppFixture {
   calls: string[] = [];
   unexpected: string[] = [];
   channels: Channel[] = [];
+  messageJoinGate?: Promise<void>;
   private assistantCards: Record<string, unknown>[] = [];
   private holds: Hold[] = [];
 
@@ -292,13 +293,16 @@ export class AppFixture {
   }
 
   socket(socket: WebSocketRoute) {
-    socket.onMessage((raw) => {
+    socket.onMessage(async (raw) => {
       const parsed = JSON.parse(String(raw));
       const array = Array.isArray(parsed);
       const [joinRef, ref, topic, event, payload] = array ? parsed :
         [parsed.join_ref, parsed.ref, parsed.topic, parsed.event, parsed.payload];
       if (event === "phx_join") {
         const filters = (payload.config?.postgres_changes ?? []).map((filter: object, i: number) => ({ ...filter, id: i + 1 }));
+        if (this.messageJoinGate && filters.some((filter: { table: string }) => filter.table === "message_realtime_events")) {
+          await this.messageJoinGate;
+        }
         this.channels.push({ socket, topic, joinRef, array, filters });
         this.send(socket, array, joinRef, ref, topic, "phx_reply", { status: "ok", response: { postgres_changes: filters } });
       } else if (event === "heartbeat" || event === "phx_leave") {

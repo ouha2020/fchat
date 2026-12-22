@@ -6,6 +6,53 @@ function view() {
 }
 
 describe("bounded image transfers", () => {
+  it("releases a cancelled slot even when a cache lookup cannot be aborted", async () => {
+    const ignored = view();
+    const active = view();
+    let finish!: (value: string) => void;
+    let report!: (value: number) => void;
+    const stalled = new Promise<string>(resolve => { finish = resolve; });
+    const stops = Array.from({ length: 4 }, (_, i) => subscribeImage("stalled-" + i, (_, progress) => {
+      if (!i) report = progress;
+      return stalled;
+    }, ignored));
+    const load = vi.fn(async () => "next");
+    subscribeImage("next", load, active);
+    expect(load).not.toHaveBeenCalled();
+    try {
+      stops[0]();
+      await vi.waitFor(() => expect(active.complete).toHaveBeenCalledWith("next"));
+      report(0.9);
+    } finally {
+      stops.forEach(stop => stop());
+      finish("late");
+    }
+    await Promise.resolve();
+    expect(ignored.progress).not.toHaveBeenCalled();
+    expect(ignored.complete).not.toHaveBeenCalled();
+    expect(load).toHaveBeenCalledOnce();
+  });
+
+  it("times out four unresponsive loads and pumps the next image without a stale completion", async () => {
+    vi.useFakeTimers();
+    try {
+      const subscribers = Array.from({ length: 4 }, view);
+      const waiting = view();
+      let finish!: (value: string) => void;
+      const stalled = new Promise<string>(resolve => { finish = resolve; });
+      subscribers.forEach((subscriber, i) => subscribeImage("timeout-" + i, () => stalled, subscriber));
+      subscribeImage("ready", async () => "ready", waiting);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(waiting.complete).toHaveBeenCalledExactlyOnceWith("ready");
+      finish("late");
+      await vi.advanceTimersByTimeAsync(0);
+      for (const { complete } of subscribers) expect(complete).toHaveBeenCalledExactlyOnceWith(null);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shares work, releases subscribers separately and retries after a failure", async () => {
     const first = view(), second = view();
     const load = vi.fn(async (_signal: AbortSignal, progress: (n: number) => void) => {

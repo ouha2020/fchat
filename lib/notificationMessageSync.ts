@@ -6,7 +6,7 @@ import { getMessageById } from "@/lib/messageService";
 import { mergeRealtimeMessage } from "@/lib/messageSync";
 import { withTimeout } from "@/lib/timeout";
 import type { Message } from "@/types/message";
-import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
+import { captureMessageCacheContext, isMessageContextCurrent, watchMessageContext } from "@/lib/messageCacheLifecycle";
 
 const RETRY_DELAYS_MS = [0, 400, 1200] as const;
 const REQUEST_TIMEOUT_MS = 3000;
@@ -47,14 +47,19 @@ export function createNotificationMessageLoader({
         if (!isCurrentSession()) return false;
 
         let message: Message | null;
+        const controller = new AbortController();
+        const unwatch = watchMessageContext(context, () => controller.abort());
         try {
           message = await withTimeout(
-            getMessageById(session, messageId),
+            getMessageById(session, messageId, controller.signal),
             REQUEST_TIMEOUT_MS,
             "notification_message_timeout",
           );
         } catch {
+          controller.abort();
           continue;
+        } finally {
+          unwatch();
         }
         if (!isCurrentSession()) return false;
         if (!message) continue;

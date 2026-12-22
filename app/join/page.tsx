@@ -12,6 +12,7 @@ import EnvWarning from "@/components/EnvWarning";
 import { useLanguage } from "@/components/LanguageProvider";
 import RoleSelect from "@/components/RoleSelect";
 import {
+  getAccountSession,
   rejoinFamilyMemberWithAccount,
   resendExistingFamilyCode,
 } from "@/lib/accountClient";
@@ -25,7 +26,6 @@ import {
 import { savePendingOwnerRejoin } from "@/lib/ownerRejoinPending";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
 import { isSupabaseConfigured } from "@/lib/supabaseClient";
-import { getSupabaseAuth } from "@/lib/supabaseAuthClient";
 import type { FamilyRole } from "@/types/family";
 
 export default function JoinPage() {
@@ -120,7 +120,7 @@ export default function JoinPage() {
     setLoading(true);
     try {
       if (needsAdminPassword) {
-        const { data } = await getSupabaseAuth().auth.getSession();
+        const { data } = await getAccountSession();
         if (!data.session) {
           savePendingOwnerRejoin(code, name);
           router.push("/login?next=owner-rejoin");

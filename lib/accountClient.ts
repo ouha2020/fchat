@@ -2,8 +2,18 @@
 
 import type { LocalSession } from "@/lib/authLocal";
 import { getOrCreateDeviceId } from "@/lib/authLocal";
-import { getSupabaseAuth } from "@/lib/supabaseAuthClient";
 import type { FamilyRole } from "@/types/family";
+
+// A route prefetch or a public family-code lookup does not need the account
+// SDK. Load the existing, persistent Auth client on the first account action.
+async function accountAuth() {
+  const { getSupabaseAuth } = await import("@/lib/supabaseAuthClient");
+  return getSupabaseAuth().auth;
+}
+
+export async function getAccountSession() {
+  return (await accountAuth()).getSession();
+}
 
 export type FamilyCodeStatus =
   | "has_family"
@@ -29,7 +39,8 @@ export async function registerAccount(email: string, password: string): Promise<
 }
 
 export async function signInAccount(email: string, password: string): Promise<void> {
-  const { error } = await getSupabaseAuth().auth.signInWithPassword({
+  const auth = await accountAuth();
+  const { error } = await auth.signInWithPassword({
     email,
     password,
   });
@@ -41,7 +52,8 @@ export async function resetPasswordEmail(email: string): Promise<void> {
     typeof window === "undefined"
       ? undefined
       : `${window.location.origin}/reset-password`;
-  const { error } = await getSupabaseAuth().auth.resetPasswordForEmail(email, {
+  const auth = await accountAuth();
+  const { error } = await auth.resetPasswordForEmail(email, {
     redirectTo,
   });
   if (error) throw new Error(mapAuthError(error.message));
@@ -52,7 +64,8 @@ export async function resendExistingFamilyCode(email: string): Promise<void> {
 }
 
 export async function updateAccountPassword(password: string): Promise<void> {
-  const { error } = await getSupabaseAuth().auth.updateUser({ password });
+  const auth = await accountAuth();
+  const { error } = await auth.updateUser({ password });
   if (error) throw new Error(mapAuthError(error.message));
 }
 
@@ -138,7 +151,7 @@ export async function removeMemberWithAccount(
 }
 
 async function postAuthed(path: string, body: unknown): Promise<any> {
-  const { data, error } = await getSupabaseAuth().auth.getSession();
+  const { data, error } = await getAccountSession();
   if (error) throw new Error(mapAuthError(error.message));
   const token = data.session?.access_token;
   if (!token) throw new Error("unauthorized");

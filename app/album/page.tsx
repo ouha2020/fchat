@@ -1024,7 +1024,7 @@ function AlbumPhoto({ session, item, closeLabel, onClose, retry }: {
 }) {
   const { t } = useLanguage();
   const [broken, setBroken] = useState(false);
-  const media = useCachedImage(session, item.image_ref);
+  const media = useCachedImage(session, item.image_ref, { preview: true });
   if (broken || media.status === "error") {
     return (
       <div className="px-16 text-center">

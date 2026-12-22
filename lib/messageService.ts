@@ -28,13 +28,15 @@ const AUDIO_EXT_BY_MIME: Record<string, string> = {
 export async function listMessages(
   session: LocalSession,
   limit = 100,
+  signal?: AbortSignal,
 ): Promise<Message[]> {
   const sb = getSupabase();
-  const { data, error } = await sb.rpc("list_messages_for_member", {
+  const request = sb.rpc("list_messages_for_member", {
     p_member_id: session.member_id,
     p_member_token: session.member_token,
     p_limit: limit,
   });
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
   if (error) throw error;
   return ((data ?? []) as Message[]).map(normalizeMessage).reverse();
 }
@@ -78,13 +80,15 @@ export async function listMessagesDelta(
 export async function getMessageById(
   session: LocalSession,
   messageId: string,
+  signal?: AbortSignal,
 ): Promise<Message | null> {
   const sb = getSupabase();
-  const { data, error } = await sb.rpc("get_message_for_member", {
+  const request = sb.rpc("get_message_for_member", {
     p_member_id: session.member_id,
     p_member_token: session.member_token,
     p_message_id: messageId,
   });
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
   if (error) throw error;
   const rows = (data ?? []) as Message[];
   const message = rows[0];
@@ -94,16 +98,18 @@ export async function getMessageById(
 export async function getMessagesByIds(
   session: LocalSession,
   messageIds: string[],
+  signal?: AbortSignal,
 ): Promise<Message[]> {
   const uniqueIds = [...new Set(messageIds)].slice(0, 100);
   if (uniqueIds.length === 0) return [];
 
   const sb = getSupabase();
-  const { data, error } = await sb.rpc("get_messages_by_ids_for_member", {
+  const request = sb.rpc("get_messages_by_ids_for_member", {
     p_member_id: session.member_id,
     p_member_token: session.member_token,
     p_message_ids: uniqueIds,
   });
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
   if (error) throw error;
   return ((data ?? []) as Message[]).map(normalizeMessage);
 }

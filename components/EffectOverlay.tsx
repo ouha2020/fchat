@@ -19,7 +19,7 @@ const VISUALS: Record<EffectId, VisualConfig> = {
     count: 36,
     background:
       "bg-gradient-to-br from-rose-200/60 via-pink-100/50 to-rose-50/40",
-    captionClass: "text-rose-500",
+    captionClass: "text-rose-700",
     durationMs: 4500,
   },
   fireworks: {
@@ -27,7 +27,7 @@ const VISUALS: Record<EffectId, VisualConfig> = {
     count: 30,
     background:
       "bg-gradient-to-br from-indigo-300/60 via-purple-200/50 to-fuchsia-200/40",
-    captionClass: "text-indigo-600",
+    captionClass: "text-indigo-700",
     durationMs: 4500,
   },
   confetti: {
@@ -35,7 +35,7 @@ const VISUALS: Record<EffectId, VisualConfig> = {
     count: 40,
     background:
       "bg-gradient-to-br from-amber-200/60 via-emerald-100/50 to-sky-100/40",
-    captionClass: "text-emerald-600",
+    captionClass: "text-emerald-700",
     durationMs: 4500,
   },
   money: {
@@ -43,7 +43,7 @@ const VISUALS: Record<EffectId, VisualConfig> = {
     count: 32,
     background:
       "bg-gradient-to-br from-yellow-200/60 via-amber-100/50 to-rose-100/40",
-    captionClass: "text-amber-600",
+    captionClass: "text-amber-700",
     durationMs: 4500,
   },
   sparkles: {
@@ -51,7 +51,7 @@ const VISUALS: Record<EffectId, VisualConfig> = {
     count: 28,
     background:
       "bg-gradient-to-br from-blue-200/60 via-violet-100/50 to-sky-100/40",
-    captionClass: "text-violet-600",
+    captionClass: "text-violet-700",
     durationMs: 4500,
   },
   cake: {
@@ -59,7 +59,7 @@ const VISUALS: Record<EffectId, VisualConfig> = {
     count: 28,
     background:
       "bg-gradient-to-br from-pink-200/60 via-amber-100/50 to-purple-100/40",
-    captionClass: "text-pink-600",
+    captionClass: "text-pink-700",
     durationMs: 4500,
   },
 };
@@ -87,7 +87,9 @@ export default function EffectOverlay({
 
   const particles = useMemo<Particle[]>(() => {
     const stamp = Date.now();
-    return Array.from({ length: cfg.count }, (_, i) => ({
+    const count = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? 0 : Math.min(cfg.count, window.innerWidth < 640 ? 12 : 24);
+    return Array.from({ length: count }, (_, i) => ({
       key: `${stamp}-${i}`,
       emoji: cfg.emojis[Math.floor(Math.random() * cfg.emojis.length)],
       left: Math.random() * 100,
@@ -97,8 +99,7 @@ export default function EffectOverlay({
       drift: (Math.random() - 0.5) * 220,
       rotate: (Math.random() - 0.5) * 720,
     }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effect.id]);
+  }, [cfg]);
 
   // Keep the latest onDone in a ref so reference changes from the parent
   // don't reset the auto-dismiss timer.
@@ -117,12 +118,14 @@ export default function EffectOverlay({
       type="button"
       onClick={onDone}
       aria-label={t("effectCloseAnimation")}
-      className={`fixed inset-0 z-[60] flex items-center justify-center overflow-hidden ${cfg.background} backdrop-blur-[2px] transition-opacity`}
+      className={`fixed inset-0 z-[60] flex items-center justify-center overflow-hidden ${cfg.background}`}
     >
+      <span aria-hidden="true" className="hidden text-4xl motion-reduce:block">{cfg.emojis[0]}</span>
       {particles.map((p) => (
         <span
           key={p.key}
-          className="pointer-events-none absolute -bottom-16 select-none"
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-16 select-none motion-reduce:hidden"
           style={
             {
               left: `${p.left}%`,
@@ -138,7 +141,7 @@ export default function EffectOverlay({
       ))}
       {effect.caption ? (
         <div
-          className={`pointer-events-none rounded-full bg-white/90 px-7 py-4 text-3xl font-bold shadow-2xl backdrop-blur ${cfg.captionClass}`}
+          className={`pointer-events-none max-w-[90vw] rounded-3xl bg-white px-6 py-4 text-3xl font-bold shadow-md [overflow-wrap:anywhere] motion-reduce:!animate-none ${cfg.captionClass}`}
           style={{ animation: "effect-pop 0.6s ease-out both" }}
         >
           {effect.caption}

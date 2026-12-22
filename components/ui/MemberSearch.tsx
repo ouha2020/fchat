@@ -1,9 +1,7 @@
 import { MagnifyingGlassIcon } from "@heroicons/react/24/outline";
 import { useLanguage } from "@/components/LanguageProvider";
 
-export function matchesMember(name: string, query: string) {
-  return name.normalize("NFKC").toLowerCase().includes(query.trim().normalize("NFKC").toLowerCase());
-}
+export { matchesMember } from "@/lib/memberSearch";
 
 export default function MemberSearch({ value, onChange }: {
   value: string;

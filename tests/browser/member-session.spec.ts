@@ -64,3 +64,27 @@ test("opened member content is retired when another tab signs out", async ({ pag
   await expect(page.getByText("回归家人", { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("family-chat:session"))).toBeNull();
 });
+
+for (const path of ["/", "/chat"]) {
+  test(`cold entry at ${path} shares one validation and never reads chat data before it succeeds`, async ({ app, page }) => {
+    app.makeMessages(3);
+    const check = app.hold("validate_member");
+    const reads = [
+      "list_messages_for_member", "list_family_members_for_member",
+      "list_important_notifications_for_member", "list_assistant_action_cards_for_member",
+    ];
+    try {
+      await page.goto(path);
+      await check.arrived;
+      await page.evaluate(() => new Promise<void>(done =>
+        requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+      await expect(page.locator("[data-message-id]")).toHaveCount(0);
+      expect(reads.map(name => app.count(name))).toEqual([0, 0, 0, 0]);
+    } finally {
+      check.release();
+    }
+    await expect(page.locator("[data-message-id]")).toHaveCount(3);
+    expect(app.count("validate_member")).toBe(1);
+    expect(reads.map(name => app.count(name))).toEqual([1, 1, 1, 1]);
+  });
+}

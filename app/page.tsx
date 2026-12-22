@@ -23,7 +23,7 @@ const loadAccount = () => Promise.all([
 const entryClass = "welcome-entry native-press flex min-h-20 w-full touch-manipulation items-center gap-3 rounded-[18px] px-4 py-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2";
 const accountLinkClass = "native-press inline-flex min-h-11 min-w-11 max-w-full items-center justify-center gap-2 rounded-xl px-2 font-semibold hover:bg-white focus-visible:ring-2 focus-visible:ring-brand-600";
 const artwork = {
-  src: "/welcome-home-main.png?v=no-status-20260530",
+  src: "/welcome-home-main.webp?v=p14",
   // Allow a little extra resolution for fine details on short screens.
   sizes: "(max-height: 44rem) min(100vw, 20rem), min(100vw, 28rem)",
   fill: true,
@@ -46,7 +46,7 @@ export default function HomePage() {
       const context = captureMessageCacheContext(local);
       // Only returning members need the chat bundle during the identity check.
       router.prefetch("/chat");
-      const { prepareChatHandoff, safeRestoreSession } = await import("@/lib/familyService");
+      const { prepareChatHandoff, safeRestoreSession } = await import("@/lib/memberRestore");
       if (cancelled || creating.current || !isMessageContextCurrent(context)) return;
       const result = await safeRestoreSession(local.member_id, local.member_token);
       if (cancelled || creating.current || !isMessageContextCurrent(context)) return;

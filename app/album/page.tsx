@@ -1,5 +1,7 @@
 "use client";
 
+import { memberLoadMessage, type MemberLoadError } from "@/lib/memberLoadError";
+
 import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/24/outline";
 import Link from "next/link";
 import { pageOrigin } from "@/lib/pageOrigin";
@@ -134,7 +136,8 @@ function AlbumContent() {
   const [owner, setOwner] = useState<FamilyMember | null>(null);
   const [items, setItems] = useState<AlbumItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadIssue, setLoadError] = useState<MemberLoadError | null>(null);
+  const loadError = memberLoadMessage(loadIssue, language);
   const [retry, setRetry] = useState(0);
   const removingRef = useRef(false);
   const [removing, setRemoving] = useState(false);
@@ -179,7 +182,7 @@ function AlbumContent() {
         if (!fresh) {
           clearSession();
           setSession(null);
-          setLoadError(t("chatSessionExpired"));
+          setLoadError("chatSessionExpired");
           setLoading(false);
           return;
         }
@@ -196,16 +199,16 @@ function AlbumContent() {
         setLoading(false);
       } catch (err) {
         if (!isCurrent()) return;
-        setLoadError(humanizeError(err, language) || t("albumLoadFailed"));
+        setLoadError({ error: err, fallback: "albumLoadFailed" });
         setLoading(false);
       }
     }
 
-    run(local);
+    queueMicrotask(() => { if (!cancelled) void run(local); });
     return () => {
       cancelled = true;
     };
-  }, [ownerParam, router, t, language, retry]);
+  }, [ownerParam, router, retry]);
 
   const { monthGroups, monthGroupMap, earliestSerial, latestSerial } = useMemo(() => {
     const groups = new Map<string, MonthGroup>();
@@ -386,7 +389,7 @@ function AlbumContent() {
             session={session}
             avatarRef={owner.avatar_url ?? null}
             name={owner.nickname}
-            className="h-10 w-10 shrink-0 rounded-full bg-white text-base font-semibold text-slate-700 shadow-[0_8px_18px_rgba(71,64,49,0.08)] ring-1 ring-white/80"
+            className="h-10 w-10 shrink-0 rounded-full bg-white text-base font-semibold text-slate-700 shadow-sm ring-1 ring-white/80"
             ariaHidden
           />
         )}
@@ -761,7 +764,7 @@ const CalendarDayPhotoCell = memo(function CalendarDayPhotoCell({
             <img
               src={media.url ?? undefined}
               loading="lazy"
-              decoding="async"
+              decoding="async" sizes="(min-width: 640px) 7rem, 14vw"
               onError={() => setBroken(true)}
               alt=""
               draggable={false}
@@ -824,14 +827,14 @@ const AlbumThumb = memo(function AlbumThumb({
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={media.url}
-          loading="lazy" decoding="async" onError={() => setBroken(true)}
+          sizes="(min-width: 640px) 11rem, 33vw" loading="lazy" decoding="async" onError={() => setBroken(true)}
           alt=""
           className="h-full w-full object-cover transition group-hover:brightness-95"
           draggable={false}
         />
       ) : (
         <span
-          className="block h-full w-full animate-pulse"
+          aria-hidden="true" className="block h-full w-full bg-stone-100"
         />
       )}
     </button>
@@ -934,7 +937,7 @@ function AlbumLightbox({
   }
 
   const arrowClass =
-    "absolute top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/10 bg-white/10 text-white backdrop-blur transition hover:bg-white/20 active:bg-white/25 disabled:opacity-0";
+    "absolute top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full border border-white/10 bg-zinc-900/80 text-white transition hover:bg-zinc-800 active:bg-zinc-700 disabled:opacity-0";
 
   return (
     <div
@@ -950,7 +953,7 @@ function AlbumLightbox({
           type="button"
           onClick={onClose}
           aria-label={closeLabel}
-          className="tool-icon-button border border-white/15 !bg-white/15 !text-white backdrop-blur hover:!bg-white/25 active:!bg-white/30"
+          className="tool-icon-button border border-white/15 !bg-white/15 !text-white hover:!bg-white/25 active:!bg-white/30"
         >
           <ArrowLeftIcon className="tool-icon" aria-hidden="true" />
         </button>
@@ -962,7 +965,7 @@ function AlbumLightbox({
             type="button"
             disabled={removing}
             onClick={onRemove}
-            className="min-h-11 shrink-0 whitespace-nowrap rounded-full border border-white/10 bg-white/10 px-3.5 py-2 text-xs font-medium text-rose-200 backdrop-blur transition hover:bg-white/20 active:bg-white/25"
+            className="min-h-11 shrink-0 whitespace-nowrap rounded-full border border-white/10 bg-white/10 px-3.5 py-2 text-xs font-medium text-rose-200 transition hover:bg-white/20 active:bg-white/25"
           >
             {removing ? t("commonLoading") : removeLabel}
           </button>
@@ -1035,7 +1038,7 @@ function AlbumPhoto({ session, item, closeLabel, onClose, retry }: {
       className="flex h-full w-full items-center justify-center p-4">
       {media.url ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={media.url} alt="" onError={() => setBroken(true)} draggable={false}
+        <img src={media.url} alt="" decoding="async" sizes="100vw" onError={() => setBroken(true)} draggable={false}
           className="max-h-full max-w-full object-contain" />
       ) : <span className="text-sm text-white/90" role="status">{t("commonLoading")}</span>}
     </button>

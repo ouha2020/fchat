@@ -15,6 +15,7 @@ export default defineConfig({
     baseURL: "http://127.0.0.1:3101",
     browserName: "chromium",
     channel: process.env.PLAYWRIGHT_CHANNEL || undefined,
+    launchOptions: { executablePath: process.env.PERF_CHROMIUM_PATH || undefined },
     viewport: { width: 390, height: 844 },
     actionTimeout: 10_000,
     serviceWorkers: "block",

@@ -7,7 +7,8 @@ import Xiaoya from "@/components/ui/Xiaoya";
 
 import { useComposerFit } from "@/components/ui/useComposerFit";
 import { navigateMenu } from "@/components/ui/menuNavigation";
-import MemberSearch, { matchesMember } from "@/components/ui/MemberSearch";
+import dynamic from "next/dynamic";
+import { matchesMember } from "@/lib/memberSearch";
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 
 import { useLanguage } from "@/components/LanguageProvider";
@@ -20,13 +21,11 @@ import {
   type SendTextResult,
 } from "@/lib/chatInputDraft";
 import { humanizeError } from "@/lib/errors";
-import {
-  formatDuration,
-  startRecording,
-  type RecordingHandle,
-  type RecordingResult,
-} from "@/lib/recordingService";
+import { formatDuration } from "@/lib/formatDuration";
+import type { RecordingHandle, RecordingResult } from "@/lib/recordingService";
 import type { FamilyMember } from "@/types/member";
+
+const MemberSearch = dynamic(() => import("@/components/ui/MemberSearch"), { ssr: false });
 
 export type ChatComposerHandle = {
   addressAssistant: () => void;
@@ -538,6 +537,8 @@ export default function ChatInput({
         if (controller.signal.aborted && fieldRef.current) setPrivacyNotice(t("voiceHoldAgain"));
       }
       if (controller.signal.aborted) return;
+      const { startRecording } = await import("@/lib/recordingService");
+      if (controller.signal.aborted || recordingRequestRef.current !== controller || !isHoldingRef.current) return;
       const handle = await startRecording(controller.signal);
       if (controller.signal.aborted || recordingRequestRef.current !== controller || !isHoldingRef.current) {
         handle.cancel();

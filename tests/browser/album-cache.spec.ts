@@ -118,6 +118,9 @@ test("album bounds offscreen signing, refreshes expired storage once and shares 
   await page.goto("/album");
   const thumbs = page.locator("button.aspect-square");
   await expect(thumbs).toHaveCount(60);
+  expect(await thumbs.evaluateAll(tiles => tiles.some(tile =>
+    tile.getAnimations({ subtree: true }).some(a => a.effect?.getTiming().iterations === Infinity)
+  ))).toBe(false);
   await expect(thumbs.nth(1).locator("img")).toBeVisible();
   await expect(thumbs.last().locator("img")).toHaveCount(0);
   await thumbs.first().click();

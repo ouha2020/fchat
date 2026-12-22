@@ -1,5 +1,13 @@
-const PRECACHE = "family-chat-precache-v18";
-const RUNTIME = "family-chat-runtime-v18";
+const PRECACHE = "family-chat-precache-v19";
+const RUNTIME = "family-chat-runtime-v19";
+
+const MAX_RUNTIME_ENTRIES = 80;
+const PUBLIC_ART = new Set([
+  "/xiaoya-poses.webp",
+  "/welcome-home-main.webp",
+  "/welcome-home-main.webp?v=p14",
+]);
+let runtimeWrites = Promise.resolve();
 
 const PUSH_RECEIVED = "family-chat:push-received";
 const SCHEDULE_REMINDER_RECEIVED = "family-chat:schedule-reminder";
@@ -51,7 +59,8 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
+  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/") ||
+      request.headers.has("authorization") || request.headers.has("range")) return;
 
   if (request.mode === "navigate") {
     event.respondWith(networkFirstNavigation(request));
@@ -59,7 +68,10 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (isStaticAsset(url)) {
-    event.respondWith(cacheFirst(request));
+    const result = cacheFirst(request);
+    event.respondWith(result.then(({ response }) => response));
+    // Let the browser display the asset before the bounded write completes.
+    event.waitUntil(result.then(({ stored }) => stored).catch(() => undefined));
   }
 });
 
@@ -189,14 +201,25 @@ function readPushData(event) {
 }
 
 function isStaticAsset(url) {
+  if (url.origin !== self.location.origin) return false;
   if (url.pathname.startsWith("/_next/static/")) {
-    return !isLocalDevelopmentUrl(url) && !url.searchParams.has("v");
+    return !isLocalDevelopmentUrl(url) && !url.search;
   }
-
-  return (
-    url.pathname.startsWith("/ui-icons/") ||
-    url.pathname === "/icon.png" ||
-    url.pathname === "/apple-icon.png" ||
+  if (url.pathname === "/_next/image") {
+    // An optimizer URL can wrap a private or even cross-origin source.
+    // Accept exactly one local public source and two numeric parameters.
+    const params = url.searchParams;
+    return !isLocalDevelopmentUrl(url) && [...params].length === 3 &&
+      PUBLIC_ART.has(params.get("url")) &&
+      /^[1-9]\d{0,3}$/.test(params.get("w")) &&
+      /^(?:[1-9]\d?|100)$/.test(params.get("q"));
+  }
+  if (PUBLIC_ART.has(url.pathname + url.search)) return true;
+  if (url.pathname === "/icon.png" || url.pathname === "/apple-icon.png") {
+    return !url.search || /^\?[a-zA-Z0-9._-]+$/.test(url.search);
+  }
+  return !url.search && (
+    /^\/ui-icons\/[a-zA-Z0-9_-]+\.(?:png|webp|svg)$/.test(url.pathname) ||
     url.pathname === "/manifest.webmanifest"
   );
 }
@@ -205,7 +228,7 @@ function isLocalDevelopmentUrl(url) {
   return (
     url.hostname === "localhost" ||
     url.hostname === "127.0.0.1" ||
-    url.hostname === "::1"
+    url.hostname === "[::1]" || url.hostname === "::1"
   );
 }
 
@@ -252,15 +275,27 @@ async function cacheFirst(request) {
   const url = new URL(request.url);
   const isIcon = url.pathname === "/icon.png" || url.pathname === "/apple-icon.png";
   const key = isIcon ? url.pathname : request;
-  const cached = await caches.match(key);
-  if (cached) return cached;
+  const cached = await caches.match(key).catch(() => undefined);
+  if (cached) return { response: cached };
 
   const response = await fetch(request);
-  if (response && response.ok) {
-    const cache = await caches.open(RUNTIME);
-    void cache.put(key, response.clone()).catch(() => undefined);
+  if (response.status !== 200 || response.redirected ||
+      /private|no-store/i.test(response.headers.get("cache-control") || "") ||
+      (url.pathname === "/_next/image" && !response.headers.get("content-type")?.startsWith("image/"))) {
+    return { response };
   }
-  return response;
+
+  // Serialize writes so concurrent chunks cannot race the FIFO limit. Media
+  // and offline precaches have independent eviction and identity policies.
+  const copy = response.clone();
+  runtimeWrites = runtimeWrites.then(async () => {
+    const cache = await caches.open(RUNTIME);
+    await cache.put(key, copy);
+    const entries = await cache.keys();
+    const excess = entries.length - MAX_RUNTIME_ENTRIES;
+    if (excess > 0) await Promise.all(entries.slice(0, excess).map(entry => cache.delete(entry)));
+  }).catch(() => undefined);
+  return { response, stored: runtimeWrites };
 }
 
 async function deliverPushAndNotify(title, options) {

@@ -2,7 +2,6 @@
 
 import { getSupabase } from "./supabaseClient";
 import type { LocalSession } from "./authLocal";
-import { prepareChatImage } from "@/lib/imageCompression";
 import { isSafeOutgoingMediaRef } from "@/lib/mediaRefs";
 import { safeGoogleMapsUrl } from "@/lib/security";
 import { uploadMediaViaApi } from "@/lib/uploadClient";
@@ -10,7 +9,7 @@ import {
   audioBlobSchema,
   imageFileSchema,
   textMessageSchema,
-} from "@/lib/validation";
+} from "@/lib/validationClient";
 import type { Message, MessageType } from "@/types/message";
 import { normalizeMessage } from "@/lib/messageNormalization";
 
@@ -220,6 +219,8 @@ export async function uploadChatImage(
   onProgress?: (fraction: number) => void,
   signal?: AbortSignal,
 ): Promise<ChatImageUpload> {
+  const { prepareChatImage } = await import("@/lib/imageCompression");
+  if (signal?.aborted) throw new Error("upload_cancelled");
   const preparedFile = await prepareChatImage(file);
   imageFileSchema.parse(preparedFile);
   const contentType = normalizeMime(preparedFile.type);

@@ -11,7 +11,7 @@ import type { TranslationKey } from "@/lib/i18n";
 import { getImportantNotificationReadState } from "@/lib/importantNotificationService";
 import { useResolvedMedia } from "@/lib/mediaClient";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
-import { formatDuration } from "@/lib/recordingService";
+import { formatDuration } from "@/lib/formatDuration";
 import { localizeSystemMessage } from "@/lib/systemMessage";
 import type {
   ImportantNotification,
@@ -238,7 +238,7 @@ function PreviewIcon({
         <span
           aria-hidden="true"
           className={`flex h-9 w-9 shrink-0 rounded-xl bg-white/70 ring-1 ring-white/80 ${
-            imageMedia.status === "error" ? "opacity-60" : "animate-pulse"
+            imageMedia.status === "error" ? "opacity-60" : "opacity-90"
           }`}
         />
       );
@@ -247,6 +247,8 @@ function PreviewIcon({
       // eslint-disable-next-line @next/next/no-img-element
       <img
         src={imageUrl}
+        decoding="async"
+        sizes="2.25rem"
         alt=""
         className="h-9 w-9 shrink-0 rounded-xl object-cover shadow-[0_5px_12px_rgba(71,64,49,0.1)] ring-1 ring-white/80"
         draggable={false}

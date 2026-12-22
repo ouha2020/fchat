@@ -148,6 +148,19 @@ for (const [width, language] of [[360, "ja"], [390, "en"], [430, "zh"]] as const
     await expect(draft).toBeEditable();
     await expect(page.locator("html")).toHaveAttribute("lang", language === "zh" ? "zh-CN" : language);
     await expect(page.getByRole("log").locator("[data-message-id]")).toHaveCount(8);
+    const target = page.locator("[data-message-id]").nth(5);
+    await target.press("Shift+F10");
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitem").first()).toBeVisible();
+    await expect.poll(() => menu.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight &&
+        document.documentElement.scrollWidth <= innerWidth && style.backgroundColor === "rgb(255, 255, 255)" &&
+        [...el.querySelectorAll("button")].every(button => button.scrollWidth <= button.clientWidth + 1);
+    })).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(target).toBeFocused();
     await draft.fill("家庭草稿とEnglish\n".repeat(9));
     const controls = page.locator("header button, .chat-dock > *, .native-input-bar button, .native-input-bar textarea");
     for (const size of [{ width, height: 780 }, { width, height: 490 }, { width: 844, height: width }]) {

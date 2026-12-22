@@ -94,10 +94,7 @@ export default function ScheduleReminderNotifier() {
     });
 
     const startRealtime = async () => {
-      const [{ getSupabase }, { getScheduleReminderStatus }] = await Promise.all([
-        import("@/lib/supabaseClient"),
-        import("@/lib/scheduleService"),
-      ]);
+      const { getSupabase } = await import("@/lib/supabaseClient");
       if (cancelled || !isMessageContextCurrent(context)) return;
       const sb = getSupabase();
       const channel = sb
@@ -122,6 +119,8 @@ export default function ScheduleReminderNotifier() {
             void (async () => {
               if (!row.schedule_item_id || cancelled || !isMessageContextCurrent(context)) return;
               try {
+                const { getScheduleReminderStatus } = await import("@/lib/scheduleService");
+                if (cancelled || !isMessageContextCurrent(context)) return;
                 const status = await getScheduleReminderStatus(
                   session,
                   row.schedule_item_id,

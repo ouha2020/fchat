@@ -70,14 +70,17 @@ export async function POST(request: Request) {
         messageId: input.messageId,
         acceptedRefs,
       });
-    } else if (input.contextEventId) {
+    }
+    if (input.contextEventId) {
       await assertContextMediaVisible({
         familyId: member.family_id,
         memberId: member.member_id,
         contextEventId: input.contextEventId,
         acceptedRefs,
       });
-    } else if (
+    }
+    if (
+      !input.messageId && !input.contextEventId &&
       !avatarStoragePathBelongsToFamily(media.path, member.family_id) &&
       !(await isRefInFamilyAlbum(member.family_id, acceptedRefs))
     ) {
@@ -129,49 +132,30 @@ async function handleBatchSign(
   );
 
   const sb = getSupabaseAdmin();
-  const allowedAlbumRefs = new Set<string>();
-  if (albumCandidateRefs.length > 0) {
-    const { data, error } = await sb
-      .from("album_items")
-      .select("image_ref")
-      .eq("family_id", member.family_id)
-      .in("image_ref", albumCandidateRefs);
-    if (error) throw new ApiRequestError("media_sign_failed", 500);
-    for (const row of data ?? []) {
-      if (typeof row?.image_ref === "string") allowedAlbumRefs.add(row.image_ref);
-    }
+  const messageIds = new Set<string>();
+  const eventIds = new Set<string>();
+  for (const { item, media } of parsed) {
+    if (!media) continue;
+    if (item.messageId) messageIds.add(item.messageId.toLowerCase());
+    if (item.contextEventId) eventIds.add(item.contextEventId.toLowerCase());
   }
+
+  const [messageRefs, eventRefs, albumRefs] = await Promise.all([
+    visibleMessageRefs(member.family_id, member.member_id, [...messageIds]),
+    visibleContextRefs(member.family_id, member.member_id, [...eventIds]),
+    visibleAlbumRefs(member.family_id, albumCandidateRefs),
+  ]);
 
   const results = await Promise.all(
     parsed.map(async ({ item, media, acceptedRefs }) => {
       if (!media) return { url: null };
-      try {
-        if (item.messageId) {
-          await assertMessageMediaVisible({
-            familyId: member.family_id,
-            memberId: member.member_id,
-            messageId: item.messageId,
-            acceptedRefs,
-          });
-        } else if (item.contextEventId) {
-          await assertContextMediaVisible({
-            familyId: member.family_id,
-            memberId: member.member_id,
-            contextEventId: item.contextEventId,
-            acceptedRefs,
-          });
-        } else if (
+      // A matching album or another authorized row in the batch is never
+      // evidence of access to the specific message or event requested.
+      if (item.messageId && !matchesRef(messageRefs, item.messageId, acceptedRefs)) return { url: null };
+      if (item.contextEventId && !matchesRef(eventRefs, item.contextEventId, acceptedRefs)) return { url: null };
+      if (!item.messageId && !item.contextEventId &&
           !avatarStoragePathBelongsToFamily(media.path, member.family_id) &&
-          !acceptedRefs.some((candidate) => allowedAlbumRefs.has(candidate))
-        ) {
-          return { url: null };
-        }
-      } catch (err) {
-        if (err instanceof ApiRequestError && (err.status === 400 || err.status === 403)) {
-          return { url: null };
-        }
-        throw err;
-      }
+          !acceptedRefs.some((ref) => albumRefs.has(ref))) return { url: null };
 
       const { data, error } = await sb.storage
         .from(media.bucket)
@@ -204,6 +188,64 @@ async function isRefInFamilyAlbum(
   return Boolean(data && data.length > 0);
 }
 
+type VisibleRefs = Map<string, string[]>;
+
+function matchesRef(visible: VisibleRefs, id: string, refs: string[]) {
+  return visible.get(id.toLowerCase())?.some((ref) => refs.includes(ref)) ?? false;
+}
+
+async function visibleAlbumRefs(familyId: string, refs: string[]) {
+  const allowed = new Set<string>();
+  if (!refs.length) return allowed;
+  const { data, error } = await getSupabaseAdmin().from("album_items")
+    .select("image_ref").eq("family_id", familyId).in("image_ref", refs);
+  if (error) throw new ApiRequestError("media_sign_failed", 500);
+  for (const row of data ?? []) {
+    if (typeof row.image_ref === "string") allowed.add(row.image_ref);
+  }
+  return allowed;
+}
+
+// Build request-local maps only from the intersection of the family rows
+// and the authenticated member's recipient rows. Never sign on a read error.
+async function visibleMessageRefs(familyId: string, memberId: string, ids: string[]): Promise<VisibleRefs> {
+  const allowed: VisibleRefs = new Map();
+  if (!ids.length) return allowed;
+  const sb = getSupabaseAdmin();
+  const [recipients, messages] = await Promise.all([
+    sb.from("message_recipients").select("message_id")
+      .eq("family_id", familyId).eq("member_id", memberId).in("message_id", ids),
+    sb.from("messages").select("id,image_url,audio_url")
+      .eq("family_id", familyId).in("id", ids),
+  ]);
+  if (recipients.error || messages.error) throw new ApiRequestError("media_sign_failed", 500);
+  const received = new Set((recipients.data ?? []).map(row => row.message_id));
+  for (const row of messages.data ?? []) {
+    if (received.has(row.id)) {
+      allowed.set(row.id, [row.image_url, row.audio_url].filter((ref): ref is string => typeof ref === "string"));
+    }
+  }
+  return allowed;
+}
+
+async function visibleContextRefs(familyId: string, memberId: string, ids: string[]): Promise<VisibleRefs> {
+  const allowed: VisibleRefs = new Map();
+  if (!ids.length) return allowed;
+  const sb = getSupabaseAdmin();
+  const [recipients, events] = await Promise.all([
+    sb.from("family_context_event_recipients").select("event_id")
+      .eq("family_id", familyId).eq("member_id", memberId).in("event_id", ids),
+    sb.from("family_context_events").select("id,audio_url")
+      .eq("family_id", familyId).in("id", ids),
+  ]);
+  if (recipients.error || events.error) throw new ApiRequestError("media_sign_failed", 500);
+  const received = new Set((recipients.data ?? []).map(row => row.event_id));
+  for (const row of events.data ?? []) {
+    if (received.has(row.id) && typeof row.audio_url === "string") allowed.set(row.id, [row.audio_url]);
+  }
+  return allowed;
+}
+
 async function assertMessageMediaVisible({
   familyId,
   memberId,
@@ -215,31 +257,8 @@ async function assertMessageMediaVisible({
   messageId: string;
   acceptedRefs: string[];
 }) {
-  const sb = getSupabaseAdmin();
-  const { data: recipient, error: recipientError } = await sb
-    .from("message_recipients")
-    .select("message_id")
-    .eq("family_id", familyId)
-    .eq("member_id", memberId)
-    .eq("message_id", messageId)
-    .maybeSingle();
-  if (recipientError) throw new ApiRequestError("media_sign_failed", 500);
-  if (!recipient) throw new ApiRequestError("forbidden", 403);
-
-  const { data: message, error: messageError } = await sb
-    .from("messages")
-    .select("image_url,audio_url")
-    .eq("family_id", familyId)
-    .eq("id", messageId)
-    .maybeSingle();
-  if (messageError) throw new ApiRequestError("media_sign_failed", 500);
-  if (
-    !message ||
-    (!acceptedRefs.includes(message.image_url ?? "") &&
-      !acceptedRefs.includes(message.audio_url ?? ""))
-  ) {
-    throw new ApiRequestError("forbidden", 403);
-  }
+  const refs = await visibleMessageRefs(familyId, memberId, [messageId.toLowerCase()]);
+  if (!matchesRef(refs, messageId, acceptedRefs)) throw new ApiRequestError("forbidden", 403);
 }
 
 async function assertContextMediaVisible({
@@ -253,25 +272,6 @@ async function assertContextMediaVisible({
   contextEventId: string;
   acceptedRefs: string[];
 }) {
-  const sb = getSupabaseAdmin();
-  const { data: recipient, error: recipientError } = await sb
-    .from("family_context_event_recipients")
-    .select("event_id")
-    .eq("family_id", familyId)
-    .eq("member_id", memberId)
-    .eq("event_id", contextEventId)
-    .maybeSingle();
-  if (recipientError) throw new ApiRequestError("media_sign_failed", 500);
-  if (!recipient) throw new ApiRequestError("forbidden", 403);
-
-  const { data: event, error: eventError } = await sb
-    .from("family_context_events")
-    .select("audio_url")
-    .eq("family_id", familyId)
-    .eq("id", contextEventId)
-    .maybeSingle();
-  if (eventError) throw new ApiRequestError("media_sign_failed", 500);
-  if (!event || !acceptedRefs.includes(event.audio_url ?? "")) {
-    throw new ApiRequestError("forbidden", 403);
-  }
+  const refs = await visibleContextRefs(familyId, memberId, [contextEventId.toLowerCase()]);
+  if (!matchesRef(refs, contextEventId, acceptedRefs)) throw new ApiRequestError("forbidden", 403);
 }

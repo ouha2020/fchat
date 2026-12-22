@@ -1,5 +1,7 @@
 "use client";
 
+import { memberLoadMessage, type MemberLoadError } from "@/lib/memberLoadError";
+
 import { ArrowLeftIcon, ShieldCheckIcon, KeyIcon, BellIcon, EyeIcon, EyeSlashIcon as EyeOffIcon } from "@heroicons/react/24/outline";
 import { HomeIcon, UsersIcon, UserIcon } from "@/components/ui/FamilyIcons";
 
@@ -50,7 +52,8 @@ export default function SettingsPage() {
   const [session, setSession] = useState<LocalSession | null>(null);
   const [joinOn, setJoinOn] = useState(true);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadIssue, setLoadError] = useState<MemberLoadError | null>(null);
+  const loadError = memberLoadMessage(loadIssue, language);
   const [retryNonce, setRetryNonce] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [hasWallpaper, setHasWallpaper] = useState(false);
@@ -175,7 +178,7 @@ export default function SettingsPage() {
         if (!fresh) {
           clearSession();
           setSession(null);
-          setLoadError(t("chatSessionExpired"));
+          setLoadError("chatSessionExpired");
           setLoading(false);
           return;
         }
@@ -197,18 +200,18 @@ export default function SettingsPage() {
         }
       } catch (err) {
         if (isCurrent()) {
-          setLoadError(humanizeError(err, language) || t("chatLoadFailed"));
+          setLoadError({ error: err, fallback: "chatLoadFailed" });
         }
       } finally {
         if (isCurrent()) setLoading(false);
       }
     }
 
-    void run();
+    queueMicrotask(() => { if (!cancelled) void run(); });
     return () => {
       cancelled = true;
     };
-  }, [language, retryNonce, router, t]);
+  }, [retryNonce, router]);
 
   // The background section appears only after the member has been validated.
   useEffect(() => {

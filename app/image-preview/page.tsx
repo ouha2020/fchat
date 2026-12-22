@@ -152,7 +152,7 @@ function ImageViewer({ onRetry }: { onRetry: () => void }) {
         <button
           type="button"
           onClick={handleBack}
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/15 text-white backdrop-blur-md transition hover:bg-white/25 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/15 text-white transition hover:bg-white/25 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
           aria-label={t("previewBack")}
         >
           <ArrowLeftIcon className="h-5 w-5" aria-hidden="true" />
@@ -165,7 +165,7 @@ function ImageViewer({ onRetry }: { onRetry: () => void }) {
 
       {notice ? (
         <div className="pointer-events-none absolute inset-x-0 top-[max(calc(env(safe-area-inset-top)+4rem),4.5rem)] z-10 flex justify-center px-4">
-          <div role="status" className="max-w-full break-words rounded-xl border border-white/10 bg-zinc-900/80 px-4 py-2 text-sm font-medium text-white backdrop-blur">
+          <div role="status" className="max-w-full break-words rounded-xl border border-white/10 bg-zinc-900/95 px-4 py-2 text-sm font-medium text-white">
             {notice}
           </div>
         </div>
@@ -177,6 +177,8 @@ function ImageViewer({ onRetry }: { onRetry: () => void }) {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={src}
+              decoding="async"
+              sizes="100vw"
               onError={() => setDecodeFailed(true)}
               alt={t("previewAlt")}
               className="max-h-full max-w-full object-contain"
@@ -186,7 +188,7 @@ function ImageViewer({ onRetry }: { onRetry: () => void }) {
             />
           </div>
           <div className="shrink-0 px-4 pb-[max(env(safe-area-inset-bottom),1.25rem)] pt-2">
-            <div className="mx-auto flex w-full max-w-md items-center gap-2 rounded-2xl border border-white/15 bg-zinc-900/75 p-1.5 backdrop-blur-md">
+            <div className="mx-auto flex w-full max-w-md items-center gap-2 rounded-2xl border border-white/15 bg-zinc-900/95 p-1.5">
               <button
                 type="button"
                 onClick={handleSetBackground}

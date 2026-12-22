@@ -22,9 +22,15 @@ const nextConfig = {
       },
     ];
   },
+  experimental: {
+    optimizePackageImports: ["@heroicons/react/24/outline", "@heroicons/react/24/solid"],
+  },
   images: {
+    formats: ["image/avif", "image/webp"],
     localPatterns: [
       { pathname: "/**", search: "" },
+      { pathname: "/welcome-home-main.webp", search: "?v=p14" },
+      // Clients still running an older shell may request the original PNG.
       { pathname: "/welcome-home-main.png", search: "?v=no-status-20260530" },
     ],
     remotePatterns: [

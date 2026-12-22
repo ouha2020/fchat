@@ -3,25 +3,24 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import AppLoading from "@/components/AppLoading";
 import { ChatBubbleOvalLeftIcon } from "@heroicons/react/24/solid";
 import {
-  ArrowDownIcon, ArrowDownTrayIcon, ArrowPathIcon, ArrowUturnLeftIcon, BellAlertIcon, BellSlashIcon,
+  ArrowDownIcon, ArrowPathIcon,
   Bars2Icon, CalendarDaysIcon, CheckCircleIcon, Cog6ToothIcon, UserCircleIcon, UsersIcon,
-  ClipboardDocumentIcon, InformationCircleIcon, LockClosedIcon, MagnifyingGlassIcon, PhotoIcon, RectangleStackIcon, TrashIcon, XMarkIcon,
+  LockClosedIcon, MagnifyingGlassIcon, PhotoIcon, XMarkIcon,
 } from "@heroicons/react/24/outline";
 import dynamic from "next/dynamic";
 import { foregroundInterval, inForeground } from "@/lib/foreground";
 import Xiaoya, { XiaoyaGreeting } from "@/components/ui/Xiaoya";
 import ChatInput, { type ChatComposerHandle } from "@/components/ChatInput";
 import type { ChatTextDraft } from "@/lib/chatInputDraft";
-import ChatMessageRow, { type ChatMessageActions } from "@/components/ChatMessageRow";
+import ChatMessageRow, { type ChatMessageActions, useChatMessageActions, useRowSelection } from "@/components/ChatMessageRow";
 import MemberAvatarCircle from "@/components/MemberAvatarCircle";
 import type { AssistantCardEdit } from "@/components/AssistantActionCard";
 import EnvWarning from "@/components/EnvWarning";
-import ImportantNoticeBar from "@/components/ImportantNoticeBar";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useDialog } from "@/components/Dialog";
 import { useToast } from "@/components/Toast";
@@ -35,20 +34,15 @@ import {
   listAssistantActionCards,
   updateAssistantActionCard,
 } from "@/lib/assistantActionService";
-import {
-  isAssistantCreateDraft,
-  parseAssistantIntents,
-  type ScheduleLookupIntent,
-} from "@/lib/assistantIntentParser";
+import type { ScheduleLookupIntent } from "@/lib/assistantIntentParser";
 import {
   CHAT_BACKGROUND_CHANGED,
   getChatBackground,
   setChatBackground,
 } from "@/lib/chatBackground";
 import { effectFromColumns, transformForSending, type Effect, detectEffect } from "@/lib/effects";
-import { calendarLabel } from "@/lib/format";
 import { humanizeError } from "@/lib/errors";
-import { safeRestoreSession } from "@/lib/familyService";
+import { safeRestoreSession } from "@/lib/memberRestore";
 import { createKeeperRequest } from "@/lib/keeperService";
 import {
   dismissImportantNotification,
@@ -76,8 +70,8 @@ import {
   filterVisibleMessages,
   hasAssistantCardMessage,
   isMessageVisibleToSession,
-  mergeMessagesById,
 } from "@/lib/messageList";
+import { createChatTimeline } from "@/lib/chatTimeline";
 import {
   deleteMessage,
   forceRefreshMessages,
@@ -114,12 +108,6 @@ import { isUuid, safeGoogleMapsUrl } from "@/lib/security";
 import type { RecordingResult } from "@/lib/recordingService";
 import { sendScheduleCollaborationNotification } from "@/lib/scheduleCollaborationClient";
 import { resolveScheduleCreationNotification } from "@/lib/scheduleCollaborationPolicy";
-import {
-  getScheduleReminderStatus,
-  searchScheduleItems,
-  setScheduleItemStatus,
-  snoozeScheduleReminder,
-} from "@/lib/scheduleService";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabaseClient";
 import { withTimeout } from "@/lib/timeout";
 import { usePushNotificationControls } from "@/lib/usePushNotificationControls";
@@ -133,7 +121,9 @@ import type { FamilyMember } from "@/types/member";
 import type { Message } from "@/types/message";
 import type { ScheduleItem } from "@/types/schedule";
 
+const ChatActionMenuItems = dynamic(() => import("@/components/ChatActionMenuItems"), { ssr: false });
 const ChatSearch = dynamic(() => import("@/components/ChatSearch"), { ssr: false });
+const ImportantNoticeBar = dynamic(() => import("@/components/ImportantNoticeBar"), { ssr: false });
 const EffectOverlay = dynamic(() => import("@/components/EffectOverlay"), { ssr: false });
 const KeeperRequestSheet = dynamic(() => import("@/components/KeeperRequestSheet"), { ssr: false });
 
@@ -142,6 +132,10 @@ const MESSAGE_FULL_VERIFY_POLL_MS = 180_000;
 const IMPORTANT_FALLBACK_POLL_MS = 30_000;
 const METADATA_FALLBACK_POLL_MS = 120_000;
 const INITIAL_CACHED_MESSAGE_LIMIT = 100;
+// Keep the latest bubbles fully mounted, including room beyond a tall phone
+// viewport. Older plain text can use the same anchors as paged history.
+const RECENT_FULL_ROWS = 20;
+const NEAR_BOTTOM_PX = 120;
 const CACHED_MESSAGE_PAGE_SIZE = 100;
 const REALTIME_BACKGROUND_DISCONNECT_MS = 120_000;
 const REALTIME_BATCH_FLUSH_MS = 150;
@@ -158,8 +152,20 @@ const MESSAGE_ACTION_MENU_MARGIN = 8;
 const MESSAGE_ACTION_MENU_FALLBACK_WIDTH = 176;
 const MESSAGE_ACTION_MENU_FALLBACK_HEIGHT = 220;
 const MESSAGE_ACTION_MENU_MIN_VISIBLE_HEIGHT = 112;
-const chatActionMenuButtonClass =
-  "flex min-h-11 w-full items-center gap-2.5 whitespace-normal break-words px-3 py-2.5 text-left text-sm font-medium leading-5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:opacity-50";
+const FillingAfter = createContext<string | null>(null);
+
+function HistoryGap({ after, onFill }: { after: string; onFill: (id: string) => Promise<void> }) {
+  const { t } = useLanguage();
+  const fillingAfter = useContext(FillingAfter);
+  return (
+    <div className="flex justify-center">
+      <button type="button" className="native-press min-h-11 max-w-full rounded-full bg-white px-4 py-2 text-sm font-semibold text-brand-900 ring-1 ring-stone-200"
+        disabled={!!fillingAfter} onClick={() => void onFill(after)}>
+        {t(fillingAfter === after ? "commonLoading" : "chatLoadBetween")}
+      </button>
+    </div>
+  );
+}
 
 interface MessageRealtimeEvent {
   id: string;
@@ -708,6 +714,7 @@ function ChatContent() {
   const toast = useToast();
   const [session, setSession] = useState<LocalSession | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [timeline] = useState(createChatTimeline);
   const [members, setMembers] = useState<FamilyMember[]>([]);
   // During a Link transition window.location can still point at /members.
   // Seed the audience from the destination before rendering an editable composer.
@@ -853,8 +860,11 @@ function ChatContent() {
   const reachedHistoryStartRef = useRef(false);
   const bottomScrollTimeoutsRef = useRef<number[]>([]);
   const bottomScrollRequestRef = useRef(0);
+  const firstLayoutRef = useRef<ResizeObserver | null>(null);
   const cancelBottomScroll = useCallback(() => {
     bottomScrollRequestRef.current += 1;
+    firstLayoutRef.current?.disconnect();
+    firstLayoutRef.current = null;
     bottomScrollTimeoutsRef.current.forEach((id) => window.clearTimeout(id));
     bottomScrollTimeoutsRef.current = [];
   }, []);
@@ -872,10 +882,8 @@ function ChatContent() {
     membersRef.current = members;
   }, [members]);
   const messagesRef = useRef<Message[]>([]);
-  const knownMessageIdsRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
+  useLayoutEffect(() => {
     messagesRef.current = messages;
-    knownMessageIdsRef.current = new Set(messages.map((message) => message.id));
   }, [messages]);
   useEffect(() => {
     const previewUrls = previewObjectUrlsRef.current;
@@ -1043,6 +1051,19 @@ function ChatContent() {
     }, 300_000);
     return () => window.clearInterval(interval);
   }, []);
+  const resetTimeline = useCallback(() => {
+    if (deliveredReportTimerRef.current) window.clearTimeout(deliveredReportTimerRef.current);
+    if (readReportTimerRef.current) window.clearTimeout(readReportTimerRef.current);
+    deliveredReportTimerRef.current = null;
+    readReportTimerRef.current = null;
+    pendingDeliveredMessageIdsRef.current.clear();
+    pendingReadMessageIdsRef.current.clear();
+    reportedDeliveredMessageIdsRef.current.clear();
+    reportedReadMessageIdsRef.current.clear();
+    messagesRef.current = timeline.reset();
+  }, [timeline]);
+  useEffect(() => resetTimeline, [resetTimeline]);
+
   const sessionRef = useRef<LocalSession | null>(null);
   useEffect(() => {
     sessionRef.current = session;
@@ -1056,6 +1077,7 @@ function ChatContent() {
     const retire = () => {
       sessionRef.current = null;
       setSession(null);
+      resetTimeline();
       setMessages([]);
       setHistoryBreaks(new Set());
       setNotificationTarget(null);
@@ -1064,7 +1086,7 @@ function ChatContent() {
     };
     if (!isMessageContextCurrent(context)) { retire(); return; }
     return watchMessageContext(context, retire);
-  }, [router, session]);
+  }, [router, session, resetTimeline]);
   useEffect(() => {
     if (!session) return;
     let lastAppliedProfileChange = "";
@@ -1201,10 +1223,11 @@ function ChatContent() {
 
   const applyMessageRows = useCallback((next: Message[], context: MessageCacheContext) => {
     const activeSession = sessionRef.current;
-    if (!messageIdentityMatches(activeSession, context.identity) || !isMessageContextCurrent(context)) return;
-    const visible = filterVisibleMessages(next, activeSession!);
-    setMessages((previous) => mergeMessagesById(previous, visible));
-  }, []);
+    if (!activeSession || !messageIdentityMatches(activeSession, context.identity) || !isMessageContextCurrent(context)) return [];
+    const { rows, added } = timeline.merge(filterVisibleMessages(next, activeSession));
+    setMessages(rows);
+    return added;
+  }, [timeline]);
 
   const handleSyncedMessages = useCallback(
     (next: Message[]) => {
@@ -1213,10 +1236,7 @@ function ChatContent() {
       const context = captureMessageCacheContext(activeSession);
       if (!isMessageContextCurrent(context)) return;
       const visible = filterVisibleMessages(next, activeSession);
-      const knownIds = knownMessageIdsRef.current;
-      const unseenMessages = visible.filter((message) => !knownIds.has(message.id));
-      unseenMessages.forEach((message) => knownIds.add(message.id));
-      applyMessageRows(visible, context);
+      const unseenMessages = applyMessageRows(visible, context);
       unseenMessages.forEach(handleIncomingMessageSideEffects);
       if (activeSession && hasAssistantCardMessage(visible)) {
         refreshAssistantCards(activeSession).catch(() => undefined);
@@ -1244,7 +1264,10 @@ function ChatContent() {
     try {
       await markMessagesDelivered(activeSession, ids);
     } catch {
-      ids.forEach((id) => reportedDeliveredMessageIdsRef.current.delete(id));
+      if (isMessageContextCurrent(context)) {
+        timeline.retryReceipts(ids);
+        ids.forEach((id) => reportedDeliveredMessageIdsRef.current.delete(id));
+      }
     } finally {
       if (
         canReportChatReceipts() && isMessageContextCurrent(context) &&
@@ -1257,7 +1280,7 @@ function ChatContent() {
         }, MESSAGE_DELIVERED_REPORT_DELAY_MS);
       }
     }
-  }, []);
+  }, [timeline]);
 
   const flushReadReports = useCallback(async () => {
     const activeSession = sessionRef.current;
@@ -1277,7 +1300,10 @@ function ChatContent() {
         messageIds: ids,
       });
     } catch {
-      ids.forEach((id) => reportedReadMessageIdsRef.current.delete(id));
+      if (isMessageContextCurrent(context)) {
+        timeline.retryReceipts(ids);
+        ids.forEach((id) => reportedReadMessageIdsRef.current.delete(id));
+      }
     } finally {
       if (canReportChatReceipts() && isMessageContextCurrent(context) &&
           pendingReadMessageIdsRef.current.size > 0 && !readReportTimerRef.current) {
@@ -1287,14 +1313,14 @@ function ChatContent() {
         }, MESSAGE_READ_REPORT_DELAY_MS);
       }
     }
-  }, []);
+  }, [timeline]);
 
   const scheduleChatReceipts = useCallback(
-    (candidates: Message[]) => {
+    () => {
       const activeSession = sessionRef.current;
       if (!activeSession || !canReportChatReceipts()) return;
 
-      candidates.forEach((message) => {
+      timeline.takeReceipts().forEach((message) => {
         if (message.sender_member_id === activeSession.member_id) return;
         const delivered = reportedDeliveredMessageIdsRef.current.has(message.id);
         const read = reportedReadMessageIdsRef.current.has(message.id);
@@ -1323,12 +1349,12 @@ function ChatContent() {
         }, MESSAGE_READ_REPORT_DELAY_MS);
       }
     },
-    [flushDeliveredReports, flushReadReports],
+    [flushDeliveredReports, flushReadReports, timeline],
   );
 
   useEffect(() => {
     if (!session || messages.length === 0) return;
-    scheduleChatReceipts(messages);
+    scheduleChatReceipts();
   }, [messages, scheduleChatReceipts, session]);
 
   useEffect(() => {
@@ -1342,7 +1368,7 @@ function ChatContent() {
     };
     const resume = () => {
       if (!canReportChatReceipts()) return pause();
-      scheduleChatReceipts(messagesRef.current);
+      scheduleChatReceipts();
     };
     document.addEventListener("visibilitychange", resume);
     window.addEventListener("pagehide", pause);
@@ -1379,23 +1405,6 @@ function ChatContent() {
       window.removeEventListener("focus", closeCurrentFamilyNotifications);
     };
   }, [session]);
-
-  useEffect(() => {
-    const pendingDeliveredMessageIds = pendingDeliveredMessageIdsRef.current;
-    const pendingReadMessageIds = pendingReadMessageIdsRef.current;
-    return () => {
-      if (deliveredReportTimerRef.current) {
-        window.clearTimeout(deliveredReportTimerRef.current);
-        deliveredReportTimerRef.current = null;
-      }
-      if (readReportTimerRef.current) {
-        window.clearTimeout(readReportTimerRef.current);
-        readReportTimerRef.current = null;
-      }
-      pendingDeliveredMessageIds.clear();
-      pendingReadMessageIds.clear();
-    };
-  }, []);
 
   const fetchRealtimeMessage = useCallback(
     async (messageId: string): Promise<boolean> => {
@@ -1747,7 +1756,7 @@ function ChatContent() {
       const overlap = page.findIndex(row => row.id === afterId);
       const between = filterVisibleMessages(page.slice(overlap + 1), activeSession);
       if (between.length) {
-        setMessages(current => mergeMessagesById(current, between));
+        setMessages(timeline.merge(between).rows);
       }
       if (overlap >= 0 || page.length < CACHED_MESSAGE_PAGE_SIZE) {
         setHistoryBreaks(previous => {
@@ -1762,7 +1771,7 @@ function ChatContent() {
       fillingHistoryRef.current = false;
       if (isMessageContextCurrent(context)) setFillingAfter(null);
     }
-  }, [t, toast]);
+  }, [t, toast, timeline]);
 
   const loadOlderMessages = useCallback(async () => {
     const activeSession = sessionRef.current;
@@ -1781,18 +1790,20 @@ function ChatContent() {
     const row = first && messageRefs.current.get(first.id);
     const offset = row ? row.getBoundingClientRect().top + scroller.scrollTop : 0;
     function prepend(batch: Message[]) {
-      const snapshot = messagesRef.current;
-      const merged = mergeMessagesById(batch, snapshot);
-      if (merged.length <= snapshot.length) return false;
+      const { rows, added } = timeline.merge(batch, true);
+      if (!added.length) {
+        setMessages(rows);
+        return false;
+      }
       if (row && scrollRef.current && scrollRef.current === scroller) {
         preserveScrollRef.current = { row, top: offset - scrollRef.current.scrollTop };
       }
-      setMessages(current => current === snapshot ? merged : mergeMessagesById(batch, current));
+      setMessages(rows);
       return true;
     }
 
     try {
-      // The cache reader sorts all records of this owner. Once exhausted,
+      // Read one larger window from the owner index. Once exhausted,
       // advance by server cursor until the next session bootstrap. A failed
       // cache read remains retryable, including while offline.
       if (limit !== null) {
@@ -1838,7 +1849,7 @@ function ChatContent() {
         setLoadingOlderMessages(false);
       }
     }
-  }, [t, toast]);
+  }, [t, toast, timeline]);
 
   // Title badge for unread count.
   useEffect(() => {
@@ -1902,32 +1913,41 @@ function ChatContent() {
       }
 
       let hadCachedMessages = false;
+      let loadingInitialPage = true;
       try {
-        const cached = await cachedPromise;
-        if (cancelled || !isMessageContextCurrent(context)) return;
-        hadCachedMessages = cached.length > 0;
-        if (hadCachedMessages) {
+        const active = () => loadingInitialPage && !cancelled;
+        // Membership is confirmed. The cache can paint first, but a late
+        // snapshot must not delay or overwrite a successful live page.
+        const showCached = cachedPromise.then(cached => {
+          if (!active() || !isMessageContextCurrent(context) || !cached.length) return;
           const visible = filterVisibleMessages(cached, fresh);
-          setMessages((current) => mergeMessagesById(visible, current));
+          if (!visible.length) return;
+          hadCachedMessages = true;
+          setMessages(timeline.merge(visible, true).rows);
           setLoading(false);
-        }
+        }).catch(() => undefined);
 
-        // One owner for each initial request. These four authorized reads
-        // are independent. Do not queue the message fetch behind metadata.
-        const active = () => !cancelled;
+        // Start all four authorized reads together. Only wait for the local
+        // fallback when the network cannot supply a usable first page.
         setDismissedImportantIds(getDismissedImportantIds(fresh.family_id, fresh.member_id));
-        const [syncResult] = await withTimeout(
-          Promise.all([
-            syncMessages(fresh, {
-              forceFullRefresh: !hasCompletedTabFullSync(fresh, context),
-            }),
-            refreshMemberList(fresh, active),
-            refreshImportantNotifications(fresh, active),
-            refreshAssistantCards(fresh, active).catch(() => undefined),
-          ]),
-          CHAT_DATA_TIMEOUT_MS,
-          "chat_bootstrap_timeout",
-        );
+        const loadLivePage = async () => {
+          try {
+            const [sync] = await Promise.all([
+              syncMessages(fresh, {
+                forceFullRefresh: !hasCompletedTabFullSync(fresh, context),
+              }),
+              refreshMemberList(fresh, active),
+              refreshImportantNotifications(fresh, active),
+              refreshAssistantCards(fresh, active).catch(() => undefined),
+            ]);
+            if (!sync.messages.length) await showCached;
+            return sync;
+          } catch (error) {
+            await showCached;
+            throw error;
+          }
+        };
+        const syncResult = await withTimeout(loadLivePage(), CHAT_DATA_TIMEOUT_MS, "chat_bootstrap_timeout");
         if (cancelled || !isMessageContextCurrent(context)) return;
         if (syncResult.status === "failed" && !hadCachedMessages && !syncResult.messages.length) {
           setLoadError({ kind: "key", key: "chatLoadFailed" });
@@ -1945,7 +1965,7 @@ function ChatContent() {
               return next;
             });
           }
-          setMessages((current) => mergeMessagesById(visible, current));
+          setMessages(timeline.merge(visible, true).rows);
         }
         setLoadError(null);
       } catch (err) {
@@ -1955,6 +1975,7 @@ function ChatContent() {
           }
         }
       } finally {
+        loadingInitialPage = false;
         if (!cancelled && isMessageContextCurrent(context)) setLoading(false);
       }
     }
@@ -1965,7 +1986,7 @@ function ChatContent() {
       cancelled = true;
       manualRefreshRef.current = null;
     };
-  }, [retryNonce, router, setLoadError, refreshMemberList, refreshImportantNotifications, refreshAssistantCards]);
+  }, [retryNonce, router, setLoadError, refreshMemberList, refreshImportantNotifications, refreshAssistantCards, timeline]);
 
   // Realtime subscription for lightweight message events.
   useEffect(() => {
@@ -2125,25 +2146,48 @@ function ChatContent() {
       behavior === "smooth" && (isIOSRef.current || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
         ? "auto" : behavior;
 
+    let lastTop = 0;
     const scroll = (mode: ScrollBehavior = "auto", follow = false) => {
       if (request !== bottomScrollRequestRef.current) return;
       if (follow && !isNearBottomRef.current) return;
       const scroller = scrollRef.current;
       if (!scroller) return;
+      // The scroll position changes before the browser delivers its event.
+      // Respect a move into history even if this timer wins that race.
+      // Content growing below the reader does not move scrollTop upwards.
+      if (follow && lastTop - scroller.scrollTop >= NEAR_BOTTOM_PX) return;
       scroller.scrollTo({
         top: scroller.scrollHeight,
         behavior: mode,
       });
+      lastTop = scroller.scrollTop;
     };
 
-    requestAnimationFrame(() => {
+    const position = () => {
+      if (request !== bottomScrollRequestRef.current) return;
       scroll(primaryBehavior);
       requestAnimationFrame(() => scroll("auto", true));
-    });
-    [180, 520].forEach((delay) => {
-      const id = window.setTimeout(() => scroll("auto", true), delay);
-      bottomScrollTimeoutsRef.current.push(id);
-    });
+      [180, 520].forEach((delay) => {
+        const id = window.setTimeout(() => scroll("auto", true), delay);
+        bottomScrollTimeoutsRef.current.push(id);
+      });
+    };
+
+    // The first animation frame runs before layout. Wait for the thread's
+    // actual size, still before paint, so scrollHeight doesn't force layout.
+    const thread = messagesContentRef.current;
+    if (!didInitialScrollRef.current && thread && typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(() => {
+        observer.disconnect();
+        if (firstLayoutRef.current !== observer) return;
+        firstLayoutRef.current = null;
+        position();
+      });
+      firstLayoutRef.current = observer;
+      observer.observe(thread);
+    } else {
+      requestAnimationFrame(position);
+    }
   }, [cancelBottomScroll]);
 
   function jumpToLatest() {
@@ -2152,21 +2196,6 @@ function ChatContent() {
     scrollToBottom("auto");
     scrollRef.current?.focus({ preventScroll: true });
   }
-
-  // Let the log scroll behind the controls. The same inset keeps the first
-  // row and scrollIntoView targets clear of the actual header and notices.
-  useLayoutEffect(() => {
-    const head = chatHeadRef.current;
-    const scroller = scrollRef.current;
-    if (!head || !scroller || typeof ResizeObserver === "undefined") return;
-    const measure = () => {
-      scroller.style.setProperty("--chat-head-height", head.getBoundingClientRect().height + "px");
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(head);
-    return () => observer.disconnect();
-  }, [loading, loadError, session?.member_id]);
 
   // Track how close the user is to the newest message. All auto-scroll
   // decisions below consult this so reading history is never interrupted.
@@ -2177,18 +2206,17 @@ function ChatContent() {
     const measure = () => {
       const distanceFromBottom =
         scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-      const near = distanceFromBottom < 120;
+      const near = distanceFromBottom < NEAR_BOTTOM_PX;
       isNearBottomRef.current = near;
       setAwayFromLatest(!near);
       if (near) setFirstNewId(null);
     };
-    measure();
+    // The initial position defaults to the bottom. Measure only after a
+    // scroll (including navigation to a notification or a search result).
     const handleScroll = () => {
       measure();
       if (isNearBottomRef.current) return;
       // Reading history supersedes every frame/timer from an earlier send.
-      // Do this on scroll events, not the initial measurement before the
-      // first forced bottom position has been applied.
       cancelBottomScroll();
     };
     scroller.addEventListener("scroll", handleScroll, { passive: true });
@@ -2224,6 +2252,22 @@ function ChatContent() {
     forceImmediateBottomScrollRef.current = false;
     didInitialScrollRef.current = true;
   }, [loading, messages.length, scrollToBottom]);
+
+  // Let the log scroll behind the controls. The same inset keeps the first
+  // row and scrollIntoView targets clear of the actual header and notices.
+  useLayoutEffect(() => {
+    const head = chatHeadRef.current;
+    const scroller = scrollRef.current;
+    if (!head || !scroller || typeof ResizeObserver === "undefined") return;
+    // Use the browser's first layout result. Reading the header in the mount
+    // effect would synchronously lay out the entire newly inserted thread.
+    const observer = new ResizeObserver(([entry]) => {
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? head.getBoundingClientRect().height;
+      scroller.style.setProperty("--chat-head-height", height + "px");
+    });
+    observer.observe(head);
+    return () => observer.disconnect();
+  }, [loading, loadError, session?.member_id]);
 
   // A late row and a history page may prepend in separate renders. A single
   // scroll-height delta can only cover the first. Keep the highlighted row
@@ -2500,7 +2544,13 @@ function ChatContent() {
       messageActionMenuPanelRef.current?.focus({ preventScroll: true });
       repositionMessageActionMenu();
     });
-    return () => window.cancelAnimationFrame(focusFrame);
+    // The menu gets its final height when the action chunk mounts.
+    const observer = new ResizeObserver(repositionMessageActionMenu);
+    if (messageActionMenuPanelRef.current) observer.observe(messageActionMenuPanelRef.current);
+    return () => {
+      observer.disconnect();
+      window.cancelAnimationFrame(focusFrame);
+    };
   }, [
     messageActionMenuId,
     repositionMessageActionMenu,
@@ -2614,10 +2664,7 @@ function ChatContent() {
       updated_at: now,
       created_at: now,
     };
-    setMessages((prev) => {
-      if (prev.some((m) => m.id === partial.id)) return prev;
-      return [...prev, optimistic];
-    });
+    setMessages(timeline.appendIfMissing(optimistic));
     cacheMessage(session, optimistic, context);
     scrollToBottom("auto");
   }
@@ -2643,13 +2690,8 @@ function ChatContent() {
             updated_at: updatedAt,
           })
         : null;
-      setMessages((prev) =>
-        prev.map((m) => {
-          if (m.id !== messageId || !patched) return m;
-          return patched;
-        }),
-      );
       if (patched) {
+        setMessages(timeline.update(messageId, () => patched));
         cacheMessage(session, patched, context);
       }
     } catch (err) {
@@ -2726,24 +2768,6 @@ function ChatContent() {
       anchorX: point.x,
       anchorY: point.y,
       ...placement,
-    });
-  }
-
-  function showMessageDetails(message: Message) {
-    closeMessageActionMenu();
-    if (!session || message.deleted_at || message.upload_status || !isMessageVisibleToSession(message, session)) return;
-    const sender = message.sender_member_id ? memberMap.get(message.sender_member_id)?.nickname : null;
-    const recipient = message.recipient_member_id && memberMap.get(message.recipient_member_id)?.nickname;
-    const scope = message.recipient_member_id
-      ? t("messageWhisperLabel") + " · " + t("messageWhisperTo", { nickname: recipient || t("commonUnknownMember") })
-      : t("chatFamily");
-    void dialog.alert({
-      title: t("chatDetails"),
-      message: [
-        t("chatSentBy", { name: sender || t("commonUnknownMember") }),
-        t("chatAudience", { audience: scope }),
-        calendarLabel(message.created_at, language, "chatDay") + " · " + calendarLabel(message.created_at, language, "time"),
-      ].join("\n"),
     });
   }
 
@@ -2867,12 +2891,16 @@ function ChatContent() {
     lookup: ScheduleLookupIntent,
   ) {
     if (!session) return false;
+    const context = captureMessageCacheContext(session);
+    const { searchScheduleItems } = await import("@/lib/scheduleService");
+    if (!isMessageContextCurrent(context)) return false;
     const matches = await searchScheduleItems(session, {
       rangeStart: new Date(lookup.rangeStart),
       rangeEnd: new Date(lookup.rangeEnd),
       query: lookup.query,
       limit: 5,
     });
+    if (!isMessageContextCurrent(context)) return false;
     const activeMatches = matches.filter((item) => item.status === "active");
     if (activeMatches.length === 0) {
       toast.info(t("assistantScheduleMatchMissing"));
@@ -2912,8 +2940,12 @@ function ChatContent() {
     action: "complete" | "snooze",
   ) {
     if (!session || !card.result_schedule_item_id) return;
+    const context = captureMessageCacheContext(session);
     setAssistantSubmittingCardId(card.id);
     try {
+      const { setScheduleItemStatus, getScheduleReminderStatus, snoozeScheduleReminder } =
+        await import("@/lib/scheduleService");
+      if (!isMessageContextCurrent(context)) return;
       if (action === "complete") {
         await setScheduleItemStatus(session, card.result_schedule_item_id, "done");
         toast.success(t("assistantTaskCompleted"));
@@ -2923,6 +2955,7 @@ function ChatContent() {
           card.result_schedule_item_id,
         );
         const delivery = status.current_member_delivery;
+        if (!isMessageContextCurrent(context)) return;
         if (!delivery) throw new Error("schedule_reminder_not_found");
         await snoozeScheduleReminder(session, delivery.id, 10);
         toast.success(t("assistantTaskSnoozed"));
@@ -3095,7 +3128,7 @@ function ChatContent() {
     if (original && !inHistory) {
       noteSingleMessage(original);
       cacheMessage(session, original, context);
-      setMessages(current => mergeMessagesById(current, [original]));
+      setMessages(timeline.merge([original]).rows);
     }
     setNotificationTarget({ id: notification.message_id, focus: true });
   }
@@ -3156,11 +3189,16 @@ function ChatContent() {
           return false;
         }
 
-        const assistantDrafts = parseAssistantIntents(draft.text, {
+        // Resolve "this message" against what the sender saw at submit time.
+        const parseContext = {
           members: membersRef.current,
           currentMemberId: session.member_id,
           latestVisibleMessage: latestOrdinaryVisibleMessage(messagesRef.current),
-        });
+          now: new Date(),
+        };
+        const { parseAssistantIntents, isAssistantCreateDraft } = await import("@/lib/assistantIntentParser");
+        if (!isMessageContextCurrent(context)) return false;
+        const assistantDrafts = parseAssistantIntents(draft.text, parseContext);
         const assistantDraft = assistantDrafts[0];
         const pendingKey = `assistant-${Date.now()}`;
         if (assistantDraft?.reason === "schedule_lookup") {
@@ -3299,9 +3337,7 @@ function ChatContent() {
       upload_status: "uploading",
       upload_progress: 0,
     };
-    setMessages((prev) =>
-      prev.some((m) => m.id === args.id) ? prev : [...prev, optimistic],
-    );
+    setMessages(timeline.appendIfMissing(optimistic));
     scrollToBottom("auto");
   }
 
@@ -3316,13 +3352,7 @@ function ChatContent() {
     if (imageUploadsRef.current.has(tempId)) return;
     const controller = new AbortController();
     imageUploadsRef.current.set(tempId, controller);
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === tempId
-          ? { ...m, upload_status: "uploading", upload_progress: 0 }
-          : m,
-      ),
-    );
+    setMessages(timeline.update(tempId, m => ({ ...m, upload_status: "uploading", upload_progress: 0 })));
     try {
       let lastPercent = -1;
       const { url, blob } = await uploadChatImage(session, file, (fraction) => {
@@ -3330,11 +3360,7 @@ function ChatContent() {
         const percent = Math.floor(fraction * 100);
         if (percent === lastPercent) return;
         lastPercent = percent;
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === tempId ? { ...m, upload_progress: fraction } : m,
-          ),
-        );
+        setMessages(timeline.update(tempId, m => ({ ...m, upload_progress: fraction })));
       }, controller.signal);
       if (controller.signal.aborted || !isMessageContextCurrent(context)) return;
       // Seed the local cache with the exact uploaded bytes so the real bubble
@@ -3378,20 +3404,13 @@ function ChatContent() {
         updated_at: now,
         created_at: now,
       };
-      setMessages((prev) => {
-        const withoutTemp = prev.filter((m) => m.id !== tempId);
-        if (withoutTemp.some((m) => m.id === id)) return withoutTemp;
-        return [...withoutTemp, realMessage];
-      });
+      timeline.remove(tempId);
+      setMessages(timeline.appendIfMissing(realMessage));
       cacheMessage(session, realMessage, context);
       releasePreviewUrl(tempId);
     } catch (err) {
       if (controller.signal.aborted || !isMessageContextCurrent(context)) return;
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === tempId ? { ...m, upload_status: "failed" } : m,
-        ),
-      );
+      setMessages(timeline.update(tempId, m => ({ ...m, upload_status: "failed" })));
       toast.error(activeAudience(recipientId) ? humanizeError(err, language) : t("whisperTargetUnavailable"));
     } finally {
       if (imageUploadsRef.current.get(tempId) === controller) {
@@ -3429,7 +3448,7 @@ function ChatContent() {
         !messagesRef.current.some((m) => m.id === message.id && m.upload_status === "failed")) return;
     pendingImageFilesRef.current.delete(message.id);
     releasePreviewUrl(message.id);
-    setMessages((rows) => rows.filter((m) => m.id !== message.id || m.upload_status !== "failed"));
+    setMessages(timeline.remove(message.id));
   }
 
   async function handleRetryImageUpload(message: Message) {
@@ -3613,24 +3632,30 @@ function ChatContent() {
     };
   });
 
+  const rowActions = useChatMessageActions(messageActionsRef);
   const newestBreak = useMemo(() => {
     if (!historyBreaks.size) return;
     for (let i = messages.length - 2; i >= 0; i--) {
       if (historyBreaks.has(messages[i].id)) return messages[i];
     }
   }, [messages, historyBreaks]);
+  const highlight = useRowSelection(highlightedMessageId);
+  const submitting = useRowSelection(assistantSubmittingCardId);
   const messageRows = useMemo(() => {
     if (!session) return null;
-    return messages.map((m, index) => {
+    // Once paging begins, even the last screen can be far from the reader.
+    // Permit compaction of those rows only after an actual measurement.
+    const recentMode = messages.length > INITIAL_CACHED_MESSAGE_LIMIT ? "measure" : "full";
+    return messages.flatMap((m, index) => {
       const isMine = m.sender_member_id === session.member_id;
       const canOpenActions = canOpenMessageActions(m);
       const previous = messages[index - 1];
       const row = (
         <ChatMessageRow
-          allowCompact={messages.length > INITIAL_CACHED_MESSAGE_LIMIT}
-          historical={index < messages.length - INITIAL_CACHED_MESSAGE_LIMIT}
+          key={m.id}
+          compactMode={index < messages.length - RECENT_FULL_ROWS ? "estimate" : recentMode}
           messageNodes={messageRefs}
-          actionsRef={messageActionsRef}
+          actions={rowActions}
           canOpenActions={canOpenActions}
           previous={previous && !historyBreaks.has(previous.id) ? previous : undefined}
           session={session}
@@ -3646,31 +3671,17 @@ function ChatContent() {
               : null
           }
           isMine={isMine}
-          highlighted={highlightedMessageId === m.id}
+          highlight={highlight}
           assistantCard={assistantCardsByMessageId.get(m.id) ?? null}
-          assistantCardSubmitting={
-            assistantSubmittingCardId ===
-            assistantCardsByMessageId.get(m.id)?.id
-          }
+          submitting={submitting}
           currentMemberId={session.member_id}
         />
       );
-      return (
-        <Fragment key={m.id}>
-          {row}
-          {historyBreaks.has(m.id) && index + 1 < messages.length && (
-            <div className="flex justify-center">
-              <button type="button" className="native-press min-h-11 max-w-full rounded-full bg-white px-4 py-2 text-sm font-semibold text-brand-900 ring-1 ring-stone-200"
-                disabled={!!fillingAfter} onClick={() => void fillHistoryBreak(m.id)}>
-                {t(fillingAfter === m.id ? "commonLoading" : "chatLoadBetween")}
-              </button>
-            </div>
-          )}
-        </Fragment>
-      );
+      if (!historyBreaks.has(m.id) || index + 1 === messages.length) return row;
+      return [row, <HistoryGap key={"gap-" + m.id} after={m.id} onFill={fillHistoryBreak} />];
     });
-  }, [session, messages, memberMap, canOpenMessageActions, highlightedMessageId,
-    assistantCardsByMessageId, assistantSubmittingCardId, historyBreaks, fillHistoryBreak, fillingAfter, t]);
+  }, [session, messages, memberMap, rowActions, canOpenMessageActions, highlight,
+    assistantCardsByMessageId, submitting, historyBreaks, fillHistoryBreak]);
 
   if (!isSupabaseConfigured()) {
     return (
@@ -3742,151 +3753,38 @@ function ChatContent() {
               maxHeight: messageActionMenu.maxHeight,
             }}
           >
-            {selectedActionMessage.upload_status ? (
-              <>
-                <button type="button" role="menuitem" className={chatActionMenuButtonClass}
-                  disabled={selectedActionMessage.upload_status !== "failed"}
-                  onClick={() => {
-                    closeMessageActionMenu();
-                    void handleRetryImageUpload(selectedActionMessage);
-                  }}><ArrowPathIcon className="h-5 w-5 shrink-0" aria-hidden />{t("chatRetry")}</button>
-                <button type="button" role="menuitem" className={`${chatActionMenuButtonClass} text-rose-700`}
-                  disabled={selectedActionMessage.upload_status !== "failed"}
-                  onClick={() => void discardFailedImage(selectedActionMessage)}><XMarkIcon className="h-5 w-5 shrink-0" aria-hidden />{t("chatCancelUpload")}</button>
-              </>
-            ) : (
-              <>
-            {selectedActionCopyText ? (
-              <button
-                type="button"
-                role="menuitem"
-                className={`${chatActionMenuButtonClass} text-slate-700 hover:bg-slate-50 focus-visible:ring-brand-200`}
-                onClick={() => {
-                  void handleCopyMessage(selectedActionMessage);
-                }}
-              >
-                <ClipboardDocumentIcon className="h-5 w-5 shrink-0" aria-hidden />{t("messageCopy")}
-              </button>
-            ) : null}
-            {replyMember?.status === "active" && replyMember.id !== session.member_id &&
-              selectedActionMessage.message_type !== "system" && !selectedActionMessage.deleted_at ? (
-              <button type="button" role="menuitem" disabled={sending}
-                className={`${chatActionMenuButtonClass} text-violet-800 hover:bg-violet-50 focus-visible:ring-violet-200 [overflow-wrap:anywhere]`}
-                onClick={() => {
-                  setMessageActionMenu(null);
-                  setFinding(false);
-                  composerRef.current?.replyPrivately(replyMember.id);
-                }}>
-                <LockClosedIcon className="h-5 w-5 shrink-0" aria-hidden />{t("chatPrivateReply", { name: replyMember.nickname })}
-              </button>
-            ) : null}
-            {!selectedActionMessage.recipient_member_id && selectedActionNotification &&
-              dismissedImportantIds.has(selectedActionNotification.id) && (
-              <button
-                type="button"
-                role="menuitem"
-                className={`${chatActionMenuButtonClass} text-slate-700 hover:bg-slate-50 focus-visible:ring-brand-200 [overflow-wrap:anywhere]`}
-                onClick={() => {
-                  closeMessageActionMenu();
-                  clearLocalNoticeDismissal(selectedActionNotification.id);
-                }}
-              >
-                <BellAlertIcon className="h-5 w-5 shrink-0" aria-hidden />{t("importantRestoreLocal")}
-              </button>
-            )}
-            {selectedActionMessage.recipient_member_id ? null : selectedActionNotification ? (
-              <button
-                type="button"
-                role="menuitem"
-                className={`${chatActionMenuButtonClass} text-slate-700 hover:bg-slate-50 focus-visible:ring-brand-200`}
-                onClick={() => handleRemoveImportant(selectedActionNotification.id)}
-              >
-                <BellSlashIcon className="h-5 w-5 shrink-0" aria-hidden />{t("importantUnset")}
-              </button>
-            ) : !selectedActionMessage.deleted_at ? (
-              <button
-                type="button"
-                role="menuitem"
-                className={`${chatActionMenuButtonClass} text-slate-700 hover:bg-slate-50 focus-visible:ring-brand-200`}
-                onClick={() => handleAddImportant(selectedActionMessage.id)}
-              >
-                <BellAlertIcon className="h-5 w-5 shrink-0" aria-hidden />{t("importantSet")}
-              </button>
-            ) : null}
-            {selectedActionMessage.message_type === "image" &&
-            selectedActionMessage.image_url &&
-            !selectedActionMessage.deleted_at ? (
-              <button
-                type="button"
-                role="menuitem"
-                className={`${chatActionMenuButtonClass} text-slate-700 hover:bg-slate-50 focus-visible:ring-brand-200`}
-                onClick={() => handleSetMessageImageBackground(selectedActionMessage)}
-              >
-                <PhotoIcon className="h-5 w-5 shrink-0" aria-hidden />{t("previewSetBackground")}
-              </button>
-            ) : null}
-            {selectedActionMessage.message_type === "image" &&
-            selectedActionMessage.image_url &&
-            !selectedActionMessage.recipient_member_id &&
-            !selectedActionMessage.deleted_at ? (
-              <button
-                type="button"
-                role="menuitem"
-                className={`${chatActionMenuButtonClass} text-slate-700 hover:bg-slate-50 focus-visible:ring-brand-200`}
-                onClick={() => handleAddMessageToAlbum(selectedActionMessage)}
-              >
-                <RectangleStackIcon className="h-5 w-5 shrink-0" aria-hidden />{t("albumAdd")}
-              </button>
-            ) : null}
-            {selectedActionMessage.message_type === "audio" &&
-            selectedActionMessage.audio_url &&
-            !selectedActionMessage.deleted_at ? (
-              <button
-                type="button"
-                role="menuitem"
-                className={`${chatActionMenuButtonClass} text-slate-700 hover:bg-slate-50 focus-visible:ring-brand-200`}
-                onClick={() => handleDownloadAudio(selectedActionMessage)}
-              >
-                <ArrowDownTrayIcon className="h-5 w-5 shrink-0" aria-hidden />{t("chatDownloadAudio")}
-              </button>
-            ) : null}
-            {selectedActionMessage.message_type !== "system" && !selectedActionMessage.deleted_at && (
-              <button type="button" role="menuitem"
-                className={`${chatActionMenuButtonClass} text-slate-700 hover:bg-slate-50`}
-                onClick={() => showMessageDetails(selectedActionMessage)}>
-                <InformationCircleIcon className="h-5 w-5 shrink-0" aria-hidden />{t("chatDetails")}
-              </button>
-            )}
-            {selectedActionMessage.message_type !== "system" &&
-            !selectedActionMessage.deleted_at &&
-            (selectedActionMessage.sender_member_id === session.member_id ||
-              (!selectedActionMessage.recipient_member_id && session.is_admin)) ? (
-              <button
-                type="button"
-                role="menuitem"
-                className={`${chatActionMenuButtonClass} text-rose-700 hover:bg-rose-50 focus-visible:ring-rose-200`}
-                onClick={() => {
-                  setMessageActionMenu(null);
-                  void handleDeleteMessage(selectedActionMessage.id);
-                }}
-              >
-                <ArrowUturnLeftIcon className="h-5 w-5 shrink-0" aria-hidden />{t("importantRecallMessage")}
-              </button>
-            ) : null}
-            {canDeleteSelectedActionCard && selectedActionCard ? (
-              <button
-                type="button"
-                role="menuitem"
-                className={`${chatActionMenuButtonClass} text-rose-700 hover:bg-rose-50 focus-visible:ring-rose-200`}
-                onClick={() => {
-                  void handleDeleteAssistantCard(selectedActionCard);
-                }}
-              >
-                <TrashIcon className="h-5 w-5 shrink-0" aria-hidden />{t("assistantDelete")}
-              </button>
-            ) : null}
-              </>
-            )}
+            <ChatActionMenuItems
+              selectedActionMessage={selectedActionMessage}
+              session={session}
+              memberMap={memberMap}
+              replyMember={replyMember}
+              selectedActionCard={selectedActionCard}
+              selectedActionNotification={selectedActionNotification}
+              selectedActionCopyText={selectedActionCopyText}
+              dismissedImportantIds={dismissedImportantIds}
+              canDeleteSelectedActionCard={canDeleteSelectedActionCard}
+              sending={sending}
+              closeMessageActionMenu={closeMessageActionMenu}
+              handleDeleteAssistantCard={handleDeleteAssistantCard}
+              handleRetryImageUpload={handleRetryImageUpload}
+              discardFailedImage={discardFailedImage}
+              handleCopyMessage={handleCopyMessage}
+              handleSetMessageImageBackground={handleSetMessageImageBackground}
+              handleAddMessageToAlbum={handleAddMessageToAlbum}
+              handleDownloadAudio={handleDownloadAudio}
+              clearLocalNoticeDismissal={clearLocalNoticeDismissal}
+              handleRemoveImportant={handleRemoveImportant}
+              handleAddImportant={handleAddImportant}
+              onReply={(id) => {
+                setMessageActionMenu(null);
+                setFinding(false);
+                composerRef.current?.replyPrivately(id);
+              }}
+              onRecall={(id) => {
+                setMessageActionMenu(null);
+                void handleDeleteMessage(id);
+              }}
+            />
           </div>
         </>
       ) : null}
@@ -3932,13 +3830,15 @@ function ChatContent() {
           )}
           {!finding && (
             <div className="chat-header-actions">
-              <ImportantNoticeBar
-                session={session}
-                notifications={visibleImportantNotifications}
-                members={memberMap}
-                onSelect={handleSelectImportant}
-                onRemove={(notification) => handleRemoveImportant(notification.id)}
-              />
+              {visibleImportantNotifications.length > 0 && (
+                <ImportantNoticeBar
+                  session={session}
+                  notifications={visibleImportantNotifications}
+                  members={memberMap}
+                  onSelect={handleSelectImportant}
+                  onRemove={(notification) => handleRemoveImportant(notification.id)}
+                />
+              )}
               <button type="button" ref={findButtonRef} className="chat-search-trigger native-press"
                 aria-label={t("chatFind")} title={t("chatFind")} onClick={() => setFinding(true)}>
                 <MagnifyingGlassIcon className="h-5 w-5" aria-hidden />
@@ -4062,7 +3962,7 @@ function ChatContent() {
           {messages.length === 0 && !assistantReplyPending ? (
             <ChatEmptyState />
           ) : (
-            messageRows
+            <FillingAfter.Provider value={fillingAfter}>{messageRows}</FillingAfter.Provider>
           )}
           {assistantReplyPending ? <AssistantReplyPendingBubble /> : null}
           <div ref={messagesEndRef} aria-hidden className="h-1" />

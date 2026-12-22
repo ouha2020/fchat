@@ -16,30 +16,6 @@ const ZH_DICTIONARY = {
   chatSentBy: "发送人 · {name}",
   chatAudience: "可见范围 · {audience}",
   chatLeaveMedia: "还有图片正在上传或等待重试，离开后可能无法继续。确认离开吗？",
-  healthPass: "通过",
-  healthFail: "缺失",
-  healthWarn: "警告",
-  healthInfo: "信息",
-  healthFailure: "有关键缺失",
-  healthWarning: "有警告",
-  healthWaiting: "等待检查",
-  healthOK: "数据库状态正常",
-  healthMissing: "关键缺失",
-  healthRequired: "请输入平台维护密钥。",
-  healthFailed: "健康检查失败",
-  healthRunning: "检查中…",
-  healthRun: "重新检查",
-  healthCopied: "已复制",
-  healthCopy: "复制诊断报告",
-  healthAdmin: "平台维护",
-  healthCheck: "数据库健康检查",
-  healthIntro: "核对 Supabase 生产库中的表、字段、RPC、Realtime、Storage 和迁移。",
-  healthSecret: "平台维护密钥",
-  healthOverall: "总体状态",
-  healthTime: "检查时间",
-  healthEmpty: "还没有检查结果",
-  healthImpact: "影响",
-  healthSuggestion: "建议",
   albumRemoved: "已从相册移除",
   albumPhoto: "第 {number} 张照片，{date}",
   albumSize: "{count} 张",
@@ -628,11 +604,6 @@ const ZH_DICTIONARY = {
   timeHoursAgo: "{count} 小时前",
   timeDaysAgo: "{count} 天前",
   timeDate: "{year}年{month}月{day}日 {time}",
-} as const;
-
-export type TranslationKey = string;
-
-const FALLBACK_DICTIONARY = {
   scheduleTitle: "家庭日程",
   scheduleToday: "今天",
   scheduleTomorrow: "明天",
@@ -686,50 +657,6 @@ const FALLBACK_DICTIONARY = {
   scheduleReminderDeliveryMembers: "成员提醒状态",
   scheduleReminderDeliveryCount: "投递 {count} 条",
   scheduleReminderForegroundToast: "日程时间到了，请查看家庭日程。",
-  keeperName: "家庭助理",
-  keeperTalk: "和家庭助理说话",
-  keeperModeLabel: "正在和家庭助理说话",
-  keeperInputPlaceholder: "对小芽说…",
-  keeperRequestSheetTitle: "交给家庭助理",
-  keeperRequestContent: "委托内容",
-  keeperRequestPlaceholder: "比如：明天提醒爸爸带体操服",
-  keeperRequestType: "类型",
-  keeperVisibility: "可见范围",
-  keeperAssignee: "负责人",
-  keeperReminderEnabled: "到点提醒",
-  keeperSubmit: "交给家庭助理",
-  keeperCreated: "已交给家庭助理",
-  keeperCreateFailed: "委托创建失败，请稍后重试",
-  keeperReplySelf: "收到，我会提醒你。",
-  keeperReplyAssignee: "收到，我会提醒{nickname}。",
-  keeperReplyFamily: "收到，我会提醒大家。",
-  assistantName: "家庭助理",
-  assistantCardLoading: "正在读取确认卡片…",
-  assistantThinking: "正在整理",
-  assistantOpenSchedule: "查看日程",
-  assistantCardTypeReminder: "提醒",
-  assistantCardTypeSchedule: "日程",
-  assistantCardTypeImportant: "重要通知",
-  assistantCardTime: "时间：{time}",
-  assistantStatusPending: "待确认",
-  assistantStatusConfirmed: "已确认",
-  assistantStatusCancelled: "已取消",
-  assistantStatusExpired: "已过期",
-  assistantConfirm: "确认",
-  assistantCancel: "取消",
-  assistantModify: "修改",
-  assistantConfirmed: "已确认，家庭助理会处理。",
-  assistantCancelled: "已取消。",
-  assistantNeedTimeExample: "家庭助理需要明确时间，例如：明天8点提醒妈妈吃药。",
-  assistantNeedTarget: "还没有可设为重要的上一条消息。",
-  assistantCreateFailed: "家庭助理卡片创建失败：{message}",
-  assistantConfirmFailed: "确认失败：{message}",
-  assistantCancelFailed: "取消失败：{message}",
-  assistantCardCreatedSystem: "家庭助理生成了一张确认卡片",
-  assistantCardConfirmedSystem: "家庭助理确认卡片已执行",
-  assistantCardCancelledSystem: "家庭助理确认卡片已取消",
-  assistantActionDoneSystem: "家庭助理已完成操作",
-  membersKeeperDescription: "可以帮家里安排日程、任务和提醒",
   scheduleReminderSnoozed: "已稍后提醒",
   scheduleReminderSnooze5: "5 分钟后",
   scheduleReminderSnooze10: "10 分钟后",
@@ -762,9 +689,6 @@ const FALLBACK_DICTIONARY = {
   scheduleMyTodayEmpty: "今天没有需要你负责的日程",
   scheduleTodayPendingCount: "今天 {count} 项待处理",
   schedulePendingCount: "{count} 项待处理",
-  scheduleFilters: "筛选",
-  scheduleFiltersActive: "已筛选",
-  scheduleSearch: "搜索日程",
   scheduleSearchPlaceholder: "搜索标题或备注",
   scheduleClearSearch: "清除",
   scheduleClearFilters: "清除筛选",
@@ -811,32 +735,32 @@ const FALLBACK_DICTIONARY = {
   scheduleAcceptAssignment: "确认负责",
   scheduleDeclineAssignment: "拒绝",
   scheduleDeclineReason: "填写拒绝原因",
-    scheduleComments: "评论",
-    scheduleNoComments: "还没有评论",
-    scheduleCommentPlaceholder: "写一条评论",
-    scheduleSendComment: "发送评论",
-    scheduleRecords: "记录",
-    scheduleNoRecords: "还没有记录",
-    scheduleConversationEmpty: "这个日程还没有记录，可以直接留言。",
-    scheduleRecordPlaceholder: "写一条记录",
-    scheduleRecordPrivatePlaceholder: "悄悄话给 {nickname}",
-    scheduleSendRecord: "发送记录",
-    scheduleRecordPublic: "公开记录",
-    scheduleRecordPrivate: "悄悄话",
-    scheduleRecordRecipient: "发给 {nickname}",
-    scheduleRecordOptions: "记录选项",
-    scheduleRecordVoiceUnavailable: "日程会话暂不支持语音",
-    scheduleTimelineSystem: "日程状态已更新",
-    scheduleTimelineCreated: "日程已创建",
-    scheduleTimelineUpdated: "日程已更新",
-    scheduleTimelineAssigned: "负责人已更新",
-    scheduleTimelineAccepted: "负责人已确认",
-    scheduleTimelineDeclined: "负责人已拒绝",
-    scheduleTimelineCompleted: "日程已完成",
-    scheduleTimelineRestored: "日程已恢复",
-    scheduleTimelineDeleted: "日程已删除",
-    scheduleTimelineReminderUpdated: "提醒已更新",
-    scheduleCommentSuccess: "评论已发送",
+  scheduleComments: "评论",
+  scheduleNoComments: "还没有评论",
+  scheduleCommentPlaceholder: "写一条评论",
+  scheduleSendComment: "发送评论",
+  scheduleRecords: "记录",
+  scheduleNoRecords: "还没有记录",
+  scheduleConversationEmpty: "这个日程还没有记录，可以直接留言。",
+  scheduleRecordPlaceholder: "写一条记录",
+  scheduleRecordPrivatePlaceholder: "悄悄话给 {nickname}",
+  scheduleSendRecord: "发送记录",
+  scheduleRecordPublic: "公开记录",
+  scheduleRecordPrivate: "悄悄话",
+  scheduleRecordRecipient: "发给 {nickname}",
+  scheduleRecordOptions: "记录选项",
+  scheduleRecordVoiceUnavailable: "日程会话暂不支持语音",
+  scheduleTimelineSystem: "日程状态已更新",
+  scheduleTimelineCreated: "日程已创建",
+  scheduleTimelineUpdated: "日程已更新",
+  scheduleTimelineAssigned: "负责人已更新",
+  scheduleTimelineAccepted: "负责人已确认",
+  scheduleTimelineDeclined: "负责人已拒绝",
+  scheduleTimelineCompleted: "日程已完成",
+  scheduleTimelineRestored: "日程已恢复",
+  scheduleTimelineDeleted: "日程已删除",
+  scheduleTimelineReminderUpdated: "提醒已更新",
+  scheduleCommentSuccess: "评论已发送",
   scheduleCommentDeleteConfirm: "确定删除这条评论吗？",
   scheduleCommentDeleted: "评论已删除",
   scheduleActivity: "活动记录",
@@ -912,15 +836,10 @@ const FALLBACK_DICTIONARY = {
   error_avatar_upload_failed: "头像上传失败，请稍后重试",
 } as const;
 
-type _AssertZhAndFallbackMatchJa = Exclude<
-  keyof typeof import("./locales/ja").JA_DICTIONARY,
-  keyof typeof ZH_DICTIONARY | keyof typeof FALLBACK_DICTIONARY
-> extends never
-  ? Exclude<keyof typeof ZH_DICTIONARY, keyof typeof import("./locales/ja").JA_DICTIONARY> extends never
-    ? true
-    : never
-  : never;
-const _zhCoversJa: _AssertZhAndFallbackMatchJa = true;
+export type TranslationKey = string;
+
+type MissingKeys = Exclude<keyof typeof import("./locales/ja").JA_DICTIONARY, keyof typeof ZH_DICTIONARY>;
+const _zhCoversJa: MissingKeys extends never ? true : never = true;
 void _zhCoversJa;
 
 const loadedDictionaries: Partial<Record<Language, Record<string, string>>> = {
@@ -992,8 +911,7 @@ export function translate(
 ): string {
   const table = loadedDictionaries[language];
   const zhTable = ZH_DICTIONARY as Record<string, string>;
-  const fallbackTable = FALLBACK_DICTIONARY as Record<string, string>;
-  let text: string = table?.[key] ?? zhTable[key] ?? fallbackTable[key] ?? key;
+  let text: string = table?.[key] ?? zhTable[key] ?? key;
   if (!vars) return text;
   for (const [name, value] of Object.entries(vars)) {
     text = text.replaceAll(`{${name}}`, String(value));

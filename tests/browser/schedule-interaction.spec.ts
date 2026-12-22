@@ -13,6 +13,7 @@ for (const width of [360, 390, 430]) {
     await page.getByRole("region", { name: "搜索日程" }).getByRole("button", { name: "已筛选" }).click();
     await header.getByRole("button", { name: "新建" }).click();
     await expect(query).toBeHidden();
+    await expect(page.locator("[data-schedule-fields] input").first()).toBeFocused();
     await page.getByRole("combobox", { name: "负责人" }).focus();
     await page.keyboard.press("Tab");
     await expect(page.getByRole("button", { name: "由我负责" })).toBeFocused();

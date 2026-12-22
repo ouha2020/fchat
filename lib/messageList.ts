@@ -60,33 +60,37 @@ export function filterVisibleMessages(
   );
 }
 
+export function compareMessageTime(a: Message, b: Message) {
+  return Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id);
+}
+
 export function sortMessagesByCreatedAt(rows: Message[]): Message[] {
-  return [...rows].sort(
-    (a, b) =>
-      new Date(a.created_at).getTime() - new Date(b.created_at).getTime() ||
-      a.id.localeCompare(b.id),
-  );
+  return [...rows].sort(compareMessageTime);
+}
+
+function revision(row: Message) {
+  return Math.max(Date.parse(row.updated_at || row.created_at) || 0, Date.parse(row.deleted_at || "") || 0);
+}
+
+export function mergeMessageRevision(current: Message, message: Message): Message {
+  const confirmsOptimistic = current.family_seq === null && typeof message.family_seq === "number" && !current.deleted_at;
+  if ((current.deleted_at && !message.deleted_at) || (!confirmsOptimistic && revision(current) > revision(message))) {
+    return current;
+  }
+  // A same-ID server snapshot must not erase an upload's client-only state.
+  if (current.upload_status && !message.upload_status && !message.deleted_at) {
+    return { ...message, upload_status: current.upload_status,
+      upload_progress: current.upload_progress, local_preview_url: current.local_preview_url };
+  }
+  return message;
 }
 
 export function mergeMessagesById(existing: Message[], incoming: Message[]): Message[] {
   const byId = new Map(existing.map((message) => [message.id, message]));
-  incoming.forEach((message) => {
+  for (const message of incoming) {
     const current = byId.get(message.id);
-    if (current) {
-      const revision = (row: Message) => Math.max(
-        Date.parse(row.updated_at || row.created_at) || 0,
-        Date.parse(row.deleted_at || "") || 0,
-      );
-      const confirmsOptimistic = current.family_seq === null && typeof message.family_seq === "number" && !current.deleted_at;
-      if ((current.deleted_at && !message.deleted_at) || (!confirmsOptimistic && revision(current) > revision(message))) return;
-      // A same-ID server snapshot must not erase an upload's client-only state.
-      if (current.upload_status && !message.upload_status && !message.deleted_at) {
-        message = { ...message, upload_status: current.upload_status,
-          upload_progress: current.upload_progress, local_preview_url: current.local_preview_url };
-      }
-    }
-    byId.set(message.id, message);
-  });
+    byId.set(message.id, current ? mergeMessageRevision(current, message) : message);
+  }
   return sortMessagesByCreatedAt([...byId.values()]);
 }
 

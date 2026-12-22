@@ -131,6 +131,48 @@ describe("media signing server authorization", () => {
     expect(mocks.sign).toHaveBeenCalledWith(`family/${family}/album-ok.png`, 300);
   });
 
+  it("authorizes a mixed batch in five reads without sharing permissions across rows", async () => {
+    const publicImages = Array.from({ length: 8 }, (_, index) => {
+      const id = messageId.slice(0, -2) + String(index + 10);
+      const image = ref.replace("fixture", "photo-" + index);
+      rows.message_recipients.push({ family_id: family, member_id: a, message_id: id });
+      rows.messages.push({ family_id: family, id, image_url: image });
+      return { messageId: id, ref: image };
+    });
+    // The original message is a whisper to b only. Even a valid album
+    // reference or a different authorized message ID must not unlock it.
+    rows.message_recipients = rows.message_recipients.filter(row => row.message_id !== messageId || row.member_id === b);
+    const album = ref.replace("fixture", "album");
+    rows.album_items.push({ family_id: family, image_ref: album });
+    const response = await request(a, { items: [
+      ...publicImages, { messageId, ref }, { contextEventId: eventId, ref: audioRef }, { ref: album },
+      { messageId: publicImages[0].messageId, ref: publicImages[1].ref },
+      { messageId, ref: album }, { contextEventId: eventId, ref: album },
+    ] });
+    expect(response.status).toBe(200);
+    const ok = { url: "https://media.test/fixture" };
+    const denied = { url: null };
+    expect((await response.json()).results).toEqual([
+      ...publicImages.map(() => ok), denied, ok, ok, denied, denied, denied,
+    ]);
+    expect(mocks.validate).toHaveBeenCalledTimes(1);
+    expect(mocks.from.mock.calls.map(([name]) => name).sort()).toEqual([
+      "album_items", "family_context_event_recipients", "family_context_events", "message_recipients", "messages",
+    ]);
+    expect(mocks.sign.mock.calls.map(([path]) => path)).toEqual([
+      ...publicImages.map((_, i) => "family/" + family + "/photo-" + i + ".png"),
+      "family/" + family + "/fixture.webm", "family/" + family + "/album.png",
+    ]);
+  });
+
+  it("never signs cross-family rows or a context event missing its recipient", async () => {
+    rows.messages[0].family_id = b;
+    rows.family_context_event_recipients[0].member_id = b;
+    const response = await request(a, { items: [{ messageId, ref }, { contextEventId: eventId, ref: audioRef }] });
+    expect((await response.json()).results).toEqual([{ url: null }, { url: null }]);
+    expect(mocks.sign).not.toHaveBeenCalled();
+  });
+
   it("rejects invalid members on batch signing before querying any table", async () => {
     mocks.validate.mockResolvedValue(null);
     const response = await POST(new Request("http://localhost:3101/api/media/sign", {

@@ -8,6 +8,8 @@ export default function ChatMessageViewport({
   registerNode,
   messageId,
   forceActive = false,
+  needsMedia = true,
+  keepImageHeight = false,
   estimate,
   compactContent,
   children,
@@ -15,35 +17,44 @@ export default function ChatMessageViewport({
   registerNode: (node: HTMLDivElement | null) => void;
   messageId?: string;
   forceActive?: boolean;
+  needsMedia?: boolean;
+  keepImageHeight?: boolean;
   compactContent?: ReactNode;
   estimate?: string;
   children: (mediaActive: boolean) => ReactNode;
 }) {
   const elementRef = useRef<HTMLDivElement | null>(null);
-  const [nearViewport, setNearViewport] = useState<boolean | null>(null);
+  const [nearViewport, setNearViewport] = useState(false);
   const restoreLink = useRef(false);
   const [focused, setFocused] = useState(false);
   const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
 
+  const observe = needsMedia || compactContent != null;
   useEffect(() => {
     const element = elementRef.current;
-    if (!element) return;
+    if (!element || !observe) return;
     return observeChatMessage(element, {
       visibility: setNearViewport,
-      height: setMeasuredHeight,
+      // Do not turn the initial estimate into a permanent measurement.
+      height: height => {
+        if (!element.style.blockSize) setMeasuredHeight(height);
+      },
     });
-  }, []);
+  }, [observe]);
 
   const attachNode = useCallback((node: HTMLDivElement | null) => {
     elementRef.current = node;
     registerNode(node);
   }, [registerNode]);
 
-  // New short historical rows start above the viewport. Expand inside the
+  // Short older rows start above the viewport. Expand inside the
   // observer buffer and use the measured height after leaving it again.
   // Retain real text for find-in-page and an accessible album link for Tab.
-  const compact = compactContent != null && !forceActive && !focused &&
-    nearViewport !== true && (measuredHeight !== null || estimate !== undefined);
+  const active = nearViewport || forceActive || focused;
+  const compact = compactContent != null && !active && (measuredHeight !== null || estimate !== undefined);
+  // Unmount the decoded bitmap off screen without shrinking the row back to
+  // the generic loading height and shifting the reader's scroll position.
+  const reserveHeight = keepImageHeight && !active && measuredHeight !== null;
   useLayoutEffect(() => {
     if (compact || !restoreLink.current) return;
     restoreLink.current = false;
@@ -61,7 +72,7 @@ export default function ChatMessageViewport({
         setFocused(true);
       }}
       onBlurCapture={() => setFocused(false)}
-      style={compact ? {
+      style={compact || reserveHeight ? {
         blockSize: measuredHeight ?? estimate,
         overflow: "clip",
         overflowWrap: "anywhere",
@@ -70,7 +81,7 @@ export default function ChatMessageViewport({
         containIntrinsicBlockSize: `auto ${measuredHeight}px`,
       } : undefined}
     >
-      {compact ? compactContent : children(Boolean(nearViewport || forceActive || focused))}
+      {compact ? compactContent : children(active)}
     </div>
   );
 }

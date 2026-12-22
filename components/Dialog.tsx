@@ -404,7 +404,7 @@ function Backdrop({
 
   return (
     <div
-      className="fixed inset-x-0 top-0 z-[9998] flex items-end justify-center overflow-y-auto bg-black/40 px-0 py-3 backdrop-blur-[2px] sm:items-center sm:py-6"
+      className="fixed inset-x-0 top-0 z-[9998] flex items-end justify-center overflow-y-auto bg-black/50 px-0 py-3 sm:items-center sm:py-6"
       style={{ ...viewportStyle, "--dialog-viewport": viewportStyle.height } as CSSProperties}
       onClick={onClose}
     >

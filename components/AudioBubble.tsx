@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useLanguage } from "@/components/LanguageProvider";
-import { formatDuration } from "@/lib/recordingService";
+import { formatDuration } from "@/lib/formatDuration";
 
 interface Props {
   messageId: string;
@@ -214,7 +214,7 @@ export default function AudioBubble({
         {heights.map((h, i) => (
           <span
             key={i}
-            className={`inline-block w-[2px] rounded-full ${barColor}`}
+            className={`inline-block w-[2px] rounded-full motion-reduce:!animate-none ${barColor}`}
             style={{
               height: `${h}px`,
               opacity: i / BAR_COUNT < progress ? 1 : elapsed ? 0.35 : 0.65,

@@ -9,6 +9,14 @@ const serviceWorkerSource = readFileSync(
 );
 
 describe("service worker push delivery", () => {
+  it.each(["matchAll", "postMessage"])("still alerts when window routing fails at %s", async step => {
+    const worker = loadServiceWorker("visible");
+    if (step === "matchAll") worker.clients.matchAll.mockRejectedValueOnce(new Error("window gone"));
+    else worker.postMessage.mockImplementationOnce(() => { throw new Error("window gone"); });
+    await worker.dispatchPush();
+    expect(worker.showNotification).toHaveBeenCalledOnce();
+  });
+
   it("shows a notification even when an app window is visible", async () => {
     const worker = loadServiceWorker("visible");
 
@@ -80,6 +88,7 @@ function loadServiceWorker(visibilityState: "visible" | "hidden") {
   });
 
   return {
+    clients,
     postMessage,
     showNotification,
     async dispatchPush() {

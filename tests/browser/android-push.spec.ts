@@ -1,8 +1,33 @@
 import { summarizePushEndpoint } from "../../lib/pushEndpointServer";
-import { expect, test } from "./fixtures";
+import { expect, session, test } from "./fixtures";
 
 // Synthetic browser state only. This does not exercise Android Doze or a real push service.
 test.use({ userAgent: "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/135 Mobile" });
+
+test("subscription rotation reaches an opted-in device outside chat without trusting the hint", async ({ page }) => {
+  const key = "family-chat:push-preferences:" + session.family_id + ":" + session.member_id;
+  await page.addInitScript(key => {
+    const endpoint = "https://push.example.test/rotated";
+    const pushManager = { getSubscription: async () => ({ endpoint, expirationTime: null, toJSON: () => ({ endpoint }) }) };
+    Object.defineProperty(window, "Notification", { value: { permission: "granted" } });
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: Object.assign(new EventTarget(), { getRegistration: async () => ({ pushManager }) }),
+    });
+    localStorage.setItem(key, JSON.stringify({ messagesEnabled: true }));
+  }, key);
+  const saves: string[] = [];
+  await page.route("**/api/push/subscribe", async route => {
+    saves.push(route.request().postDataJSON().subscription.endpoint);
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.goto("/settings");
+  await expect(page.getByText("通知诊断", { exact: true })).toBeVisible();
+  expect(saves).toEqual([]);
+  await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", {
+    data: { type: "family-chat:subscription-changed", newEndpoint: "https://example.test/ignored" },
+  })));
+  await expect.poll(() => saves).toEqual(["https://push.example.test/rotated"]);
+});
 
 for (const width of [360, 390, 430]) {
   test(`Android push settings renew only this device's rejected endpoint at ${width}px`, async ({ page }) => {

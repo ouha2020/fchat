@@ -76,33 +76,27 @@ self.addEventListener("fetch", (event) => {
 });
 
 self.addEventListener("pushsubscriptionchange", (event) => {
-  event.waitUntil(
-    (async () => {
-      try {
-        const newSubscription = await self.registration.pushManager.subscribe(
-          event.oldSubscription.options,
-        );
-        const clients = await self.clients.matchAll({ type: "window" });
-        clients.forEach((client) => {
-          client.postMessage({
-            type: "family-chat:subscription-changed",
-            oldEndpoint: event.oldSubscription?.endpoint ?? null,
-            newEndpoint: newSubscription.endpoint,
-          });
-        });
-      } catch {
-        self.clients.matchAll({ type: "window" }).then((windowClients) => {
-          windowClients.forEach((client) => {
-            client.postMessage({
-              type: "family-chat:subscription-expired",
-              endpoint: event.oldSubscription?.endpoint ?? null,
-            });
-          });
-        });
-      }
-    })(),
-  );
+  event.waitUntil(syncSubscriptionChange(event));
 });
+
+async function syncSubscriptionChange(event) {
+  let subscription = event.newSubscription;
+  if (!subscription && event.oldSubscription?.options && self.Notification?.permission === "granted") {
+    try {
+      subscription = await self.registration.pushManager.subscribe(event.oldSubscription.options);
+    } catch {
+      // A revoked subscription may require an explicit user action in settings.
+    }
+  }
+  const type = subscription ? "family-chat:subscription-changed" : "family-chat:subscription-expired";
+  for (const client of await self.clients.matchAll({ type: "window", includeUncontrolled: true })) {
+    try {
+      client.postMessage({ type });
+    } catch {
+      // Continue notifying other windows if one has closed.
+    }
+  }
+}
 
 self.addEventListener("push", (event) => {
   const data = readPushData(event);
@@ -299,21 +293,28 @@ async function cacheFirst(request) {
 }
 
 async function deliverPushAndNotify(title, options) {
-  const visibleAppClients = await getVisibleAppWindowClients();
-  visibleAppClients.forEach((client) => {
-    client.postMessage(
-      buildClientPushMessage({
-        isScheduleReminder: options.data.type === "schedule-reminder",
-        familyId: options.data.familyId,
-        messageId: options.data.messageId,
-        scheduleItemId: options.data.scheduleItemId,
-      }),
-    );
-  });
-
   // Every delivered Web Push must produce a user-visible notification.
-  // Server-side presence filtering still avoids normal foreground alerts.
-  return self.registration.showNotification(title, options);
+  // Routing to a closing window must never delay or cancel that request.
+  await Promise.all([
+    self.registration.showNotification(title, options),
+    forwardPushToWindows(options.data).catch(() => undefined),
+  ]);
+}
+
+async function forwardPushToWindows(data) {
+  const message = buildClientPushMessage({
+    isScheduleReminder: data.type === "schedule-reminder",
+    familyId: data.familyId,
+    messageId: data.messageId,
+    scheduleItemId: data.scheduleItemId,
+  });
+  for (const client of await getVisibleAppWindowClients()) {
+    try {
+      client.postMessage(message);
+    } catch {
+      // This window closed after matchAll. Other windows may still be open.
+    }
+  }
 }
 
 async function closeNotifications(data) {

@@ -122,6 +122,22 @@ describe("public static runtime cache", () => {
 });
 
 describe("shipped Service Worker notification paths", () => {
+  it("uses a rotated subscription even with no old subscription and forwards no endpoints", async () => {
+    const app = worker();
+    const closing = app.addWindow("/chat");
+    const settings = app.addWindow("/settings");
+    closing.postMessage.mockImplementationOnce(() => { throw new Error("closed"); });
+    await app.emit("pushsubscriptionchange", { newSubscription: { endpoint: "https://example.test/rotated" } });
+    expect(settings.postMessage).toHaveBeenCalledExactlyOnceWith({ type: "family-chat:subscription-changed" });
+  });
+
+  it("reports expiration without passing a retired endpoint to windows", async () => {
+    const app = worker();
+    const member = app.addWindow("/me");
+    await app.emit("pushsubscriptionchange", { oldSubscription: { endpoint: "https://example.test/old" } });
+    expect(member.postMessage).toHaveBeenCalledExactlyOnceWith({ type: "family-chat:subscription-expired" });
+  });
+
   it("navigates an existing chat to each different message and forwards only the safe signal", async () => {
     const app = worker(); const client = app.addWindow("/chat");
     for (const messageId of ["first-message", "second-message"]) {

@@ -100,10 +100,7 @@ import {
   playNotificationSound,
   vibrate,
 } from "@/lib/notify";
-import {
-  checkPushSubscriptionHealth,
-  requestMessagePush,
-} from "@/lib/pushNotificationService";
+import { requestMessagePush } from "@/lib/pushNotificationService";
 import { isUuid, safeGoogleMapsUrl } from "@/lib/security";
 import type { RecordingResult } from "@/lib/recordingService";
 import { sendScheduleCollaborationNotification } from "@/lib/scheduleCollaborationClient";
@@ -214,9 +211,6 @@ interface PushReceivedMessage {
   messageId?: string | null;
   openedFromNotification?: boolean;
   scheduleItemId?: string | null;
-  oldEndpoint?: string | null;
-  newEndpoint?: string | null;
-  endpoint?: string | null;
 }
 
 function scheduleAttentionStorageKey(session: Pick<LocalSession, "family_id" | "member_id">): string {
@@ -1511,18 +1505,6 @@ function ChatContent() {
       const data = event.data as PushReceivedMessage | null;
       if (!data) return;
 
-      if (data.type === "family-chat:subscription-changed") {
-        void checkPushSubscriptionHealth(session, { force: true }).catch(
-          () => undefined,
-        );
-        return;
-      }
-      if (data.type === "family-chat:subscription-expired") {
-        void checkPushSubscriptionHealth(session, { force: true }).catch(
-          () => undefined,
-        );
-        return;
-      }
       if (data.type === "family-chat:schedule-reminder") {
         if (data.familyId && data.familyId !== session.family_id) return;
         markScheduleAttention(session);

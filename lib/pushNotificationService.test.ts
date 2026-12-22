@@ -4,7 +4,7 @@ import type { LocalSession } from "@/lib/authLocal";
 import { summarizePushEndpoint } from "@/lib/pushEndpointServer";
 import {
   checkPushSubscriptionHealth, currentPushEndpoint, DEFAULT_PUSH_PREFERENCES,
-  fetchPushDiagnostics, isPushReady, savePushPreferences, subscribeToPush, unsubscribePush,
+  fetchPushDiagnostics, isPushReady, requestMessagePush, savePushPreferences, subscribeToPush, unsubscribePush,
 } from "@/lib/pushNotificationService";
 import { installLocalSession } from "@/tests/helpers/localSession";
 
@@ -22,8 +22,39 @@ const session: LocalSession = {
 let local: ReturnType<typeof installLocalSession>;
 beforeEach(() => { local = installLocalSession(session); });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+describe("immediate message notification", () => {
+  it.each(["offline", "gateway", "server error"])("tries only once more on %s", async reason => {
+    vi.useFakeTimers();
+    const send = vi.fn().mockRejectedValue(new Error("offline"));
+    if (reason !== "offline") send.mockResolvedValueOnce(Response.json({ ok: false }, {
+      status: reason === "gateway" ? 502 : 200,
+    }));
+    vi.stubGlobal("fetch", send);
+    requestMessagePush(session, "message");
+    await vi.advanceTimersByTimeAsync(999);
+    expect(send).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+    expect(send.mock.calls[1][1].keepalive).toBe(true);
+  });
+
+  it.each(["logout", "forbidden", "queued"])("does not retry after %s", async reason => {
+    vi.useFakeTimers();
+    const send = vi.fn().mockResolvedValue(Response.json({ ok: reason === "queued", failed: 1 }, {
+      status: reason === "forbidden" ? 403 : 200,
+    }));
+    vi.stubGlobal("fetch", send);
+    requestMessagePush(session, "message");
+    if (reason === "logout") local.setSession(null);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(send).toHaveBeenCalledOnce();
+  });
 });
 
 function androidPush(expirationTime: number | null = null) {

@@ -3,7 +3,7 @@
 import { registerAppWorker } from "@/lib/serviceWorkerRegistration";
 import type { LocalSession } from "@/lib/authLocal";
 import type { TranslationKey } from "@/lib/i18n";
-import { assertMessageContext, captureMessageCacheContext } from "@/lib/messageCacheLifecycle";
+import { assertMessageContext, captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
 
 export type PushPlatform = "ios" | "android" | "desktop" | "unknown";
 
@@ -224,7 +224,8 @@ export function requestMessagePush(
   session: LocalSession,
   messageId: string,
 ): void {
-  fetch("/api/push/send-message-notification", {
+  const context = captureMessageCacheContext(session);
+  const request = () => fetch("/api/push/send-message-notification", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -233,7 +234,23 @@ export function requestMessagePush(
       messageId,
     }),
     keepalive: true,
-  }).catch(() => undefined);
+  });
+
+  // The server claims each message once. A lost HTTP request can be retried
+  // safely, but individual provider failures belong to the server's queue.
+  const dispatch = async () => {
+    if (!isMessageContextCurrent(context)) return;
+    try {
+      const response = await request();
+      if (response.ok && (await response.json()).ok === true) return;
+      if (!response.ok && response.status < 500) return;
+    } catch {
+      // A network change may interrupt the POST before it reaches the server.
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    if (isMessageContextCurrent(context)) await request();
+  };
+  void dispatch().catch(() => undefined);
 }
 
 export interface PushDiagnostics {

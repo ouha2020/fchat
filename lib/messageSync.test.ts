@@ -185,3 +185,55 @@ describe("targeted message fetches preserve the recovery checkpoint", () => {
     expect(listMessagesDelta).toHaveBeenCalledWith(session, previousCursor, "baseline", 300);
   });
 });
+
+describe("first synchronized window", () => {
+  it("can paint a reconciled snapshot before a slow write finishes without releasing the lock", async () => {
+    const snapshot = [{ ...missing, deleted_at: missing.updated_at, content: null }];
+    vi.mocked(listMessages).mockResolvedValue([missing]);
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    vi.mocked(upsertMessagesAndSyncState).mockImplementation(async (_s, _rows, _patch, _context, _mode, ready) => {
+      ready?.(snapshot);
+      await gate;
+      throw Error("quota");
+    });
+    const onMessages = vi.fn();
+    let ready!: (rows: Message[]) => void;
+    const first = new Promise<Message[]>(resolve => { ready = resolve; });
+    const task = syncMessages(session, { forceFullRefresh: true, onFirstWindow: ready, onMessages });
+    expect(await first).toBe(snapshot);
+    const lock = `sync_lock:${session.family_id}:${session.member_id}`;
+    expect(window.localStorage.getItem(lock)).not.toBeNull();
+    expect(onMessages).not.toHaveBeenCalled();
+    finish();
+    const result = await task;
+    expect(result.messages).toBe(snapshot);
+    expect(result.messages[0].content).toBeNull();
+    expect(window.localStorage.getItem(lock)).toBeNull();
+  });
+
+  it("rechecks prior recalls if a write fails before the merged snapshot is available", async () => {
+    cached.set(missing.id, { ...missing, deleted_at: missing.updated_at, content: null });
+    vi.mocked(listMessages).mockResolvedValue([missing]);
+    vi.mocked(upsertMessagesAndSyncState).mockRejectedValueOnce(Error("quota"));
+    const onFirstWindow = vi.fn();
+    const result = await syncMessages(session, { forceFullRefresh: true, onFirstWindow });
+    expect(onFirstWindow).not.toHaveBeenCalled();
+    expect(result.messages).toHaveLength(1);
+    expect(result.messages[0]).toMatchObject({ id: missing.id, deleted_at: missing.updated_at, content: null });
+  });
+
+  it("discards an initial snapshot if the login expires during the write", async () => {
+    vi.mocked(listMessages).mockResolvedValue([missing]);
+    vi.mocked(upsertMessagesAndSyncState).mockImplementation(async (_s, rows, _patch, _context, _mode, ready) => {
+      invalidateMessageCacheContext(session);
+      ready?.(rows);
+      return rows;
+    });
+    const onFirstWindow = vi.fn();
+    expect(await syncMessages(session, { forceFullRefresh: true, onFirstWindow })).toEqual({
+      status: "cancelled", messages: [],
+    });
+    expect(onFirstWindow).not.toHaveBeenCalled();
+  });
+});

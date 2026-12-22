@@ -45,6 +45,7 @@ export function hasCompletedTabFullSync(
 
 interface SyncOptions {
   forceFullRefresh?: boolean;
+  onFirstWindow?: (messages: Message[]) => void;
   onMessages?: (messages: Message[]) => void;
 }
 
@@ -91,7 +92,7 @@ export async function syncMessages(
 
   try {
     if (options.forceFullRefresh) {
-      return await runFullRefresh(session, true, context, options.onMessages);
+      return await runFullRefresh(session, true, context, options.onMessages, options.onFirstWindow);
     }
     const state = await getSyncState(session, context).catch(() => null);
     assertMessageContext(context);
@@ -305,16 +306,18 @@ async function runFullRefresh(
   isHistoryPartial: boolean,
   context: MessageCacheContext,
   onMessages?: (messages: Message[]) => void,
+  onFirstWindow?: SyncOptions["onFirstWindow"],
 ): Promise<MessageSyncResult> {
   assertMessageContext(context);
   const rows = await listMessages(session, FULL_REFRESH_LIMIT);
-  return commitFullRefresh(session, rows, isHistoryPartial, context, pageCheckpoint(rows), onMessages);
+  return commitFullRefresh(session, rows, isHistoryPartial, context, pageCheckpoint(rows), onMessages, onFirstWindow);
 }
 
 async function commitFullRefresh(
   session: LocalSession, rows: Message[], isHistoryPartial: boolean, context: MessageCacheContext,
   checkpoint: ReturnType<typeof pageCheckpoint>,
   onMessages?: (messages: Message[]) => void,
+  onFirstWindow?: SyncOptions["onFirstWindow"],
 ): Promise<MessageSyncResult> {
   assertMessageContext(context);
   const messages = await persistSyncPage(session, rows, {
@@ -323,7 +326,7 @@ async function commitFullRefresh(
     lastFullRefreshAt: new Date().toISOString(),
     openCount: 0,
     isHistoryPartial,
-  }, context, []);
+  }, context, [], onFirstWindow);
   assertMessageContext(context);
   const key = tabFullSyncKey(session, context);
   completedTabFullSyncs.delete(key);
@@ -381,10 +384,24 @@ function releaseSyncLock(session: LocalSession, id: string): void {
 async function persistSyncPage(
   session: LocalSession, rows: Message[], patch: Parameters<typeof upsertMessagesAndSyncState>[2],
   context: MessageCacheContext, previous: Message[],
+  onFirstWindow?: SyncOptions["onFirstWindow"],
 ): Promise<Message[]> {
-  const cached = await upsertMessagesAndSyncState(session, rows, patch, context).catch(() => []);
+  let complete: Message[] | undefined;
+  const cached = await upsertMessagesAndSyncState(session, rows, patch, context, "recent", snapshot => {
+    if (!isMessageContextCurrent(context)) return;
+    complete = snapshot;
+    onFirstWindow?.(snapshot);
+  }).catch(async () => {
+    // A failed put does not imply that reads are unavailable. Another tab may
+    // already have persisted a recall newer than this response.
+    if (complete || !isMessageContextCurrent(context)) return [];
+    const latest = await loadCachedMessagesForSession(session, FULL_REFRESH_LIMIT, context).catch(() => []);
+    return previous.length ? mergeMessagesById(previous, latest) : latest;
+  });
   assertMessageContext(context);
-  return mergeMessagesById(cached.length ? cached : previous, rows);
+  // The first window already includes all normalized, visible incoming rows
+  // merged with any newer local recalls. Never undo that merge on write failure.
+  return complete ?? mergeMessagesById(cached.length ? cached : previous, rows);
 }
 
 function sleep(ms: number): Promise<void> {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { EntryPath } from "./documentMemberCheck";
 import { installLocalSession } from "@/tests/helpers/localSession";
 import { makeSession } from "@/tests/helpers/messages";
 
@@ -32,13 +33,13 @@ async function start() {
   return hook;
 }
 
-async function enter(path: "/" | "/chat" | "/schedule" = "/chat") {
+async function enter(path: EntryPath = "/chat") {
   const { captureMessageCacheContext } = await import("./messageCacheLifecycle");
   const { restoreEntryMember } = await import("./documentMemberCheck");
   return restoreEntryMember(path, session, captureMessageCacheContext(session));
 }
 
-it.each(["/", "/chat", "/schedule"] as const)("validates %s before mount only once and never reuses a previous visit", async path => {
+it.each(["/", "/chat", "/schedule", "/album", "/me", "/members", "/settings"] as const)("validates %s before mount only once and never reuses a previous visit", async path => {
   location.pathname = path;
   rpc.mockResolvedValueOnce({ data: [session] });
   await start();
@@ -54,7 +55,7 @@ it.each(["guest", "other page", "background", "offline", "invalid storage", "una
   "skips the early request for %s", async reason => {
     if (reason === "guest") local.setSession(null);
     if (reason === "offline") vi.stubGlobal("navigator", { onLine: false });
-    if (reason === "other page") location.pathname = "/members";
+    if (reason === "other page") location.pathname = "/login";
     if (reason === "background") Object.assign(document, { visibilityState: "hidden" });
     if (reason === "invalid storage") local.data.set("family-chat:session", "{}");
     if (reason === "unavailable storage") local.localStorage.getItem.mockImplementation(() => { throw Error("disabled"); });
@@ -109,5 +110,14 @@ it("preserves recoverable errors for the page and validates again on retry", asy
   await start();
   expect((await enter()).status).toBe("recoverable_error");
   expect((await enter()).status).toBe("valid");
+  expect(rpc).toHaveBeenCalledTimes(2);
+});
+
+it("does not consume an album check when navigating to the profile", async () => {
+  location.pathname = "/album";
+  rpc.mockResolvedValueOnce({ data: [session] });
+  await start();
+  location.pathname = "/me";
+  expect((await enter("/me")).status).toBe("expired");
   expect(rpc).toHaveBeenCalledTimes(2);
 });

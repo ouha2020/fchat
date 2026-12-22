@@ -3,7 +3,8 @@
 import { calendarLabel } from "@/lib/format";
 import { useLanguage } from "@/components/LanguageProvider";
 import type { FamilyMember } from "@/types/member";
-import type { ScheduleRecurrenceRule, ScheduleReminderOffset, ScheduleItemType, ScheduleVisibility } from "@/types/schedule";
+import type { JapanHoliday } from "@/lib/japanHolidays";
+import type { ScheduleItem, ScheduleRecurrenceRule, ScheduleReminderOffset, ScheduleItemType, ScheduleVisibility } from "@/types/schedule";
 
 export interface ScheduleFormState {
   title: string;
@@ -143,4 +144,93 @@ export function formatTime(value: string, language: string): string {
 
 export function formatDate(value: string | Date, language: string): string {
   return calendarLabel(value, language, "day");
+}
+
+export type ScheduleAssigneeFilter = "all" | string;
+
+export type ScheduleTypeFilter = "all" | ScheduleItemType;
+
+export type ScheduleVisibilityFilter = "all" | ScheduleVisibility;
+
+export function HolidayChip({
+  holiday,
+  compact = false,
+}: {
+  holiday: JapanHoliday;
+  compact?: boolean;
+}) {
+  return (
+    <span
+      className={`inline-flex max-w-full shrink-0 items-center rounded-full bg-rose-50 font-semibold text-rose-700 ring-1 ring-rose-100 ${
+        compact ? "px-2 py-0.5 text-[11px]" : "mt-1 px-2 py-0.5 text-[11px]"
+      }`}
+      title={holiday.name}
+    >
+      <span className="mr-1 rounded-full bg-rose-100 px-1 text-[10px] leading-4">
+        休
+      </span>
+      <span className="max-w-[7rem] truncate">{holiday.name}</span>
+    </span>
+  );
+}
+
+type ScheduleTone = "schedule" | "todo" | "reminder" | "private" | "done";
+
+interface ScheduleToneClasses {
+  accent: string;
+  badge: string;
+  cardRing: string;
+  monthChip: string;
+  time: string;
+}
+
+function scheduleItemTone(item: ScheduleItem): ScheduleTone {
+  if (item.status === "done") return "done";
+  if (item.visibility === "private") return "private";
+  return item.item_type;
+}
+
+export function scheduleToneClasses(item: ScheduleItem): ScheduleToneClasses {
+  switch (scheduleItemTone(item)) {
+    case "todo":
+      return {
+        accent: "bg-violet-500",
+        badge: "bg-violet-50 text-violet-700 ring-violet-100",
+        cardRing: "ring-slate-100 hover:ring-violet-100",
+        monthChip: "bg-violet-100 text-violet-900 ring-violet-200",
+        time: "text-violet-700",
+      };
+    case "reminder":
+      return {
+        accent: "bg-amber-400",
+        badge: "bg-amber-50 text-amber-700 ring-amber-100",
+        cardRing: "ring-slate-100 hover:ring-amber-100",
+        monthChip: "bg-amber-300 text-amber-950 ring-amber-200",
+        time: "text-amber-700",
+      };
+    case "private":
+      return {
+        accent: "bg-fuchsia-500",
+        badge: "bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-100",
+        cardRing: "ring-slate-100 hover:ring-fuchsia-100",
+        monthChip: "bg-fuchsia-100 text-fuchsia-900 ring-fuchsia-200",
+        time: "text-fuchsia-700",
+      };
+    case "done":
+      return {
+        accent: "bg-slate-300",
+        badge: "bg-slate-100 text-slate-500 ring-slate-200",
+        cardRing: "ring-slate-100",
+        monthChip: "bg-slate-200 text-slate-500 ring-slate-200 line-through",
+        time: "text-slate-500",
+      };
+    default:
+      return {
+        accent: "bg-brand-500",
+        badge: "bg-brand-50 text-brand-700 ring-brand-100",
+        cardRing: "ring-slate-100 hover:ring-brand-100",
+        monthChip: "bg-brand-100 text-brand-950 ring-brand-200",
+        time: "text-brand-700",
+      };
+  }
 }

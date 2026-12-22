@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Suspense, createContext, startTransition, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, createContext, startTransition, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import AppLoading from "@/components/AppLoading";
 import { ChatBubbleOvalLeftIcon } from "@heroicons/react/24/solid";
@@ -25,15 +25,7 @@ import { useLanguage } from "@/components/LanguageProvider";
 import { useDialog } from "@/components/Dialog";
 import { useToast } from "@/components/Toast";
 import { clearSession, loadSession, saveSession, type LocalSession } from "@/lib/authLocal";
-import {
-  cancelAssistantActionCard,
-  confirmAssistantActionCard,
-  createAssistantActionCard,
-  createAssistantActionCards,
-  deleteAssistantActionCard,
-  listAssistantActionCards,
-  updateAssistantActionCard,
-} from "@/lib/assistantActionService";
+import { listAssistantActionCards } from "@/lib/assistantCardRead";
 import type { ScheduleLookupIntent } from "@/lib/assistantIntentParser";
 import {
   CHAT_BACKGROUND_CHANGED,
@@ -62,14 +54,13 @@ import {
 } from "@/lib/memberProfileEvents";
 import { captureMessageCacheContext, isMessageContextCurrent, messageIdentityMatches,
   watchMessageContext, type MessageCacheContext } from "@/lib/messageCacheLifecycle";
-import { fileExtFromRef, triggerBlobDownload } from "@/lib/download";
 import { redactRecalledMessage } from "@/lib/messageNormalization";
 import {
   filterVisibleMessages,
   hasAssistantCardMessage,
   isMessageVisibleToSession,
 } from "@/lib/messageList";
-import { createChatTimeline } from "@/lib/chatTimeline";
+import { createChatTimeline, reuseChatRows } from "@/lib/chatTimeline";
 import type { MessageSyncResult } from "@/lib/messageSync";
 import { listMessagesDelta } from "@/lib/messageService";
 import {
@@ -101,8 +92,6 @@ import {
 import { requestMessagePush, watchMessagePush } from "@/lib/messagePushClient";
 import { isUuid, safeGoogleMapsUrl } from "@/lib/security";
 import type { RecordingResult } from "@/lib/recordingService";
-import { sendScheduleCollaborationNotification } from "@/lib/scheduleCollaborationClient";
-import { resolveScheduleCreationNotification } from "@/lib/scheduleCollaborationPolicy";
 import { useMemberRealtime } from "@/lib/useMemberRealtime";
 import { useIntentLink } from "@/components/ui/useIntentLink";
 import { isSupabaseConfigured } from "@/lib/supabaseConfig";
@@ -115,8 +104,6 @@ import type {
 import type { CreateKeeperRequestInput } from "@/types/keeper";
 import type { FamilyMember } from "@/types/member";
 import type { Message } from "@/types/message";
-import type { ScheduleItem } from "@/types/schedule";
-
 const ChatActionMenuItems = dynamic(() => import("@/components/ChatActionMenuItems"), { ssr: false });
 const ChatWallpaper = dynamic(() => import("@/components/ChatWallpaper"), { ssr: false });
 const ChatSearch = dynamic(() => import("@/components/ChatSearch"), { ssr: false });
@@ -469,85 +456,11 @@ function removeKeeperParamFromUrl(): void {
   window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
-function buildScheduleChangeCardInput(
-  item: ScheduleItem,
-  lookup: ScheduleLookupIntent,
-  language: string,
-  t: (key: string, vars?: Record<string, string | number>) => string,
-): CreateAssistantActionCardInput {
-  if (lookup.action === "cancel") {
-    return {
-      card_type: "schedule_cancel",
-      title: item.title,
-      summary: t("assistantScheduleCancelSummary", { title: item.title }),
-      payload: {
-        action: "cancel",
-        schedule_item_id: item.id,
-        original_text: lookup.originalText,
-        source: "rule-parser",
-        visibility: item.visibility,
-      },
-    };
-  }
-
-  const newStartsAt = lookup.newStartsAt ?? item.starts_at;
-  const newEndsAt = shiftEndTime(item.starts_at, item.ends_at, newStartsAt);
-  const newRemindAt = shiftReminderTime(item.starts_at, item.remind_at, newStartsAt);
-  return {
-    card_type: "schedule_update",
-    title: item.title,
-    summary: t("assistantScheduleUpdateSummary", {
-      from: formatAssistantDateTime(item.starts_at, language),
-      to: formatAssistantDateTime(newStartsAt, language),
-    }),
-    payload: {
-      action: "update",
-      schedule_item_id: item.id,
-      title: item.title,
-      note: item.note,
-      item_type: item.item_type,
-      visibility: item.visibility,
-      assignee_member_id: item.assignee_member_id,
-      starts_at: newStartsAt,
-      ends_at: newEndsAt,
-      remind_at: newRemindAt,
-      original_text: lookup.originalText,
-      source: "rule-parser",
-    },
-  };
-}
-
-function shiftEndTime(
-  oldStartsAt: string,
-  oldEndsAt: string | null,
-  newStartsAt: string,
-): string | null {
-  if (!oldEndsAt) return null;
-  const duration = new Date(oldEndsAt).getTime() - new Date(oldStartsAt).getTime();
-  if (!Number.isFinite(duration) || duration <= 0) return null;
-  return new Date(new Date(newStartsAt).getTime() + duration).toISOString();
-}
-
-function shiftReminderTime(
-  oldStartsAt: string,
-  oldRemindAt: string | null,
-  newStartsAt: string,
-): string | null {
-  if (!oldRemindAt) return null;
-  const offset = new Date(oldStartsAt).getTime() - new Date(oldRemindAt).getTime();
-  if (!Number.isFinite(offset) || offset < 0) return null;
-  return new Date(new Date(newStartsAt).getTime() - offset).toISOString();
-}
-
-function formatAssistantDateTime(value: string, language: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(language === "zh" ? "zh-CN" : language, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+async function loadAssistantActions(session: LocalSession) {
+  const context = captureMessageCacheContext(session);
+  const actions = await import("./assistantActions");
+  if (!isMessageContextCurrent(context)) throw new Error("message_operation_cancelled");
+  return actions;
 }
 
 function delay(ms: number): Promise<void> {
@@ -558,37 +471,6 @@ function assistantScheduleItemId(card: AssistantActionCard): string | null {
   if (card.result_schedule_item_id) return card.result_schedule_item_id;
   const payloadItemId = card.payload.schedule_item_id;
   return typeof payloadItemId === "string" && payloadItemId ? payloadItemId : null;
-}
-
-async function notifyAssistantScheduleConfirmed(
-  session: LocalSession,
-  card: AssistantActionCard,
-  scheduleItemId: string | null | undefined,
-): Promise<boolean> {
-  if (
-    card.card_type !== "reminder" &&
-    card.card_type !== "schedule" &&
-    card.card_type !== "todo"
-  ) {
-    return false;
-  }
-  if (!scheduleItemId) return false;
-  const assigneeMemberId =
-    typeof card.payload.assignee_member_id === "string" &&
-    card.payload.assignee_member_id
-      ? card.payload.assignee_member_id
-      : session.member_id;
-  const eventType = resolveScheduleCreationNotification({
-    creator_member_id: session.member_id,
-    assignee_member_id: assigneeMemberId,
-    visibility: card.payload.visibility === "private" ? "private" : "family",
-  });
-  if (!eventType) return true;
-  return sendScheduleCollaborationNotification(
-    session,
-    scheduleItemId,
-    eventType,
-  );
 }
 
 function AssistantReplyPendingBubble() {
@@ -706,7 +588,7 @@ interface ChatReadOptions {
 
 // Only passive reads may share a pending request. A mutation, Realtime
 // invalidation or manual retry always supersedes the earlier snapshot.
-function useChatRead<T>(load: (session: LocalSession) => Promise<T>, apply: (value: T) => void) {
+function useChatRead<T extends object>(load: (session: LocalSession) => Promise<T[]>, apply: Dispatch<SetStateAction<T[]>>) {
   const pending = useRef<{ context: MessageCacheContext; stillWanted?: () => boolean } | null>(null);
   useEffect(() => () => { pending.current = null; }, []);
   return useCallback(async (session: LocalSession, options: ChatReadOptions = {}) => {
@@ -726,7 +608,7 @@ function useChatRead<T>(load: (session: LocalSession) => Promise<T>, apply: (val
       const read = load(session);
       // Manual refresh already has one deadline for its entire result.
       const rows = await (options.mode ? withTimeout(read, CHAT_DATA_TIMEOUT_MS) : read);
-      if (wanted()) apply(rows);
+      if (wanted()) apply(current => reuseChatRows(current, rows));
     } catch (error) {
       if (wanted()) options.onFailure?.();
       throw error;
@@ -2029,7 +1911,11 @@ function ChatContent() {
         saveSession(fresh);
         setSession(fresh);
         cacheExhaustedRef.current = false;
-        noteMessageCacheOpen(fresh).catch(() => undefined);
+        // A full refresh resets openCount together with its checkpoint. Avoid
+        // a competing increment that can land after a redirect's full refresh.
+        if (!firstPage && hasCompletedTabFullSync(fresh, context)) {
+          void noteMessageCacheOpen(fresh).catch(() => undefined);
+        }
       } catch (err) {
         if (!cancelled && isMessageContextCurrent(context)) {
           setLoadError({ kind: "error", error: err });
@@ -2040,6 +1926,7 @@ function ChatContent() {
 
       let loadingInitialPage = true;
       let pagePublished = false;
+      let firstWindow: Message[] | undefined;
       const publishPage = (visible: Message[]) => {
         // Merge once in arrival order. Yield only on a large first mount.
         // Corrections to an existing snapshot (including recalls) stay urgent.
@@ -2060,7 +1947,7 @@ function ChatContent() {
         // Membership is confirmed. The cache can paint first, but a late
         // snapshot must not delay or overwrite a successful live page.
         const showCached = cachedPromise.then(cached => {
-          if (!active() || !isMessageContextCurrent(context) || !cached.length) return;
+          if (!active() || firstWindow || !isMessageContextCurrent(context) || !cached.length) return;
           const visible = filterVisibleMessages(cached, fresh);
           if (!visible.length) return;
           publishPage(visible);
@@ -2082,9 +1969,18 @@ function ChatContent() {
           try {
             const redirected = firstPage && await firstPage;
             if (cancelled || !isMessageContextCurrent(context)) throw new Error("message_operation_cancelled");
+            const forceFullRefresh = !hasCompletedTabFullSync(fresh, context);
             const sync = redirected ?? await syncMessages(fresh, {
-              forceFullRefresh: !hasCompletedTabFullSync(fresh, context),
+              forceFullRefresh,
+              onFirstWindow(rows) {
+                if (!active() || !rows.length || !isMessageContextCurrent(context)) return;
+                firstWindow = rows;
+                publishPage(rows);
+              },
             });
+            if (!redirected && forceFullRefresh && sync.status !== "synced" && isMessageContextCurrent(context)) {
+              void noteMessageCacheOpen(fresh).catch(() => undefined);
+            }
             if (!sync.messages.length) await showCached;
             return sync;
           } catch (error) {
@@ -2116,7 +2012,7 @@ function ChatContent() {
               return next;
             });
           }
-          publishPage(visible);
+          if (syncResult.messages !== firstWindow) publishPage(visible);
         }
         setLoadError(null);
       } catch (err) {
@@ -2959,7 +2855,9 @@ function ChatContent() {
     toast.info(t("chatDownloadPreparing"));
     const context = captureMessageCacheContext(session);
     try {
-      const { resolveMediaUrl } = await import("@/lib/mediaClient");
+      const [{ resolveMediaUrl }, { fileExtFromRef, triggerBlobDownload }] = await Promise.all([
+        import("@/lib/mediaClient"), import("@/lib/download"),
+      ]);
       if (!isMessageContextCurrent(context)) return;
       const url = await resolveMediaUrl(session, message.audio_url, {
         messageId: message.id,
@@ -3061,7 +2959,8 @@ function ChatContent() {
   ) {
     if (!session) return false;
     const context = captureMessageCacheContext(session);
-    const { searchScheduleItems } = await import("@/lib/scheduleService");
+    const [{ searchScheduleItems }, { buildScheduleChangeCardInput, createAssistantActionCard }] =
+      await Promise.all([import("@/lib/scheduleService"), loadAssistantActions(session)]);
     if (!isMessageContextCurrent(context)) return false;
     const matches = await searchScheduleItems(session, {
       rangeStart: new Date(lookup.rangeStart),
@@ -3144,6 +3043,7 @@ function ChatContent() {
     if (!session) return;
     setAssistantSubmittingCardId(card.id);
     try {
+      const { confirmAssistantActionCard, notifyAssistantScheduleConfirmed } = await loadAssistantActions(session);
       const result = await confirmAssistantActionCard(session, card.id);
       const scheduleNotificationHandled = notifyAssistantScheduleConfirmed(
         session,
@@ -3180,6 +3080,7 @@ function ChatContent() {
     if (!session) return;
     setAssistantSubmittingCardId(card.id);
     try {
+      const { cancelAssistantActionCard } = await loadAssistantActions(session);
       const result = await cancelAssistantActionCard(session, card.id);
       await refreshAssistantCards(session).catch(() => undefined);
       if (result.message_id) {
@@ -3208,6 +3109,7 @@ function ChatContent() {
     if (!ok) return;
     setAssistantSubmittingCardId(card.id);
     try {
+      const { deleteAssistantActionCard } = await loadAssistantActions(session);
       const result = await deleteAssistantActionCard(session, card.id);
       await refreshAssistantCards(session).catch(() => undefined);
       for (const messageId of [result.message_id, result.result_message_id]) {
@@ -3230,6 +3132,7 @@ function ChatContent() {
     if (!session) return false;
     setAssistantSubmittingCardId(card.id);
     try {
+      const { updateAssistantActionCard } = await loadAssistantActions(session);
       const result = await updateAssistantActionCard(
         session,
         card.id,
@@ -3325,6 +3228,7 @@ function ChatContent() {
     sourceMessageId: string | null,
   ) {
     if (!session) throw new Error("unauthorized");
+    const { createAssistantActionCards } = await loadAssistantActions(session);
     await createAssistantActionCards(
       session,
       drafts.map((draft) => ({
@@ -3807,7 +3711,7 @@ function ChatContent() {
   }, [messages, historyBreaks]);
   const highlight = useRowSelection(highlightedMessageId);
   const submitting = useRowSelection(assistantSubmittingCardId);
-  const renderMessageRow = useCallback((rows: Message[], index: number, fullFrom: number) => {
+  const renderMessageRow = useCallback((rows: Message[], index: number, fullFrom: number, today: number) => {
     if (!session) return null;
     const m = rows[index];
     // Once paging begins the reader may be far from the most recent rows.
@@ -3821,6 +3725,8 @@ function ChatContent() {
         key={m.id}
         compactMode={index < fullFrom ? "defer" : recentMode}
         messageNodes={messageRefs}
+        scrollRoot={scrollRef}
+        today={today}
         actions={rowActions}
         canOpenActions={canOpenActions}
         previous={previous && !historyBreaks.has(previous.id) ? previous : undefined}

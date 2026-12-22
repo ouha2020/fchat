@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
 import { HomeIcon } from "@/components/ui/FamilyIcons";
@@ -22,10 +21,13 @@ export default function Xiaoya({ className, pose = "rest", enter = false, loadin
       data-pose={pose} data-enter={enter && ready} data-loading={enter && !ready && !failed}>
       {failed ? <HomeIcon className="h-full w-full" /> : (
         <span className={styles.actor}>
-          <Image src="/xiaoya-poses.webp" alt="" width={864} height={288} unoptimized
-            loading={enter ? "eager" : loading}
-            draggable={false} className={styles.strip} onError={() => setFailed(true)}
-            onLoad={enter ? () => setReady(true) : undefined} />
+          {/* The pose strip must keep its intrinsic three-frame aspect ratio. */}
+          <picture className="contents">
+            <img src="/xiaoya-poses.webp" alt="" width={864} height={288} decoding="async"
+              loading={enter ? "eager" : loading}
+              draggable={false} className={styles.strip} onError={() => setFailed(true)}
+              onLoad={enter ? () => setReady(true) : undefined} />
+          </picture>
         </span>
       )}
     </span>

@@ -1,12 +1,12 @@
 import { translate, type Language } from "@/lib/i18n";
 
-export function formatTime(iso: string | Date, language: Language = "zh"): string {
+export function localDayNumber(date: Date): number {
+  return date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate();
+}
+
+export function formatTime(iso: string | Date, language: Language = "zh", today = localDayNumber(new Date())): string {
   const date = typeof iso === "string" ? new Date(iso) : iso;
-  const now = new Date();
-  const sameDay =
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
+  const sameDay = localDayNumber(date) === today;
 
   const hh = date.getHours().toString().padStart(2, "0");
   const mm = date.getMinutes().toString().padStart(2, "0");

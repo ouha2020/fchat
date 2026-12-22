@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
-import { useCachedImage } from "@/lib/imageCache";
+import { trackLoadedImage, useCachedImage } from "@/lib/imageCache";
 import type { BubbleProps } from "./ChatMessage";
 
 // One progress indicator for both directions: a determinate ring with a
@@ -199,6 +199,7 @@ function ImageContent({
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={imageUrl}
+          onLoad={trackLoadedImage}
           decoding="async" sizes="(min-width: 640px) 28rem, 76vw"
           onError={() => setBrokenImage(imageUrl)}
           alt={t("messageImageAlt")}

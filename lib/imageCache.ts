@@ -23,6 +23,9 @@ export { mediaCacheKey } from "@/lib/mediaCacheStore";
 const MAX_READY_OBJECT_URLS = 32;
 // Bound retained, encoded blobs. In-use images stay pinned until released.
 const MAX_READY_BYTES = 16 * 1024 * 1024;
+// A highly compressed photo can decode to tens of MiB. Use the intrinsic
+// pixels of already loaded images as a second LRU weight. Never force decode.
+const MAX_READY_PIXEL_BYTES = 32 * 1024 * 1024;
 
 // Cache writes are already serialized and recheck the original generation.
 // Allow a small number to finish after paint, then apply backpressure to
@@ -48,17 +51,20 @@ interface ReadyObjectUrlEntry {
   session: LocalSession;
   url: string;
   bytes: number;
+  pixelBytes: number;
   activeRefs: number;
 }
 
 const readyObjectUrls = new Map<string, ReadyObjectUrlEntry>();
 let readyBytes = 0;
+let readyPixelBytes = 0;
 let ownerClearUnsubscribed = true;
 
 function dropReadyImage(key: string, entry: ReadyObjectUrlEntry) {
   if (readyObjectUrls.get(key) !== entry) return;
   readyObjectUrls.delete(key);
   readyBytes -= entry.bytes;
+  readyPixelBytes -= entry.pixelBytes;
   URL.revokeObjectURL(entry.url);
 }
 
@@ -80,8 +86,25 @@ function ensureOwnerClearListener(): void {
 
 function evictOverflowObjectUrls(): void {
   for (const [key, entry] of readyObjectUrls) {
-    if (readyObjectUrls.size <= MAX_READY_OBJECT_URLS && readyBytes <= MAX_READY_BYTES) break;
+    if (readyObjectUrls.size <= MAX_READY_OBJECT_URLS && readyBytes <= MAX_READY_BYTES &&
+        readyPixelBytes <= MAX_READY_PIXEL_BYTES) break;
     if (entry.activeRefs <= 0) dropReadyImage(key, entry);
+  }
+}
+
+// Only account for object URLs owned by this cache. A late image event
+// from a retired login cannot match an object URL created for a new one.
+export function trackLoadedImage({ currentTarget: image }: { currentTarget: HTMLImageElement }) {
+  const url = image.currentSrc || image.src;
+  if (!url.startsWith("blob:")) return;
+  for (const entry of readyObjectUrls.values()) {
+    if (entry.url !== url) continue;
+    const bytes = image.naturalWidth * image.naturalHeight * 4;
+    if (bytes <= entry.pixelBytes) return;
+    readyPixelBytes += bytes - entry.pixelBytes;
+    entry.pixelBytes = bytes;
+    evictOverflowObjectUrls();
+    return;
   }
 }
 
@@ -106,7 +129,7 @@ function getReadyObjectUrl(
 // signed URLs that rotate every few minutes. Without a persistent copy the
 // browser re-downloads the full image on every rotation, every navigation,
 // and every app restart — wasteful, and a broken image whenever the network
-// blips. We keep the decoded bytes in the Cache API keyed by the *stable*
+// blips. We keep the encoded bytes in the Cache API keyed by the *stable*
 // storage ref (not the rotating signed URL), so a downloaded image is served
 // locally until it is evicted or the member signs out.
 
@@ -319,6 +342,7 @@ export function useCachedImage(
               session,
               url: created,
               bytes: source.size,
+              pixelBytes: 0,
               activeRefs: 0,
             };
             readyObjectUrls.set(cacheKey, entry);

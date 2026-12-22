@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { useLanguage } from "./LanguageProvider";
+import { useEntryLanguage } from "./EntryLanguageProvider";
 import { cx } from "./ui/classNames";
 
 type ToastType = "success" | "error" | "info";
@@ -108,7 +108,7 @@ function ToastBar({
   item: ToastItem;
   onDismiss: () => void;
 }) {
-  const { t } = useLanguage();
+  const { t } = useEntryLanguage();
   return (
     <button
       type="button"

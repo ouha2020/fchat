@@ -2,7 +2,7 @@
 
 import { memo, PureComponent, useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore, type MutableRefObject, type ReactElement } from "react";
 import type { Message } from "@/types/message";
-import { calendarLabel, formatTime } from "@/lib/format";
+import { calendarLabel, formatTime, localDayNumber } from "@/lib/format";
 import { hasLinkCandidate } from "@/lib/linkify";
 import { firstExpandedRow } from "@/lib/chatTimeline";
 import ChatMessage, { type ChatMessageProps } from "@/components/ChatMessage";
@@ -58,6 +58,8 @@ function CardMessage({ submitting, ...props }: ChatMessageProps & {
 }
 
 type Props = Omit<ChatMessageProps, keyof ChatMessageActions | "mediaActive" | "highlighted" | "assistantCardSubmitting"> & {
+  today: number;
+  scrollRoot: MutableRefObject<HTMLDivElement | null>;
   highlight: Selection;
   submitting: Selection;
   actions: ChatMessageActions;
@@ -84,7 +86,7 @@ export function useChatMessageActions(actionsRef: MutableRefObject<ChatMessageAc
 }
 
 const ChatMessageRow = memo(function ChatMessageRow({
-  actions, messageNodes, canOpenActions, previous, compactMode, highlight, submitting, ...props
+  actions, messageNodes, scrollRoot, today, canOpenActions, previous, compactMode, highlight, submitting, ...props
 }: Props) {
   const { language, t } = useLanguage();
   const { message } = props;
@@ -112,8 +114,8 @@ const ChatMessageRow = memo(function ChatMessageRow({
       <>
         {sender ? <a className="sr-only"
           href={`/album?member=${encodeURIComponent(sender.id)}`}
-          aria-label={`${t("albumOpenAria")} · ${sender.nickname} · ${formatTime(date, language)}`} />
-          : <span className="sr-only">{t("commonUnknownMember")} · {formatTime(date, language)}</span>}
+          aria-label={`${t("albumOpenAria")} · ${sender.nickname} · ${formatTime(date, language, today)}`} />
+          : <span className="sr-only">{t("commonUnknownMember")} · {formatTime(date, language, today)}</span>}
         {message.content}
       </>
     ) : null;
@@ -129,6 +131,7 @@ const ChatMessageRow = memo(function ChatMessageRow({
       )}
       <ChatMessageViewport
         registerNode={registerNode}
+        scrollRoot={scrollRoot}
         messageId={id}
         compactContent={compactContent}
         continuation={message.deleted_at || message.message_type === "system" ? undefined : continuation}
@@ -155,7 +158,7 @@ type ThreadProps = {
   messages: Message[];
   recentRows: number;
   unchangedPrefix: (before: Message[], after: Message[]) => number;
-  renderRow: (messages: Message[], index: number, fullFrom: number) => ReactElement | ReactElement[] | null;
+  renderRow: (messages: Message[], index: number, fullFrom: number, today: number) => ReactElement | ReactElement[] | null;
 };
 
 type ThreadState = {
@@ -186,6 +189,7 @@ export class ChatThreadRows extends PureComponent<ThreadProps, ThreadState> {
     }
     const next = start ? elements.slice(0, start) : [];
     const fullFrom = firstExpandedRow(messages, recentRows);
+    const today = localDayNumber(new Date());
     for (let index = start; index < messages.length; index++) {
       // Paging older history shifts the entire suffix. Its day labels and
       // grouping depend on both the row and its immediate predecessor.
@@ -195,7 +199,7 @@ export class ChatThreadRows extends PureComponent<ThreadProps, ThreadState> {
         next.push(elements[old]);
         continue;
       }
-      const row = renderRow(messages, index, fullFrom);
+      const row = renderRow(messages, index, fullFrom, today);
       if (Array.isArray(row)) next.push(...row);
       else if (row) next.push(row);
     }

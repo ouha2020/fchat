@@ -295,16 +295,19 @@ test("legacy cache rows are filtered on read and cleaned on the next authorized 
     });
     const summary = (rows: typeof row[]) => rows.map(({ id, content, audio_url }) => ({ id, content, audio_url }));
     const before = { rows: summary(await cache.loadCachedMessages(session)), state: await cache.getSyncState(session) };
-    await cache.upsertMessagesAndSyncState(session, [row], { lastSyncedSeq: 1 });
+    const previews: ReturnType<typeof summary>[] = [];
+    await cache.upsertMessagesAndSyncState(session, [row], { lastSyncedSeq: 1 },
+      cache.captureMessageCacheContext(session), "recent", rows => previews.push(summary(rows)));
     const raw = await new Promise<typeof row[]>((resolve) => {
       const request = db.transaction("messages").objectStore("messages").getAll();
       request.onsuccess = () => resolve(request.result);
     }); db.close();
-    return { before, ids: (await cache.loadCachedMessages(session)).map((message) => message.id),
+    return { before, previews, ids: (await cache.loadCachedMessages(session)).map((message) => message.id),
       stored: summary(raw), seq: (await cache.getSyncState(session))?.lastSyncedSeq };
   }, { session, row: makeMessage({ id: "authorized", family_id: session.family_id }) });
   const redacted = { id: "recalled", content: null, audio_url: null };
   expect(result).toEqual({ before: { rows: [redacted], state: null }, ids: ["authorized", "recalled"],
+    previews: [[{ id: "authorized", content: "hi", audio_url: null }, redacted]],
     stored: [{ id: "authorized", content: "hi", audio_url: null }, redacted], seq: 1 });
 });
 
@@ -384,3 +387,25 @@ for (const existingIndex of [true, false]) {
     });
   });
 }
+
+test("a stale first page in another tab cannot preview a recalled message", async ({ page, context }) => {
+  const other = await context.newPage();
+  await other.goto("/fixture-cache.html");
+  await other.addScriptTag({ content: cacheBundle });
+  const row = makeMessage({ id: "two-tabs", family_id: session.family_id });
+  await page.evaluate(async ({ session, row }) => {
+    await window.__messageCacheTest.upsertMessagesAndSyncState(session,
+      [{ ...row, deleted_at: row.created_at, content: null }], { lastSyncedSeq: 8 });
+  }, { session, row });
+  const result = await other.evaluate(async ({ session, row }) => {
+    const cache = window.__messageCacheTest;
+    const snapshots: boolean[] = [];
+    const rows = await cache.upsertMessagesAndSyncState(session, [row], { lastSyncedSeq: 7 },
+      cache.captureMessageCacheContext(session), "recent",
+      first => snapshots.push(first.every(item => !!item.deleted_at && item.content === null)));
+    return { snapshots, recalled: !!rows[0].deleted_at, body: rows[0].content,
+      seq: (await cache.getSyncState(session))?.lastSyncedSeq };
+  }, { session, row });
+  expect(result).toEqual({ snapshots: [], recalled: true, body: null, seq: 8 });
+  await other.close();
+});

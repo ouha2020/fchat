@@ -24,10 +24,8 @@ import {
 import { clearSession, loadSession, saveSession, updateSession, type LocalSession } from "@/lib/authLocal";
 import { getChatBackground, resetChatBackground } from "@/lib/chatBackground";
 import { humanizeError } from "@/lib/errors";
-import {
-  fetchFamilySettings,
-  validateMember,
-} from "@/lib/familyService";
+import { fetchFamilySettings } from "@/lib/familyService";
+import { validateMemberPage } from "@/lib/documentMemberCheck";
 import LanguagePicker from "@/components/ui/LanguagePicker";
 import { assertMessageContext, captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
 import {
@@ -170,10 +168,7 @@ export default function SettingsPage() {
 
     async function run() {
       try {
-        const fresh = await validateMember(
-          localSession.member_id,
-          localSession.member_token,
-        );
+        const fresh = await validateMemberPage("/settings", localSession, context);
         if (!isCurrent()) return;
         if (!fresh) {
           clearSession();

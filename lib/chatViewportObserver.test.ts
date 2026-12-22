@@ -125,3 +125,12 @@ describe("chat viewport observer lifecycle", () => {
     expect(handlers.height).not.toHaveBeenCalled();
   });
 });
+
+it("uses the thread root without a per-row ancestor lookup", () => {
+  const root = {} as Element;
+  const element = row(root);
+  const closest = vi.spyOn(element, "closest");
+  cleanups.push(observeChatMessage(element, { visibility: vi.fn() }, root));
+  expect(closest).not.toHaveBeenCalled();
+  expect(intersections).toHaveLength(1);
+});

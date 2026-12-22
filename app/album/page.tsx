@@ -18,8 +18,8 @@ import { useToast } from "@/components/Toast";
 import { listAlbumItems, removeAlbumItem } from "@/lib/albumService";
 import { clearSession, loadSession, saveSession, type LocalSession } from "@/lib/authLocal";
 import { humanizeError } from "@/lib/errors";
-import { validateMember } from "@/lib/familyService";
-import { useCachedImage } from "@/lib/imageCache";
+import { validateMemberPage } from "@/lib/documentMemberCheck";
+import { trackLoadedImage, useCachedImage } from "@/lib/imageCache";
 import { listMembers } from "@/lib/memberService";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
 import { isSupabaseConfigured } from "@/lib/supabaseClient";
@@ -174,10 +174,7 @@ function AlbumContent() {
     const isCurrent = () => !cancelled && isMessageContextCurrent(context);
     async function run(localSession: LocalSession) {
       try {
-        const fresh = await validateMember(
-          localSession.member_id,
-          localSession.member_token,
-        );
+        const fresh = await validateMemberPage("/album", localSession, context);
         if (!isCurrent()) return;
         if (!fresh) {
           clearSession();
@@ -764,7 +761,7 @@ const CalendarDayPhotoCell = memo(function CalendarDayPhotoCell({
             <img
               src={media.url ?? undefined}
               loading="lazy"
-              decoding="async" sizes="(min-width: 640px) 7rem, 14vw"
+              decoding="async" onLoad={trackLoadedImage} sizes="(min-width: 640px) 7rem, 14vw"
               onError={() => setBroken(true)}
               alt=""
               draggable={false}
@@ -827,7 +824,7 @@ const AlbumThumb = memo(function AlbumThumb({
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={media.url}
-          sizes="(min-width: 640px) 11rem, 33vw" loading="lazy" decoding="async" onError={() => setBroken(true)}
+          sizes="(min-width: 640px) 11rem, 33vw" loading="lazy" decoding="async" onLoad={trackLoadedImage} onError={() => setBroken(true)}
           alt=""
           className="h-full w-full object-cover transition group-hover:brightness-95"
           draggable={false}
@@ -1038,7 +1035,7 @@ function AlbumPhoto({ session, item, closeLabel, onClose, retry }: {
       className="flex h-full w-full items-center justify-center p-4">
       {media.url ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={media.url} alt="" decoding="async" sizes="100vw" onError={() => setBroken(true)} draggable={false}
+        <img src={media.url} alt="" decoding="async" onLoad={trackLoadedImage} sizes="100vw" onError={() => setBroken(true)} draggable={false}
           className="max-h-full max-w-full object-contain" />
       ) : <span className="text-sm text-white/90" role="status">{t("commonLoading")}</span>}
     </button>

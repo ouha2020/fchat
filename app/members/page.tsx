@@ -23,7 +23,7 @@ import RoleBadge from "@/components/RoleBadge";
 import { getAccountSession, removeMemberWithAccount } from "@/lib/accountClient";
 import { clearSession, loadSession, saveSession, type LocalSession } from "@/lib/authLocal";
 import { humanizeError } from "@/lib/errors";
-import { validateMember } from "@/lib/familyService";
+import { validateMemberPage } from "@/lib/documentMemberCheck";
 import { formatRelative } from "@/lib/format";
 import { listMembers } from "@/lib/memberService";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
@@ -83,10 +83,7 @@ function MembersContent() {
 
     async function run() {
       try {
-        const fresh = await validateMember(
-          localSession.member_id,
-          localSession.member_token,
-        );
+        const fresh = await validateMemberPage("/members", localSession, context);
         if (!isCurrent()) return;
         if (!fresh) {
           clearSession();

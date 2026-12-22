@@ -7,7 +7,7 @@ import LanguagePicker from "@/components/ui/LanguagePicker";
 import { useIntentLink } from "@/components/ui/useIntentLink";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { useLanguage } from "@/components/LanguageProvider";
+import { useEntryLanguage } from "@/components/EntryLanguageProvider";
 import EnvWarning from "@/components/EnvWarning";
 import { useToast } from "@/components/Toast";
 import { clearSession, loadSession, saveSession } from "@/lib/authLocal";
@@ -26,7 +26,7 @@ export default function WelcomePage({ artwork, createIcon, joinIcon }: {
   createIcon: ReactNode;
   joinIcon: ReactNode;
 }) {
-  const { t } = useLanguage();
+  const { t } = useEntryLanguage();
   const router = useRouter();
   const toast = useToast();
   const active = useRef(false);

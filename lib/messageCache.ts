@@ -161,6 +161,7 @@ export async function upsertMessagesAndSyncState(
   patch?: SyncStatePatch,
   context = captureMessageCacheContext(session),
   result: "recent" | "written" = "recent",
+  onFirstWindow?: (rows: Message[]) => void,
 ): Promise<Message[]> {
   assertMessageContext(context, session);
   if (!context.version) return [];
@@ -214,6 +215,9 @@ export async function upsertMessagesAndSyncState(
           // A fresh database already has the entire first window in hand.
           if (result === "recent" && history.size <= MIN_RETAINED_MESSAGES) {
             firstWindow = [...history.values()].sort(compareCreatedAtAsc);
+            // Only this path has resolved every revision in the owner's history.
+            // Consumers may paint the snapshot while the transaction commits.
+            if (onFirstWindow && guardTransaction(tx, context)) onFirstWindow(firstWindow);
           }
         });
         return;

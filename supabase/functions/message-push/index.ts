@@ -1,7 +1,12 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 
-import { WEB_PUSH_DELIVERY_OPTIONS } from "../_shared/delivery-options.ts";
+import {
+  messageRecoveryWindow,
+  nextMessageRetryAt,
+  messageDeliveryOptions,
+  type MessageDeliveryOptions,
+} from "../_shared/delivery-options.ts";
 import {
   getServiceClient,
   isPresent,
@@ -20,7 +25,6 @@ import {
 } from "../_shared/web-push.ts";
 
 const ACTIVE_THRESHOLD_MS = 60_000;
-const FLUSH_PENDING_AFTER_MS = 30_000;
 const MAX_BATCH_SIZE = 100;
 const MAX_RETRY_COUNT = 3;
 
@@ -44,6 +48,7 @@ interface MessageRow {
   recipient_member_id: string | null;
   message_type: MessageType;
   deleted_at: string | null;
+  created_at: string;
 }
 
 interface MemberRow {
@@ -134,7 +139,9 @@ Deno.serve(async (request) => {
         ? await retryFailedPushNotifications(sb)
         : await flushPendingPushNotifications(sb);
 
-    return jsonResponse(result);
+    const response = jsonResponse(result);
+    response.headers.set("x-hometree-task", "message-push-" + mode);
+    return response;
   } catch (error) {
     console.warn(
       "[message-push]",
@@ -153,15 +160,21 @@ Deno.serve(async (request) => {
 async function flushPendingPushNotifications(
   sb: SupabaseClient,
 ): Promise<PushBatchStats> {
-  const olderThan = new Date(Date.now() - FLUSH_PENDING_AFTER_MS).toISOString();
+  const { after, pendingBefore } = messageRecoveryWindow();
   const { data, error } = await sb
     .from("message_recipients")
     .select(
-      "family_id, message_id, member_id, delivery_state, delivered_at, read_at, notified_at, created_at",
+      "family_id, message_id, member_id, delivery_state, delivered_at, read_at, notified_at, created_at, messages!inner(created_at)",
     )
     .eq("delivery_state", "pending")
     .is("notified_at", null)
-    .lt("created_at", olderThan)
+    .is("read_at", null)
+    .is("delivered_at", null)
+    // Apply both bounds before LIMIT so backfilled recipients cannot starve new ones.
+    .gt("created_at", after)
+    .lt("created_at", pendingBefore)
+    .gt("messages.created_at", after)
+    .lt("messages.created_at", pendingBefore)
     .order("created_at", { ascending: true })
     .limit(MAX_BATCH_SIZE);
   if (error) throw error;
@@ -173,17 +186,21 @@ async function flushPendingPushNotifications(
 async function retryFailedPushNotifications(
   sb: SupabaseClient,
 ): Promise<PushBatchStats> {
-  const now = new Date().toISOString();
+  const { after, now } = messageRecoveryWindow();
   const { data: logs, error } = await sb
     .from("push_delivery_logs")
     .select(
-      "id, family_id, message_id, subscription_id, member_id, endpoint, status, attempt_source, skip_reason, retry_count, error_status, error_message, next_retry_at, last_attempt_at, created_at",
+      "id, family_id, message_id, subscription_id, member_id, endpoint, status, attempt_source, skip_reason, retry_count, error_status, error_message, next_retry_at, last_attempt_at, created_at, messages!inner(created_at)",
     )
     .eq("status", "failed")
     // ON DELETE SET NULL must not leave orphan rows at the front of every batch.
     .not("message_id", "is", null)
     .not("member_id", "is", null)
     .not("subscription_id", "is", null)
+    .gt("created_at", after)
+    .lte("created_at", now)
+    .gt("messages.created_at", after)
+    .lte("messages.created_at", now)
     .lte("next_retry_at", now)
     .lt("retry_count", MAX_RETRY_COUNT)
     .order("next_retry_at", { ascending: true })
@@ -229,6 +246,11 @@ async function retryFailedPushNotifications(
 
   for (const log of rows) {
     const message = log.message_id ? messages.get(log.message_id) ?? null : null;
+    const options = message && messageDeliveryOptions(message.created_at);
+    if (!message || log.family_id !== message.family_id || !options) {
+      skipped += 1;
+      continue;
+    }
     const recipient =
       log.message_id && log.member_id
         ? recipients.get(recipientKey(log.message_id, log.member_id)) ?? null
@@ -254,10 +276,10 @@ async function retryFailedPushNotifications(
       skipped += 1;
       // A quiet foreground is not a failed provider attempt. Recheck only
       // while the original alert is still timely, without spending a retry.
-      if (skipReason === "active_on_chat" &&
-          Date.now() - Date.parse(log.created_at) < WEB_PUSH_DELIVERY_OPTIONS.TTL * 1000) {
+      const recheckAt = nextMessageRetryAt(message.created_at, ACTIVE_THRESHOLD_MS);
+      if (skipReason === "active_on_chat" && recheckAt) {
         const { error } = await sb.from("push_delivery_logs")
-          .update({ next_retry_at: new Date(Date.now() + ACTIVE_THRESHOLD_MS).toISOString() })
+          .update({ next_retry_at: recheckAt })
           .eq("id", log.id)
           .eq("status", "failed");
         if (error) throw error;
@@ -277,7 +299,8 @@ async function retryFailedPushNotifications(
     }
 
     const result = await sendOnePush({
-      message: message!,
+      message,
+      options,
       sender: sender!,
       sub: sub!,
     });
@@ -314,7 +337,7 @@ async function retryFailedPushNotifications(
         nextRetryAt:
           nextRetryCount >= MAX_RETRY_COUNT
             ? null
-            : new Date(Date.now() + retryDelayMs(nextRetryCount)).toISOString(),
+            : nextMessageRetryAt(message.created_at, retryDelayMs(nextRetryCount)),
         errorStatus: result.errorStatus,
         errorMessage: result.errorMessage,
       });
@@ -404,7 +427,7 @@ function recipientSkipReason({
   if (message.deleted_at) return "message_deleted";
   if (message.message_type === "system") return "system_message";
   if (message.sender_member_id === recipient.member_id) return "sender_self";
-  if (recipient.delivery_state !== "pending" || recipient.read_at) {
+  if (recipient.delivery_state !== "pending" || recipient.delivered_at || recipient.read_at) {
     return recipient.read_at ? "message_read" : "message_delivered";
   }
   if (!recipientMember || recipientMember.status !== "active") {
@@ -540,10 +563,16 @@ async function sendCandidatePlan(
       continue;
     }
 
+    const options = messageDeliveryOptions(candidate.message.created_at);
+    if (!options) {
+      skipped += sendable.length;
+      continue;
+    }
     const results = await Promise.all(
       sendable.map((sub) =>
         sendOnePush({
           message: candidate.message,
+          options,
           sender: candidate.sender,
           sub,
         }),
@@ -669,10 +698,12 @@ function subscriptionSkipReason(
 
 async function sendOnePush({
   message,
+  options,
   sender,
   sub,
 }: {
   message: MessageRow;
+  options: MessageDeliveryOptions;
   sender: MemberRow;
   sub: PushSubscriptionRow;
 }): Promise<{
@@ -697,7 +728,7 @@ async function sendOnePush({
     await getWebPush().sendNotification(
       toWebPushSubscription(sub),
       payload,
-      WEB_PUSH_DELIVERY_OPTIONS,
+      options,
     );
     return { status: "sent" };
   } catch (error) {
@@ -833,7 +864,7 @@ async function insertDeliveryLogs(
       last_attempt_at: createdAt,
       next_retry_at:
         status === "failed"
-          ? new Date(Date.now() + retryDelayMs(0)).toISOString()
+          ? nextMessageRetryAt(message.created_at, retryDelayMs(0))
           : null,
       created_at: createdAt,
     })),
@@ -879,7 +910,7 @@ async function fetchMessages(
   if (messageIds.length === 0) return new Map();
   const { data, error } = await sb
     .from("messages")
-    .select("id, family_id, sender_member_id, recipient_member_id, message_type, deleted_at")
+    .select("id, family_id, sender_member_id, recipient_member_id, message_type, deleted_at, created_at")
     .in("id", messageIds);
   if (error) throw error;
   return new Map(((data ?? []) as MessageRow[]).map((message) => [message.id, message]));

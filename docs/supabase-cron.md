@@ -2,7 +2,7 @@
 
 本文记录 HomeTree / FamilyChat 的计划任务迁移方案。目标是让定时任务在 Supabase 侧执行，不再通过 Vercel Cron 调用 Next.js API Route，从而避免触发 Vercel Cron 相关计费。
 
-## 当前生产状态
+## 历史部署记录
 
 截至 2026-07-11，生产项目已完成日程提醒链路配置：
 
@@ -13,7 +13,7 @@
 - 发送任务通过数据库原子领取，重叠执行不会并行发送同一条提醒。
 - 开始前提醒、延期提醒与逾期提醒都有过期保护，不补发长期历史提醒。
 
-修改 Edge Function、Vault 或 Cron 后，必须重新执行本文的 Cron、HTTP 响应和积压检查，不能只以部署成功作为完成依据。
+上面仅记录当时的部署。当前配置以项目内的任务和实际 HTTP 响应为准。修改 Edge Function、Vault 或 Cron 后，必须重新执行本文的 Cron、HTTP 响应和积压检查，不能只以部署成功作为完成依据。
 
 ## 任务边界
 
@@ -36,6 +36,14 @@
 两个函数都会使用 `SUPABASE_SERVICE_ROLE_KEY` 访问数据库，并使用 VAPID 私钥发送 Web Push。VAPID 私钥只允许配置在服务端环境或 Supabase Function Secret 中。
 
 迁移期间，Next.js API Route 与 Supabase Edge Function 会各自保留一份发送逻辑。后续如果 Edge Function 线上验证稳定，可以删除或降级 Next.js 的手动兜底入口，避免两套逻辑长期漂移。
+
+## 消息补发的时间和投递限制
+
+- 即时通知仍由网站发送。设备从休眠中恢复后，已过期的即时请求会在标记消息前跳过。补发仅处理创建超过 30 秒、未送达、未读、未处理的收件记录。消息与收件记录均须在最近一小时内。每批最多 100 条，先过滤再取数。
+- 失败重试同时检查消息和投递日志的创建时间。每次按原始消息时间计算剩余有效期，过期后不再发出请求。新建日志或回填收件人不会续期。推送服务的 TTL 最多为剩余秒数，不会因重试重新获得一小时。
+- 静默、已读、撤回、成员状态、设备订阅和消息类型的限制仍然有效。保留历史记录，不回填 `notified_at`，不清除失败日志。
+- 上线顺序为先部署带有时间限制的函数，复核 JWT 和版本，再设置专用密钥、启用任务。切勿把密钥写进仓库、定时任务命令、日志或聊天。仅使用 Vault 引用，消息密钥与日程密钥独立。
+- 四条任务的 HTTP 等待上限为 15 秒。调用超时不代表服务端没有发送，排查时先看投递日志，避免手动重复触发。
 
 ## Function Secrets
 
@@ -78,7 +86,7 @@ select vault.create_secret('<same-value-as-PUSH_FLUSH_SECRET>', 'push_flush_secr
 
 ## Cron SQL
 
-确保项目启用 `pg_cron` 与 `pg_net`。Supabase 官方文档推荐用 `pg_cron + pg_net` 调用 Edge Functions，并用 Vault 存储调用密钥。
+以下示例用于新配置。已有同名或自定义任务时先核对，避免重复运行。只修改超时时，保留原有调度、请求地址和鉴权头，用 `cron.alter_job` 调整请求参数。确保项目启用 `pg_cron` 与 `pg_net`。Supabase 官方文档推荐用 `pg_cron + pg_net` 调用 Edge Functions，并用 Vault 存储调用密钥。
 
 ```sql
 create extension if not exists pg_cron with schema extensions;
@@ -97,10 +105,12 @@ select cron.schedule(
       || '/functions/v1/schedule-reminders?mode=flush',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
+      'apikey', (select decrypted_secret from vault.decrypted_secrets where name = 'publishable_key'),
       'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'publishable_key'),
       'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'schedule_reminder_secret')
     ),
-    body := '{}'::jsonb
+    body := '{}'::jsonb,
+    timeout_milliseconds := 15000
   ) as request_id;
   $$
 );
@@ -118,10 +128,12 @@ select cron.schedule(
       || '/functions/v1/schedule-reminders?mode=retry',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
+      'apikey', (select decrypted_secret from vault.decrypted_secrets where name = 'publishable_key'),
       'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'publishable_key'),
       'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'schedule_reminder_secret')
     ),
-    body := '{}'::jsonb
+    body := '{}'::jsonb,
+    timeout_milliseconds := 15000
   ) as request_id;
   $$
 );
@@ -139,10 +151,12 @@ select cron.schedule(
       || '/functions/v1/message-push?mode=flush',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
+      'apikey', (select decrypted_secret from vault.decrypted_secrets where name = 'publishable_key'),
       'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'publishable_key'),
       'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'push_flush_secret')
     ),
-    body := '{}'::jsonb
+    body := '{}'::jsonb,
+    timeout_milliseconds := 15000
   ) as request_id;
   $$
 );
@@ -160,10 +174,12 @@ select cron.schedule(
       || '/functions/v1/message-push?mode=retry',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
+      'apikey', (select decrypted_secret from vault.decrypted_secrets where name = 'publishable_key'),
       'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'publishable_key'),
       'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'push_flush_secret')
     ),
-    body := '{}'::jsonb
+    body := '{}'::jsonb,
+    timeout_milliseconds := 15000
   ) as request_id;
   $$
 );
@@ -185,6 +201,8 @@ select cron.schedule(
 | `sent` 但设备无提示 | 提供商已接受请求。再检查系统通知权限、专注模式、浏览器后台限制和 PWA 版本。设置中的本机测试只验证本地显示。 |
 
 普通消息即时发送由网站处理。聊天页心跳有效 60 秒，窗口内静默的未确认消息保留补发资格，下一轮重新检查在线、回执、权限与订阅。持续处于聊天前台或已送达、已读时保持静默。失败日志持久化后由 retry 处理，`notified_at` 代表常规队列已处理，不能当作设备收到通知的证明。日程到点时，若仅有到点前的活跃记录，下一轮重新判断。协作评论、指派等即时提醒独立处理，不经过日程到点队列。
+
+消息函数的成功响应包含 `x-hometree-task`，取值为 `message-push-flush` 或 `message-push-retry`。第 6 段 SQL 按该标记汇总。没有标记的超时与错误需结合函数调用记录核对来源。第 2、3 段中的 `old_backlog` 和 `expired_retry` 已超出一小时，不参与当前积压告警。
 
 网站发布不会自动更新 Supabase Edge Functions。上线前要分别确认两个函数的版本及四个任务，尤其要先评估 `old_backlog`，避免恢复调度时集中推送历史消息。此前已经终结的静默记录不会自动重发。
 
@@ -232,6 +250,14 @@ limit 20;
 - Vercel Functions 日志中不应按分钟出现 `/api/schedule/flush-reminders` 或 `/api/schedule/retry-reminders`。
 
 ## 回滚
+
+回退消息函数至没有一小时时限的版本前，**先暂停消息任务**，确认无其他自动调用方。保留日程任务和历史记录，避免旧函数批量发送积压通知。
+
+```sql
+select cron.alter_job(jobid, active := false)
+from cron.job
+where jobname in ('hometree-message-push-flush', 'hometree-message-push-retry');
+```
 
 如 Supabase Cron 或 Edge Function 暂时不可用，可以临时恢复 `vercel.json` 的旧 `crons` 配置，或手动调用现有 Next.js API Route。恢复前必须确认这会重新触发 Vercel Cron/Function 计费。
 

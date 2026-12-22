@@ -258,3 +258,58 @@ test("old-version rows do not consume the current identity's recent window", asy
   }, { session, row: makeMessage({ id: "current", family_id: session.family_id }) });
   expect(ids).toEqual(["current"]);
 });
+
+
+for (const existingIndex of [true, false]) {
+  test("upgrades v1 and stops the native cursor at the requested visible window, old index " + existingIndex, async ({ page }) => {
+    const result = await page.evaluate(async ({ session, row, existingIndex }) => {
+      const cache = window.__messageCacheTest;
+      const ownerKey = cache.messageOwnerKey(session);
+      const cacheVersion = cache.captureMessageCacheContext(session).version;
+      const dbName = "family-chat-cache";
+      const legacy = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open(dbName, 1);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          const store = db.createObjectStore("messages", { keyPath: "cacheKey" });
+          store.createIndex("ownerKey", "ownerKey");
+          if (existingIndex) store.createIndex("ownerCreatedAt", ["ownerKey", "created_at"]);
+          db.createObjectStore("sync_state", { keyPath: "ownerKey" })
+            .put({ ownerKey, cacheVersion, lastSyncedSeq: 777 });
+          for (let i = 0; i < 1000; i++) {
+            const id = String(1000 - i).padStart(4, "0");
+            const owner = i === 999 ? session.family_id + ":someone-else" : ownerKey;
+            store.put({ ...row, id, cacheKey: owner + ":" + id, ownerKey: owner,
+              cacheVersion: i === 998 ? "earlier-login" : cacheVersion,
+              recipient_member_id: i === 997 ? "not-this-member" : null,
+              created_at: new Date(Date.UTC(2026, 9, 1, 0, 0, i)).toISOString() });
+          }
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      legacy.close();
+
+      const open = IDBIndex.prototype.openCursor;
+      let visited = 0;
+      let index = "";
+      IDBIndex.prototype.openCursor = function (...args) {
+        index = [this.objectStore.transaction.db.version, this.name, args[1]].join("/");
+        const request = open.apply(this, args);
+        request.addEventListener("success", () => { if (request.result) visited++; });
+        return request;
+      };
+      try {
+        const latest = await cache.loadCachedMessages(session, 3);
+        const zero = await cache.loadCachedMessages(session, 0);
+        const state = await cache.getSyncState(session);
+        return { ids: latest.map(m => m.id), visited, index, zero, seq: state?.lastSyncedSeq };
+      } finally {
+        IDBIndex.prototype.openCursor = open;
+      }
+    }, { session, row: makeMessage({ id: "seed", family_id: session.family_id }), existingIndex });
+    expect(result).toEqual({
+      ids: ["0006", "0005", "0004"], visited: 5, index: "2/by_owner_created/prev", zero: [], seq: 777,
+    });
+  });
+}

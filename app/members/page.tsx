@@ -1,5 +1,7 @@
 "use client";
 
+import { memberLoadMessage, type MemberLoadError } from "@/lib/memberLoadError";
+
 import { ChevronRightIcon } from "@heroicons/react/24/outline";
 import MemberSearch, { matchesMember } from "@/components/ui/MemberSearch";
 import { useListReturn } from "@/components/ui/useListReturn";
@@ -46,7 +48,8 @@ function MembersContent() {
   const [session, setSession] = useState<LocalSession | null>(null);
   const [members, setMembers] = useState<FamilyMember[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadIssue, setLoadError] = useState<MemberLoadError | null>(null);
+  const loadError = memberLoadMessage(loadIssue, language);
   const [retryNonce, setRetryNonce] = useState(0);
   const [busyId, setBusyId] = useState<string | null>(null);
   const fromMe = pageOrigin(useSearchParams()).source === "me";
@@ -88,7 +91,7 @@ function MembersContent() {
         if (!fresh) {
           clearSession();
           setSession(null);
-          setLoadError(t("chatSessionExpired"));
+          setLoadError("chatSessionExpired");
           setLoading(false);
           return;
         }
@@ -99,18 +102,18 @@ function MembersContent() {
         setMembers(rows);
       } catch (err) {
         if (isCurrent()) {
-          setLoadError(humanizeError(err, language) || t("chatLoadFailed"));
+          setLoadError({ error: err, fallback: "chatLoadFailed" });
         }
       } finally {
         if (isCurrent()) setLoading(false);
       }
     }
 
-    void run();
+    queueMicrotask(() => { if (!cancelled) void run(); });
     return () => {
       cancelled = true;
     };
-  }, [language, retryNonce, router, t]);
+  }, [retryNonce, router]);
 
   // Live-sync the member list so other admins see removals immediately.
   useEffect(() => {

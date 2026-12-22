@@ -4,8 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 // Exercise the shipped worker, without registering it or sending an OS notification.
 const workerSource = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
-function worker() {
-  const origin = "https://family.test";
+function worker(origin = "https://family.test") {
   const handlers = new Map<string, (event: Record<string, unknown>) => void>();
   const windows: Array<{ url: string; visibilityState: string; focus: ReturnType<typeof vi.fn>;
     navigate: ReturnType<typeof vi.fn>; postMessage: ReturnType<typeof vi.fn> }> = [];
@@ -14,12 +13,21 @@ function worker() {
   const clients = { matchAll: vi.fn(async () => windows), openWindow: vi.fn(async (url: string) => url), claim: vi.fn() };
   const cacheNames = new Set<string>();
   const precached: string[] = [];
+  const runtime = new Map<string, Response>();
+  const key = (request: Request | string) => typeof request === "string" ? request : request.url;
+  const fetch = vi.fn(async () => new Response("fixture", { headers: { "content-type": "image/webp" } }));
   const caches = {
+    match: async (request: Request | string) => runtime.get(key(request)),
     keys: async () => [...cacheNames],
     delete: async (name: string) => cacheNames.delete(name),
     open: async (name: string) => {
       cacheNames.add(name);
-      return { add: async (request: Request) => precached.push(new URL(request.url).pathname) };
+      return {
+        add: async (request: Request) => precached.push(new URL(request.url).pathname),
+        keys: async () => [...runtime.keys()],
+        delete: async (name: string) => runtime.delete(name),
+        put: async (request: Request, response: Response) => runtime.set(key(request), response),
+      };
     },
   };
   class WorkerRequest extends Request {
@@ -29,10 +37,16 @@ function worker() {
   }
   const registration = { showNotification: vi.fn(async () => undefined), getNotifications: vi.fn(async () => notifications) };
   runInNewContext(workerSource, { URL, Request: WorkerRequest, Response, AbortController, setTimeout, clearTimeout,
-    caches, clients, self: { location: { origin }, clients, registration, skipWaiting,
+    fetch, caches, clients, self: { location: { origin }, clients, registration, skipWaiting,
       addEventListener: (name: string, handler: (event: Record<string, unknown>) => void) => handlers.set(name, handler) } });
   return {
-    clients, registration, notifications, cacheNames, precached, skipWaiting,
+    clients, registration, notifications, cacheNames, precached, skipWaiting, runtime, fetch,
+    async asset(path: string, init?: RequestInit) {
+      const request = new WorkerRequest(path, init);
+      let reply: Promise<Response> | undefined;
+      await this.emit("fetch", { request, respondWith: (pending: Promise<Response>) => { reply = pending; } });
+      return reply;
+    },
     addWindow(path: string, visibilityState = "visible") {
       const client = { url: new URL(path, origin).href, visibilityState, focus: vi.fn(), navigate: vi.fn(), postMessage: vi.fn() };
       client.focus.mockImplementation(async () => client);
@@ -60,10 +74,51 @@ it("precaches the offline page and active icons, retiring only old worker caches
     "/apple-icon.png", "/icon.png", "/offline", "/ui-icons/location.png", "/ui-icons/voice.png",
   ]);
   app.cacheNames.add("family-chat-runtime-v18");
+  app.cacheNames.add("family-chat-runtime-v19");
   await app.emit("activate", {});
   expect(app.cacheNames).toEqual(new Set([
-    "family-chat-precache-v18", "family-chat-runtime-v18", "family-chat-media-v3", "unrelated",
+    "family-chat-precache-v19", "family-chat-runtime-v19", "family-chat-media-v3", "unrelated",
   ]));
+});
+
+describe("public static runtime cache", () => {
+  const optimized = "/_next/image?url=%2Fwelcome-home-main.webp%3Fv%3Dp14&w=640&q=75";
+
+  it("allows only local public art and bounded optimizer parameters", async () => {
+    const app = worker();
+    for (const path of ["/xiaoya-poses.webp", "/welcome-home-main.webp?v=p14", optimized]) {
+      expect((await app.asset(path))?.ok).toBe(true);
+      expect((await app.asset(path))?.ok).toBe(true);
+    }
+    expect(app.fetch).toHaveBeenCalledTimes(3);
+    expect(app.runtime.size).toBe(3);
+    for (const path of [
+      "/api/media/sign", "/api/upload/image", "/album", "/chat", "/storage/v1/object/sign/photo?token=secret",
+      "https://private.test/xiaoya-poses.webp", "/xiaoya-poses.webp?token=private",
+      "/_next/image?url=https%3A%2F%2Fprivate.test%2Fimage&w=640&q=75",
+      "/_next/image?url=%2Fapi%2Fmedia%2Fsign&w=640&q=75",
+      optimized + "&token=private", optimized + "&url=%2Fapi%2Fmember",
+      optimized.replace("p14", "p14%26token%3Dprivate"), optimized.replace("640", "bad"),
+    ]) expect(await app.asset(path)).toBeUndefined();
+    expect(await app.asset(optimized, { method: "POST" })).toBeUndefined();
+    expect(await app.asset(optimized, { headers: { Authorization: "fixture" } })).toBeUndefined();
+    expect(await worker("http://127.0.0.1:3101").asset(optimized)).toBeUndefined();
+    expect(app.fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("skips private or failed responses and serializes FIFO eviction for concurrent fills", async () => {
+    const app = worker();
+    app.fetch.mockResolvedValueOnce(new Response("private", { headers: { "cache-control": "private, no-store" } }))
+      .mockResolvedValueOnce(new Response("error", { status: 403 }))
+      .mockResolvedValueOnce(new Response("<html>"));
+    await app.asset("/xiaoya-poses.webp");
+    await app.asset("/welcome-home-main.webp");
+    await app.asset(optimized);
+    expect(app.runtime.size).toBe(0);
+    const paths = Array.from({ length: 85 }, (_, i) => "/_next/static/chunks/" + i + ".js");
+    await Promise.all(paths.map(path => app.asset(path)));
+    expect([...app.runtime.keys()].map(url => new URL(url).pathname)).toEqual(paths.slice(-80));
+  });
 });
 
 describe("shipped Service Worker notification paths", () => {

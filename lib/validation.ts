@@ -1,8 +1,8 @@
 import { z } from "zod";
 
-export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
-export const IMAGE_MIME_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
-export const AUDIO_MIME_TYPES = ["audio/webm", "audio/mp4", "audio/ogg"] as const;
+import { IMAGE_MIME_TYPES, MAX_UPLOAD_BYTES } from "./validationClient";
+
+export { AUDIO_MIME_TYPES, IMAGE_MIME_TYPES, MAX_UPLOAD_BYTES } from "./validationClient";
 
 export const familyCodeSchema = z
   .string()

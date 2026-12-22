@@ -2,10 +2,21 @@
 
 import Link from "next/link";
 import { createLatestRequestGate } from "@/lib/latestRequest";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
 
 import type { HealthCheck, HealthReport, HealthStatus } from "@/lib/admin/systemHealth";
+
+import { healthLabels } from "./dictionary";
+
+function useHealthLanguage() {
+  const { language, t: common } = useLanguage();
+  const t = useCallback(
+    (key: string) => healthLabels[language][key] ?? common(key),
+    [language, common],
+  );
+  return { language, t };
+}
 
 const STATUS_CLASS: Record<HealthStatus, string> = {
   pass: "bg-emerald-50 text-emerald-700 ring-emerald-200",
@@ -22,7 +33,7 @@ const STATUS_LABEL: Record<HealthStatus, string> = {
 };
 
 export default function SystemHealthPage() {
-  const { language, t } = useLanguage();
+  const { language, t } = useHealthLanguage();
   const request = useRef<AbortController | null>(null);
   const copyRequests = useRef(createLatestRequestGate());
   const clipboardBusy = useRef(false);
@@ -255,7 +266,7 @@ function HealthCheckRow({
 }: {
   check: HealthCheck & { groupLabel?: string };
 }) {
-  const { t } = useLanguage();
+  const { t } = useHealthLanguage();
   return (
     <article className="py-3 first:pt-0 last:pb-0">
       <div className="flex items-start justify-between gap-3">
@@ -311,7 +322,7 @@ function SummaryPill({
 }
 
 function StatusBadge({ status }: { status: HealthStatus }) {
-  const { t } = useLanguage();
+  const { t } = useHealthLanguage();
   return (
     <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ${STATUS_CLASS[status]}`}>
       {t(STATUS_LABEL[status])}

@@ -11,7 +11,8 @@ import {
 } from "@/lib/messageCacheLifecycle";
 
 const DB_NAME = "family-chat-cache";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
+const OWNER_CREATED = "by_owner_created";
 const MESSAGE_STORE = "messages";
 const SYNC_STORE = "sync_state";
 const MIN_RETAINED_MESSAGES = 100;
@@ -62,17 +63,34 @@ export async function loadCachedMessages(
 ): Promise<Message[]> {
   assertMessageContext(context, session);
   if (!context.version) return [];
+  const count = Math.floor(limit);
+  if (!(count > 0)) return [];
   const db = await openDb();
-  assertMessageContext(context);
+  assertMessageContext(context, session);
   const ownerKey = messageOwnerKey(session);
-  const records = await readOwnerMessages(db, ownerKey);
-  assertMessageContext(context);
-  const current = records.filter((record) =>
-    record.cacheVersion === context.version && isMessageVisibleToSession(record, session));
-  return current
-    .map(recordToMessage)
-    .sort(compareCreatedAtAsc)
-    .slice(Math.max(0, current.length - limit));
+  const rows = await new Promise<Message[]>((resolve, reject) => {
+    const result: Message[] = [];
+    const tx = db.transaction(MESSAGE_STORE, "readonly");
+    const index = tx.objectStore(MESSAGE_STORE).index(OWNER_CREATED);
+    const range = IDBKeyRange.bound([ownerKey, ""], [ownerKey, "\uffff"]);
+    const request = index.openCursor(range, "prev");
+    tx.onabort = () => reject(tx.error ?? new Error("indexeddb_transaction_aborted"));
+    request.onerror = () => reject(request.error ?? new Error("indexeddb_request_failed"));
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return resolve(result);
+      const record = cursor.value as CachedMessageRecord;
+      if (record.cacheVersion === context.version && isMessageVisibleToSession(record, session)) {
+        result.push(recordToMessage(record));
+        if (result.length >= count) return resolve(result);
+      }
+      cursor.continue();
+    };
+  });
+  // The owner prefix can be reused after a token change. Never publish an
+  // earlier generation, even if the identity changed during the cursor read.
+  assertMessageContext(context, session);
+  return rows.sort(compareCreatedAtAsc);
 }
 
 export async function getSyncState(session: LocalSession, context = captureMessageCacheContext(session)): Promise<MessageSyncState | null> {
@@ -263,12 +281,18 @@ async function openDb(): Promise<IDBDatabase> {
       const request = indexedDB.open(DB_NAME, DB_VERSION);
       request.onupgradeneeded = () => {
         const db = request.result;
-        if (!db.objectStoreNames.contains(MESSAGE_STORE)) {
-          const store = db.createObjectStore(MESSAGE_STORE, { keyPath: "cacheKey" });
-          store.createIndex("ownerKey", "ownerKey", { unique: false });
-          store.createIndex("ownerCreatedAt", ["ownerKey", "created_at"], {
-            unique: false,
-          });
+        const store = db.objectStoreNames.contains(MESSAGE_STORE)
+          ? request.transaction!.objectStore(MESSAGE_STORE)
+          : db.createObjectStore(MESSAGE_STORE, { keyPath: "cacheKey" });
+        if (!store.indexNames.contains("ownerKey")) store.createIndex("ownerKey", "ownerKey");
+        if (!store.indexNames.contains(OWNER_CREATED)) {
+          // A v1 database may already have the same key path under its old
+          // name. Rename it in this upgrade transaction without copying rows.
+          if (store.indexNames.contains("ownerCreatedAt")) {
+            store.index("ownerCreatedAt").name = OWNER_CREATED;
+          } else {
+            store.createIndex(OWNER_CREATED, ["ownerKey", "created_at"]);
+          }
         }
         if (!db.objectStoreNames.contains(SYNC_STORE)) {
           db.createObjectStore(SYNC_STORE, { keyPath: "ownerKey" });
@@ -283,23 +307,6 @@ async function openDb(): Promise<IDBDatabase> {
     });
   }
   return dbPromise;
-}
-
-async function readOwnerMessages(
-  db: IDBDatabase,
-  ownerKey: string,
-): Promise<CachedMessageRecord[]> {
-  const tx = db.transaction(MESSAGE_STORE, "readonly");
-  return readOwnerMessagesFromStore(tx.objectStore(MESSAGE_STORE), ownerKey);
-}
-
-async function readOwnerMessagesFromStore(
-  store: IDBObjectStore,
-  ownerKey: string,
-): Promise<CachedMessageRecord[]> {
-  const index = store.index("ownerKey");
-  const range = IDBKeyRange.only(ownerKey);
-  return requestToPromise<CachedMessageRecord[]>(index.getAll(range));
 }
 
 function queuePruneOwnerMessages(

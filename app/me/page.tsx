@@ -1,5 +1,7 @@
 "use client";
 
+import { memberLoadMessage, type MemberLoadError, useRefreshError } from "@/lib/memberLoadError";
+
 import { PhotoIcon, UsersIcon, CalendarDaysIcon } from "@/components/ui/FamilyIcons";
 import { useListReturn } from "@/components/ui/useListReturn";
 import PageHeader from "@/components/ui/PageHeader";
@@ -48,7 +50,9 @@ export default function MePage() {
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
   const [avatarBusy, setAvatarBusy] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadIssue, setLoadError] = useState<MemberLoadError | null>(null);
+  const loadError = memberLoadMessage(loadIssue, language);
+  const refreshError = useRefreshError(language);
   const { remember, rememberLink } = useListReturn("me", session, !!dashboard && !loading && !loadError);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const avatarUploadRef = useRef<AbortController | null>(null);
@@ -88,9 +92,8 @@ export default function MePage() {
           if (isCurrent()) setDashboard(rows);
         } catch (err) {
           if (!isCurrent()) return;
-          const message = humanizeError(err, language) || t("meLoadFailed");
-          if (quiet) toast.error(message);
-          else setLoadError(message);
+          if (quiet) toast.error(refreshError(err, "meLoadFailed"));
+          else setLoadError({ error: err, fallback: "meLoadFailed" });
         }
       })();
       requests.pending = request;
@@ -99,7 +102,7 @@ export default function MePage() {
       });
       return request;
     },
-    [language, t, toast],
+    [refreshError, toast],
   );
 
   useEffect(() => {
@@ -110,7 +113,7 @@ export default function MePage() {
 
     if (!isSupabaseConfigured()) {
       setLoading(false);
-      setLoadError(t("envTitle"));
+      setLoadError("envTitle");
       return () => {
         cancelled = true;
         invalidateDashboard();
@@ -138,7 +141,7 @@ export default function MePage() {
         if (!isCurrent()) return;
         if (!fresh) {
           clearSession();
-          setLoadError(t("chatSessionExpired"));
+          setLoadError("chatSessionExpired");
           setLoading(false);
           return;
         }
@@ -147,19 +150,19 @@ export default function MePage() {
         await refreshDashboard(fresh, false);
       } catch (err) {
         if (isCurrent()) {
-          setLoadError(humanizeError(err, language) || t("meLoadFailed"));
+          setLoadError({ error: err, fallback: "meLoadFailed" });
         }
       } finally {
         if (isCurrent()) setLoading(false);
       }
     }
 
-    void run();
+    queueMicrotask(() => { if (!cancelled) void run(); });
     return () => {
       cancelled = true;
       invalidateDashboard();
     };
-  }, [invalidateDashboard, language, refreshDashboard, router, t, retry]);
+  }, [invalidateDashboard, refreshDashboard, router, retry]);
 
   useEffect(() => {
     if (!session) return;

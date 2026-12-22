@@ -624,17 +624,17 @@ body {
 }
 
 .app-loading-panel {
-  @apply relative z-10 m-auto flex w-full max-w-xs flex-col items-center rounded-[2rem] bg-white/80 px-8 py-10 shadow-sm ring-1 ring-white/80 backdrop-blur;
+  @apply relative z-10 m-auto flex w-full max-w-xs flex-col items-center rounded-[2rem] bg-white/95 px-8 py-10 shadow-sm ring-1 ring-white/80;
 }
 
 .app-loading-mark {
   @apply flex h-24 w-24 items-center justify-center rounded-[2rem] bg-white text-emerald-700 shadow-sm ring-1 ring-emerald-100;
-  animation: app-loading-float 2.8s ease-in-out infinite;
+  animation: app-loading-float 2.8s ease-in-out 1;
 }
 
 .app-loading-dot {
   @apply h-2.5 w-2.5 rounded-full bg-emerald-500;
-  animation: app-loading-dot 1.15s ease-in-out infinite;
+  animation: app-loading-dot 1.15s ease-in-out 3;
 }
 
 .app-loading-dot:nth-child(2) {
@@ -715,7 +715,7 @@ body {
 }
 
 .dialog-panel {
-  @apply mx-4 max-w-full overflow-y-auto overscroll-contain break-words rounded-2xl bg-white p-6 shadow-2xl ring-1 ring-slate-200 sm:mx-0;
+  @apply mx-4 max-w-full overflow-y-auto overscroll-contain break-words rounded-2xl bg-white p-6 shadow-lg ring-1 ring-slate-200 sm:mx-0;
   max-height: min(calc(var(--dialog-viewport, 100dvh) - 3rem), 34rem);
   padding-bottom: max(1.5rem, calc(env(safe-area-inset-bottom) + 1rem));
 }
@@ -759,7 +759,7 @@ body {
 }
 
 .chat-action-menu {
-  @apply fixed z-[60] min-w-44 overflow-y-auto overscroll-contain rounded-2xl border border-white/80 bg-white/95 py-1 text-sm shadow-[0_18px_42px_rgba(70,62,48,0.14)] backdrop-blur-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-200;
+  @apply fixed z-[60] min-w-44 overflow-y-auto overscroll-contain rounded-2xl border border-white/80 bg-white py-1 text-sm shadow-[0_5px_16px_rgba(70,62,48,0.12)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-200;
   max-width: calc(100vw - 1rem);
 }
 
@@ -812,7 +812,7 @@ body {
 }
 
 .chat-input-whisper-popover {
-  @apply absolute bottom-full left-3 right-3 mb-2 flex min-h-0 flex-col overflow-hidden rounded-[22px] border border-white/80 bg-white/95 shadow-[0_18px_46px_rgba(88,70,118,0.16)] backdrop-blur-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-200 sm:left-4 sm:right-4;
+  @apply absolute bottom-full left-3 right-3 mb-2 flex min-h-0 flex-col overflow-hidden rounded-[22px] border border-white/80 bg-white shadow-[0_5px_16px_rgba(70,62,48,0.12)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-200 sm:left-4 sm:right-4;
 }
 
 .chat-input-whisper-list {
@@ -828,12 +828,12 @@ body {
 }
 
 .sheet-backdrop {
-  @apply fixed inset-0 z-[70] flex items-end justify-center bg-slate-950/35 px-3 pt-10 backdrop-blur-sm sm:items-center;
+  @apply fixed inset-0 z-[70] flex items-end justify-center bg-slate-950/45 px-3 pt-10 sm:items-center;
   padding-bottom: max(0.75rem, calc(env(safe-area-inset-bottom) + 0.75rem));
 }
 
 .sheet-panel {
-  @apply flex w-full max-w-xl flex-col overflow-hidden rounded-[28px] bg-white shadow-2xl shadow-slate-900/20;
+  @apply flex w-full max-w-xl flex-col overflow-hidden rounded-[28px] bg-white shadow-lg shadow-slate-900/20;
   max-height: min(calc(100dvh - 1.5rem), 680px);
 }
 
@@ -925,7 +925,7 @@ body {
   box-shadow:
     0 0 0 7px rgba(255, 255, 255, 0.92),
     0 0 0 12px rgba(251, 191, 36, 0.48),
-    0 14px 30px rgba(245, 158, 11, 0.38) !important;
+    0 5px 12px rgba(245, 158, 11, 0.22) !important;
   animation: important-message-focus 0.95s ease-in-out 3;
 }
 
@@ -963,11 +963,9 @@ body {
   0%,
   100% {
     outline-offset: 3px;
-    filter: brightness(1);
   }
   45% {
     outline-offset: 7px;
-    filter: brightness(1.08);
   }
 }
 

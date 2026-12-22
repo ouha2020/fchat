@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 
+import { WEB_PUSH_DELIVERY_OPTIONS } from "../_shared/delivery-options.ts";
 import {
   getServiceClient,
   jsonResponse,
@@ -200,8 +201,25 @@ async function processDelivery(
       await markDeliverySkipped(sb, delivery.id, "not_visible", now);
       return "skipped";
     }
-    if (await isMemberRecentlyActive(sb, item.family_id, member.id)) {
-      await markDeliverySkipped(sb, delivery.id, "active_recently", now);
+    const lastSeen = await recentPresence(sb, item.family_id, member.id);
+    if (lastSeen) {
+      if (Date.parse(lastSeen) < Date.parse(delivery.scheduled_for)) {
+        // A pre-reminder heartbeat can outlive a locked screen. Let the next
+        // due tick recheck visibility, expiry and presence without a retry.
+        const { error } = await sb.from("family_schedule_reminder_deliveries")
+          .update({
+            status: "pending",
+            attempt_count: Math.max(0, delivery.attempt_count - 1),
+            skipped_reason: "active_recently",
+            updated_at: now,
+          })
+          .eq("id", delivery.id)
+          .eq("status", "processing")
+          .eq("attempt_count", delivery.attempt_count);
+        if (error) throw error;
+      } else {
+        await markDeliverySkipped(sb, delivery.id, "active_recently", now);
+      }
       return "skipped";
     }
 
@@ -349,21 +367,22 @@ async function fetchSubscriptions(
   return (data ?? []) as PushSubscriptionRow[];
 }
 
-async function isMemberRecentlyActive(
+async function recentPresence(
   sb: SupabaseClient,
   familyId: string,
   memberId: string,
-): Promise<boolean> {
-  const { data } = await sb
+): Promise<string | null> {
+  const { data, error } = await sb
     .from("user_presence")
-    .select("member_id")
+    .select("last_seen_at")
     .eq("family_id", familyId)
     .eq("member_id", memberId)
     .in("current_page", ["chat", "schedule"])
     .eq("is_active", true)
     .gt("last_seen_at", new Date(Date.now() - ACTIVE_THRESHOLD_MS).toISOString())
     .maybeSingle();
-  return Boolean(data);
+  if (error) throw error;
+  return data?.last_seen_at ?? null;
 }
 
 async function sendSchedulePush(
@@ -387,9 +406,11 @@ async function sendSchedulePush(
   });
 
   try {
-    await getWebPush().sendNotification(toWebPushSubscription(sub), payload, {
-      TTL: 60 * 60,
-    });
+    await getWebPush().sendNotification(
+      toWebPushSubscription(sub),
+      payload,
+      WEB_PUSH_DELIVERY_OPTIONS,
+    );
     return { status: "sent" };
   } catch (error) {
     if (isGonePushError(error)) return { status: "gone" };

@@ -105,6 +105,7 @@ interface RecipientSkip {
   memberId: string;
   message: MessageRow;
   reason: string;
+  defer: boolean;
 }
 
 interface CandidatePlan {
@@ -154,9 +155,10 @@ export async function sendImmediateMessageNotification(
 
   const { data: recipients, error: recipientError } = await sb
     .from("message_recipients")
-    .select("family_id, message_id, member_id, delivery_state, delivered_at, read_at, notified_at")
+    .select("family_id, message_id, member_id, delivery_state, delivered_at, read_at, notified_at, created_at")
     .eq("family_id", message.family_id)
-    .eq("message_id", message.id);
+    .eq("message_id", message.id)
+    .is("notified_at", null);
   if (recipientError) throw recipientError;
 
   const plan = await buildCandidatePlan(
@@ -195,6 +197,10 @@ export async function retryFailedPushNotifications(): Promise<PushBatchStats> {
       "id, family_id, message_id, subscription_id, member_id, endpoint, status, attempt_source, skip_reason, retry_count, error_status, error_message, next_retry_at, last_attempt_at, created_at",
     )
     .eq("status", "failed")
+    // ON DELETE SET NULL must not leave orphan rows at the front of every batch.
+    .not("message_id", "is", null)
+    .not("member_id", "is", null)
+    .not("subscription_id", "is", null)
     .lte("next_retry_at", now)
     .lt("retry_count", MAX_RETRY_COUNT)
     .order("next_retry_at", { ascending: true })
@@ -240,6 +246,17 @@ export async function retryFailedPushNotifications(): Promise<PushBatchStats> {
       if (skipReason) {
         const attemptedAt = new Date().toISOString();
         skipped += 1;
+        // A quiet foreground is not a failed provider attempt. Recheck only
+        // while the original alert is still timely, without spending a retry.
+        if (skipReason === "active_on_chat" &&
+            Date.now() - Date.parse(log.created_at) < WEB_PUSH_DELIVERY_OPTIONS.TTL * 1000) {
+          const { error } = await sb.from("push_delivery_logs")
+            .update({ next_retry_at: new Date(Date.now() + ACTIVE_THRESHOLD_MS).toISOString() })
+            .eq("id", log.id)
+            .eq("status", "failed");
+          if (error) throw error;
+          continue;
+        }
         await updateLogStatus(sb, log, {
           status: "skipped",
           retryCount: log.retry_count + 1,
@@ -349,6 +366,10 @@ async function buildCandidatePlan(
         memberId: recipient.member_id,
         message,
         reason,
+        // A lock/offline transition can lose its final presence update. Keep
+        // the recipient pending for one heartbeat window, unless acknowledged.
+        defer: reason === "active_on_chat" && !!recipient.created_at &&
+          Date.now() - Date.parse(recipient.created_at) < ACTIVE_THRESHOLD_MS,
       });
       return;
     }
@@ -379,6 +400,7 @@ function recipientSkipReason({
   sender: MemberRow | null | undefined;
   activeMemberIds: Set<string>;
 }): string | null {
+  if (message.family_id !== recipient.family_id) return "recipient_not_found";
   if (message.deleted_at) return "message_deleted";
   if (message.message_type === "system") return "system_message";
   if (message.sender_member_id === recipient.member_id) return "sender_self";
@@ -407,7 +429,10 @@ function retrySkipReason({
   activeMemberIds: Set<string>;
 }): string | null {
   if (!message) return "message_not_found";
-  if (!recipient) return "recipient_not_found";
+  if (!recipient || message.family_id !== recipient.family_id) return "recipient_not_found";
+  if (!sub || sub.family_id !== message.family_id || sub.member_id !== recipient.member_id) {
+    return "subscription_not_found";
+  }
   const recipientReason = recipientSkipReason({
     message,
     recipient,
@@ -416,7 +441,6 @@ function retrySkipReason({
     activeMemberIds,
   });
   if (recipientReason) return recipientReason;
-  if (!sub) return "subscription_not_found";
   return subscriptionSkipReason(sub, message.message_type);
 }
 
@@ -450,7 +474,8 @@ async function sendCandidatePlan(
   );
 
   for (const candidate of plan.candidates) {
-      const memberSubscriptions = subscriptions.get(candidate.memberId) ?? [];
+      const memberSubscriptions = (subscriptions.get(candidate.memberId) ?? [])
+        .filter(sub => sub.family_id === candidate.familyId);
       if (memberSubscriptions.length === 0) {
         skipped += await insertDeliveryLogs(
           sb,
@@ -541,10 +566,6 @@ async function sendCandidatePlan(
       if (goneSubs.length > 0) {
         await disableSubscriptions(sb, goneSubs.map((sub) => sub.id), attemptedAt, "gone");
       }
-      if (sentSubs.length === 0 && failedPairs.length === 0 && goneSubs.length > 0) {
-        await markRecipientPushHandled(sb, candidate.message, [candidate.memberId], attemptedAt);
-      }
-
       await insertDeliveryLogs(
         sb,
         candidate.message,
@@ -570,6 +591,11 @@ async function sendCandidatePlan(
         attemptedAt,
         attemptSource,
       );
+      // After the log is durable, failed devices belong to retry alone.
+      // Otherwise each flush creates another job and bypasses backoff.
+      if (sentSubs.length === 0) {
+        await markRecipientPushHandled(sb, candidate.message, [candidate.memberId], attemptedAt);
+      }
   }
 
   return { ok: true, scanned: plan.scanned, sent, gone, failed, skipped };
@@ -583,6 +609,7 @@ async function insertRecipientSkipLogs(
 ): Promise<number> {
   let inserted = 0;
   for (const skip of skips) {
+      if (skip.defer && attemptSource === "flush_pending") continue;
       const memberSubscriptions = subscriptions.get(skip.memberId) ?? [];
       const entries: DeliveryLogEntry[] =
         memberSubscriptions.length > 0
@@ -607,6 +634,7 @@ async function insertRecipientSkipLogs(
         new Date().toISOString(),
         attemptSource,
       );
+      if (skip.defer) continue;
       await markRecipientPushHandled(
         sb,
         skip.message,
@@ -621,7 +649,7 @@ function subscriptionSkipReason(
   sub: PushSubscriptionRow,
   messageType: MessageType,
 ): string | null {
-  if (!sub.enabled) return "subscription_disabled";
+  if (!sub.enabled || sub.disabled_at || sub.disabled_reason) return "subscription_disabled";
   if (!sub.messages_enabled) return "messages_disabled";
   if (messageType === "location" && !sub.location_enabled) return "location_disabled";
   return null;

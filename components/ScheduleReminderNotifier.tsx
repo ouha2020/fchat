@@ -185,6 +185,8 @@ function shouldNotifyForDelivery(
   if (Date.now() - activityAt > DELIVERY_FRESH_MS) return false;
 
   if (delivery.status === "sent" || delivery.status === "failed") return true;
+  // The first tick can be quiet pending a fresh foreground heartbeat.
+  if (delivery.status === "pending") return delivery.skipped_reason === "active_recently";
   if (delivery.status === "skipped") {
     return (
       delivery.skipped_reason === "active_recently" ||

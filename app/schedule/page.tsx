@@ -12,11 +12,11 @@ import {
   MagnifyingGlassIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
-import { CalendarDaysIcon, PlusIcon } from "@/components/ui/FamilyIcons";
+import { PlusIcon } from "@/components/ui/FamilyIcons";
 import Link from "next/link";
 import { pageOrigin } from "@/lib/pageOrigin";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffectEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, Suspense, useCallback, useEffectEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import AppLoading from "@/components/AppLoading";
 import { useDialog } from "@/components/Dialog";
 import { useLanguage } from "@/components/LanguageProvider";
@@ -24,14 +24,14 @@ import { useToast } from "@/components/Toast";
 import { clearSession, loadSession, saveSession, type LocalSession } from "@/lib/authLocal";
 import { humanizeError, isNetworkError } from "@/lib/errors";
 import { restoreEntryMember } from "@/lib/documentMemberCheck";
-import { getJapanHoliday, type JapanHoliday } from "@/lib/japanHolidays";
+import { getJapanHoliday } from "@/lib/japanHolidays";
 import { createLatestRequestGate } from "@/lib/latestRequest";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
 import { getCurrentLocation } from "@/lib/locationService";
 import { listMembers } from "@/lib/memberService";
 import { sendScheduleCollaborationNotification } from "@/lib/scheduleCollaborationClient";
 import { resolveScheduleCreationNotification, type ScheduleCollaborationNotifyType } from "@/lib/scheduleCollaborationPolicy";
-import { canManageScheduleItem, canSetScheduleItemStatus, isConfirmedScheduleAssignee } from "@/lib/scheduleAssignmentPolicy";
+import { isConfirmedScheduleAssignee } from "@/lib/scheduleAssignmentPolicy";
 import {
   createScheduleContextEvent,
   createScheduleItem,
@@ -60,17 +60,11 @@ import type {
   ScheduleRecurrenceScope,
   ScheduleReminderOffset,
   ScheduleReminderStatus,
-  ScheduleItemType,
-  ScheduleVisibility,
 } from "@/types/schedule";
 import {
-  type ScheduleFormState,
+  type ScheduleFormState, type ScheduleAssigneeFilter, type ScheduleTypeFilter, type ScheduleVisibilityFilter,
+  HolidayChip, scheduleToneClasses,
   scheduleInputIssue,
-  LockBadge,
-  assigneeResponseLabel,
-  responseBadgeClass,
-  itemTypeLabel,
-  recurrenceLabel,
   addDays,
   toDateKey,
   toDateInput,
@@ -79,16 +73,14 @@ import {
   formatDate,
 } from "./schedulePresentation";
 
+// Switching view is a primary interaction. Keep these synchronous so a first
+// tap can render without a chunk request or a Suspense fallback.
+import { DayView, MyTodaySection, ScheduleFilters, WeekView } from "./ScheduleExtras";
+
 const ScheduleDetailPanel = dynamic(() => import("./ScheduleDetailPanel"), { ssr: false });
 const ScheduleFields = dynamic(() => import("./ScheduleFields"), { ssr: false });
 
 type ScheduleViewMode = "day" | "week" | "month";
-
-type ScheduleAssigneeFilter = "all" | string;
-
-type ScheduleTypeFilter = "all" | ScheduleItemType;
-
-type ScheduleVisibilityFilter = "all" | ScheduleVisibility;
 
 const SCHEDULE_FALLBACK_POLL_MS = 30_000;
 
@@ -107,19 +99,6 @@ interface ScheduleRealtimeEvent {
 }
 
 const VIEW_MODES: ScheduleViewMode[] = ["month", "week", "day"];
-
-const TYPE_FILTERS: ScheduleTypeFilter[] = [
-  "all",
-  "schedule",
-  "todo",
-  "reminder",
-];
-
-const VISIBILITY_FILTERS: ScheduleVisibilityFilter[] = [
-  "all",
-  "family",
-  "private",
-];
 
 export default function SchedulePage() {
   const { t } = useLanguage();
@@ -157,7 +136,7 @@ function ScheduleContent() {
   const [loading, setLoading] = useState(true);
   const [openOnly, setOpenOnly] = useState(initial.openOnly);
   const [rangeFailed, setRangeFailed] = useState(false);
-  const [itemsLoading, setItemsLoading] = useState(false);
+  const [itemsLoading, setItemsLoading] = useState(true);
   const [loadIssue, setLoadError] = useState<MemberLoadError | null>(null);
   const loadError = memberLoadMessage(loadIssue, language);
   const refreshError = useRefreshError(language);
@@ -271,9 +250,9 @@ function ScheduleContent() {
   const groupedItems = useMemo(() => groupItemsByDay(visibleItems), [visibleItems]);
   const visibleDays = useMemo(
     () => !session || viewMode === "day" ? [] : viewMode === "month"
-      ? calendarDaysForMonth(selectedDate)
-      : daysForView(viewMode, selectedDate),
-    [selectedDate, viewMode, session],
+      ? calendarDaysForMonth(range.start, range.end)
+      : daysForView(range),
+    [range, viewMode, session],
   );
   const hasActiveFilters =
     debouncedSearchText.trim().length > 0 ||
@@ -331,8 +310,9 @@ function ScheduleContent() {
 
   useEffect(() => {
     // A normalization redirect must not retire the document validation.
-    if (!session) return;
+    if (!session || window.location.pathname !== "/schedule") return;
     const params = new URLSearchParams();
+    if (origin.source) params.set("from", origin.source);
     params.set("view", viewMode);
     params.set("date", toDateInput(selectedDate));
     if (debouncedSearchText) params.set("q", debouncedSearchText);
@@ -342,12 +322,13 @@ function ScheduleContent() {
       params.set("visibility", visibilityFilter);
     }
     if (queryItemId) params.set("item", queryItemId);
-    if (origin.source) params.set("from", origin.source);
     if (origin.source === "members" && origin.fromMe) params.set("membersFrom", "me");
     if (openOnly) params.set("open", "1");
     const nextUrl = `/schedule?${params.toString()}`;
     const currentUrl = `${window.location.pathname}${window.location.search}`;
-    if (currentUrl !== nextUrl) router.replace(nextUrl, { scroll: false });
+    // These filters are client state. Keep Next’s search params in sync without
+    // requesting another server render or changing history depth.
+    if (currentUrl !== nextUrl) window.history.replaceState(null, "", nextUrl);
   }, [
     assigneeFilter,
     debouncedSearchText,
@@ -355,7 +336,6 @@ function ScheduleContent() {
     origin,
     session,
     openOnly,
-    router,
     selectedDate,
     typeFilter,
     viewMode,
@@ -475,7 +455,7 @@ function ScheduleContent() {
     if (background && itemsRequestPendingRef.current) return;
     const isCurrent = readRequestsRef.current.items.begin();
     itemsRequestPendingRef.current = true;
-    if (!background) setItemsLoading(true);
+    if (!background && !firstRange.current) setItemsLoading(true);
     try {
       const initial = firstRange.current;
       firstRange.current = null;
@@ -1317,10 +1297,10 @@ function ScheduleContent() {
     setSelectedDate(startOfDay(new Date()));
   }
 
-  function handleSelectDay(date: Date) {
+  const handleSelectDay = useCallback((date: Date) => {
     setSelectedDate(startOfDay(date));
     setViewMode("day");
-  }
+  }, []);
 
   function handleQuickAdd(date: Date = selectedDate) {
     if (!session) return;
@@ -1341,7 +1321,9 @@ function ScheduleContent() {
     setVisibilityFilter("all");
   }
 
-  if (loading) {
+  // A validated, unfiltered range is independent of the roster. Keep member
+  // selection, edits and private replies gated until their options are known.
+  if (loading && (!session || resolvingAssignee || itemsLoading || queryItemId || showForm)) {
     return <AppLoading tone="schedule" message={t("commonLoading")} />;
   }
 
@@ -1391,6 +1373,7 @@ function ScheduleContent() {
           <button
             type="button"
             className="native-press inline-flex min-h-11 shrink-0 items-center gap-1 rounded-xl px-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-50 focus-visible:ring-2 focus-visible:ring-brand-600"
+            disabled={loading}
             aria-expanded={searchOpen}
             aria-label={t("scheduleSearch")}
             onClick={() => setSearchOpen((open) => !open)}
@@ -1403,7 +1386,7 @@ function ScheduleContent() {
           type="button"
           className="tool-icon-button"
           ref={newButton}
-          disabled={busy === "create"}
+          disabled={loading || busy === "create"}
           aria-label={showForm ? t("commonCancel") : t("scheduleNew")}
           title={showForm ? t("commonCancel") : t("scheduleNew")}
           onClick={() => {
@@ -1420,7 +1403,7 @@ function ScheduleContent() {
 
       {!showForm ? (
         <>
-          {searchOpen ? (
+          {searchOpen && !loading ? (
             <ScheduleFilters
               searchText={searchText}
               assigneeFilter={assigneeFilter}
@@ -1463,7 +1446,7 @@ function ScheduleContent() {
         </>
       ) : null}
 
-      {showForm ? (
+      {showForm && !loading ? (
         <section className="section-card mb-4 flex flex-col gap-3">
           <h2 className="text-base font-semibold">{t("scheduleNew")}</h2>
           <ScheduleFields currentMemberId={session.member_id} form={form} members={activeMembers} t={t} onChange={setForm} disabled={busy === "create"} />
@@ -1500,6 +1483,7 @@ function ScheduleContent() {
           </div>
         ) : viewMode === "month" ? (
           <MonthView
+            todayKey={toDateKey(new Date())}
             groupedItems={groupedItems}
             visibleDays={visibleDays}
             selectedDate={selectedDate}
@@ -1538,7 +1522,7 @@ function ScheduleContent() {
         )}
       </section>
 
-      {selectedItem ? (
+      {selectedItem && !loading ? (
         <ScheduleDetailPanel
           item={selectedItem}
           members={activeMembers}
@@ -1616,151 +1600,6 @@ function ScheduleContent() {
   );
 }
 
-function ScheduleCard({
-  item,
-  session,
-  busy,
-  t,
-  language,
-  onOpen,
-  onToggle,
-  onDelete,
-}: {
-  item: ScheduleItem;
-  session: LocalSession;
-  busy: boolean;
-  t: ReturnType<typeof useLanguage>["t"];
-  language: ReturnType<typeof useLanguage>["language"];
-  onOpen: () => void;
-  onToggle: () => void;
-  onDelete: () => void;
-}) {
-  const canToggle = canSetScheduleItemStatus(item, session);
-  const canDelete = canManageScheduleItem(item, session);
-  const done = item.status === "done";
-  const hasReminder = Boolean(item.remind_at);
-  const tone = scheduleToneClasses(item);
-
-  return (
-    <article
-      className={`relative overflow-hidden rounded-[18px] bg-white px-3 pb-1 pl-4 pt-3 ring-1 transition ${tone.cardRing}`}
-    >
-      <span
-        aria-hidden="true"
-        className={`absolute inset-y-0 left-0 w-1 ${tone.accent}`}
-      />
-      <div className="flex items-start gap-3">
-        <div className="min-w-12 max-w-[29%] shrink-0 text-center tabular-nums">
-          <div className={`text-base font-bold leading-5 ${tone.time}`}>
-            {formatTime(item.starts_at, language)}
-          </div>
-          <div className="mt-0.5 text-xs text-slate-600">
-            {formatDate(item.starts_at, language)}
-          </div>
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-start gap-2">
-            <h2
-              className={`min-w-0 flex-1 break-words text-base font-semibold leading-5 ${
-                done ? "line-through text-slate-500" : "text-slate-900"
-              }`}
-            >
-              <button
-                type="button"
-                className="text-left [overflow-wrap:anywhere] after:absolute after:inset-0 after:rounded-2xl focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-brand-600"
-                onClick={onOpen}
-              >
-                {item.title}
-              </button>
-            </h2>
-            {item.visibility === "private" ? <LockBadge /> : null}
-          </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
-            <span className={`rounded-full px-2 py-1 font-semibold ring-1 ${tone.badge}`}>
-              {itemTypeLabel(item.item_type, t)}
-            </span>
-            <span className={item.visibility === "private" ? "font-semibold text-violet-800" : ""}>
-              {item.visibility === "family"
-                ? t("scheduleVisibilityFamily")
-                : t("scheduleVisibilityPrivate")}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="max-w-full font-medium [overflow-wrap:anywhere]">
-              {t("scheduleAssignee")}: {item.assignee_nickname}
-            </span>
-            {item.assignee_response !== "accepted" ? (
-              <span className={responseBadgeClass(item.assignee_response)}>
-                {assigneeResponseLabel(item.assignee_response, t)}
-              </span>
-            ) : null}
-            {item.recurrence_rule && item.recurrence_rule !== "none" ? (
-              <>
-                <span className="hidden">·</span>
-                <span className="rounded-full bg-emerald-50 px-2 py-1 font-medium text-emerald-700 ring-1 ring-emerald-100">
-                  {recurrenceLabel(item.recurrence_rule, t)}
-                </span>
-              </>
-            ) : null}
-          </div>
-          {item.ends_at ? (
-            <p className="mt-1 break-words text-xs font-medium text-slate-600">
-              {t("scheduleEndTime")} · {toDateKey(new Date(item.starts_at)) === toDateKey(new Date(item.ends_at))
-                ? "" : formatDate(item.ends_at, language) + " "}{formatTime(item.ends_at, language)}
-            </p>
-          ) : null}
-          {hasReminder && item.remind_at ? (
-            <div className="mt-2 inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-xl bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700 ring-1 ring-amber-100">
-              <span>
-                {t("scheduleReminderTime")}:{" "}
-                {toDateKey(new Date(item.remind_at)) !== toDateKey(new Date(item.starts_at))
-                  ? formatDate(item.remind_at, language) + " " : ""}
-                {formatTime(item.remind_at, language)}
-              </span>
-              <span className="h-1 w-1 rounded-full bg-amber-300" />
-              <span>
-                {item.reminded_at
-                  ? t("scheduleReminderSent")
-                  : t("scheduleReminderPending")}
-              </span>
-            </div>
-          ) : null}
-          {item.note ? (
-            <p className="mt-1.5 line-clamp-2 whitespace-pre-wrap text-sm leading-5 text-slate-600 [overflow-wrap:anywhere]">
-              {item.note}
-            </p>
-          ) : null}
-        </div>
-      </div>
-
-      <div className="relative mt-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t border-stone-100 pt-1 empty:hidden">
-        {canToggle ? (
-          <button
-            type="button"
-            className="btn-ghost !justify-start !px-1 !text-brand-700"
-            disabled={busy}
-            onClick={onToggle}
-          >
-            <span aria-hidden="true" className={`h-4 w-4 rounded-full border-2 border-brand-600 ${done ? "bg-brand-500" : ""}`} />
-            {done ? t("scheduleRestore") : t("scheduleDone")}
-          </button>
-        ) : null}
-        {canDelete ? (
-          <button
-            type="button"
-            className={`btn-ghost min-w-0 px-2 text-sm !text-rose-700 hover:bg-rose-50 ${
-              canToggle ? "" : "col-span-2 justify-self-end"
-            }`}
-            disabled={busy}
-            onClick={onDelete}
-          >
-            {t("scheduleDelete")}
-          </button>
-        ) : null}
-      </div>
-    </article>
-  );
-}
-
 function ScheduleRangeControl({
   viewMode,
   selectedDate,
@@ -1786,6 +1625,7 @@ function ScheduleRangeControl({
   const [jumpDate, setJumpDate] = useState("");
   const jumpRef = useRef<HTMLButtonElement>(null);
   const includesToday = rangeContainsToday(viewMode, selectedDate);
+  const title = rangeTitle(viewMode, selectedDate, language);
   const holiday = viewMode !== "month" ? getJapanHoliday(selectedDate) : null;
 
   return (
@@ -1821,13 +1661,13 @@ function ScheduleRangeControl({
           ref={jumpRef}
           className="native-press flex min-h-11 min-w-0 flex-1 flex-wrap items-center justify-center gap-x-1 rounded-xl px-1 text-center text-sm font-bold tabular-nums text-ink"
           aria-expanded={jumpOpen}
-          aria-label={t("scheduleJump") + " · " + rangeTitle(viewMode, selectedDate, language)}
+          aria-label={t("scheduleJump") + " · " + title}
           onClick={() => {
             setJumpDate(toDateInput(selectedDate));
             setJumpOpen(!jumpOpen);
           }}
         >
-          <span>{rangeTitle(viewMode, selectedDate, language)}</span>
+          <span>{title}</span>
           <ChevronDownIcon className="h-4 w-4" aria-hidden />
           {holiday ? <HolidayChip holiday={holiday} compact /> : null}
         </button>
@@ -1869,463 +1709,6 @@ function ScheduleRangeControl({
   );
 }
 
-function ScheduleFilters({
-  searchText,
-  assigneeFilter,
-  assigneeUnavailable,
-  typeFilter,
-  visibilityFilter,
-  members,
-  hasActiveFilters,
-  currentMemberId,
-  matchCount,
-  openOnly,
-  onToggleOpenOnly,
-  open,
-  t,
-  onSearchTextChange,
-  onAssigneeFilterChange,
-  onTypeFilterChange,
-  onVisibilityFilterChange,
-  onToggleOpen,
-  onClear,
-}: {
-  searchText: string;
-  assigneeFilter: ScheduleAssigneeFilter;
-  assigneeUnavailable: boolean;
-  typeFilter: ScheduleTypeFilter;
-  visibilityFilter: ScheduleVisibilityFilter;
-  members: FamilyMember[];
-  hasActiveFilters: boolean;
-  currentMemberId: string;
-  matchCount: number | null;
-  openOnly: boolean;
-  onToggleOpenOnly: () => void;
-  open: boolean;
-  t: ReturnType<typeof useLanguage>["t"];
-  onSearchTextChange: (value: string) => void;
-  onAssigneeFilterChange: (value: ScheduleAssigneeFilter) => void;
-  onTypeFilterChange: (value: ScheduleTypeFilter) => void;
-  onVisibilityFilterChange: (value: ScheduleVisibilityFilter) => void;
-  onToggleOpen: () => void;
-  onClear: () => void;
-}) {
-  const filterFields = (
-    <div
-      className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3"
-    >
-      <label>
-        <span className="sr-only">{t("scheduleAssignee")}</span>
-        <select
-          className="field h-10 rounded-xl"
-          value={assigneeFilter}
-          onChange={(event) =>
-            onAssigneeFilterChange(
-              event.target.value as ScheduleAssigneeFilter,
-            )
-          }
-        >
-          <option value="all">{t("scheduleAllAssignees")}</option>
-          {assigneeUnavailable ? (
-            <option value={assigneeFilter} disabled>{t("scheduleUnavailableAssignee")}</option>
-          ) : null}
-          {members.map((member) => (
-            <option key={member.id} value={member.id}>
-              {member.nickname}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        <span className="sr-only">{t("scheduleType")}</span>
-        <select
-          className="field h-10 rounded-xl"
-          value={typeFilter}
-          onChange={(event) =>
-            onTypeFilterChange(event.target.value as ScheduleTypeFilter)
-          }
-        >
-          {TYPE_FILTERS.map((value) => (
-            <option key={value} value={value}>
-              {typeFilterLabel(value, t)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        <span className="sr-only">{t("scheduleVisibility")}</span>
-        <select
-          className="field h-10 rounded-xl"
-          value={visibilityFilter}
-          onChange={(event) =>
-            onVisibilityFilterChange(
-              event.target.value as ScheduleVisibilityFilter,
-            )
-          }
-        >
-          {VISIBILITY_FILTERS.map((value) => (
-            <option key={value} value={value}>
-              {visibilityFilterLabel(value, t)}
-            </option>
-          ))}
-        </select>
-      </label>
-    </div>
-  );
-  const activeFilterNotice = hasActiveFilters ? (
-    <div
-      className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3"
-    >
-      <span className="truncate text-xs font-medium text-slate-500">
-        <span role="status">{matchCount === null ? t("commonLoading") : t("scheduleItemCount", { count: matchCount })}</span>
-      </span>
-      <button
-        type="button"
-        className="min-h-11 shrink-0 text-sm font-semibold text-brand-600"
-        onClick={onClear}
-      >
-        {t("scheduleClearFilters")}
-      </button>
-    </div>
-  ) : null;
-
-  return (
-    <section className="mb-3 rounded-[18px] bg-white p-3" aria-label={t("scheduleSearch")}>
-      <div className="flex items-center gap-2">
-        <label className="min-w-0 flex-1">
-          <span className="sr-only">{t("scheduleSearch")}</span>
-          <input
-            className="field rounded-xl"
-            value={searchText}
-            maxLength={40}
-            type="search" autoComplete="off" enterKeyHint="search"
-            placeholder={t("scheduleSearchPlaceholder")}
-            onChange={(event) => onSearchTextChange(event.target.value)}
-          />
-        </label>
-        <button
-          type="button"
-          className={`min-h-11 shrink-0 rounded-xl px-3 text-sm font-semibold transition ${
-            open || hasActiveFilters
-              ? "bg-brand-50 text-brand-700 ring-1 ring-brand-100"
-              : "bg-slate-50 text-slate-700 ring-1 ring-slate-200"
-          }`}
-          onClick={onToggleOpen}
-          aria-expanded={open}
-        >
-          {hasActiveFilters ? t("scheduleFiltersActive") : t("scheduleFilters")}
-        </button>
-      </div>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <button type="button" className="choice-button" aria-pressed={assigneeFilter === currentMemberId}
-          onClick={() => onAssigneeFilterChange(assigneeFilter === currentMemberId ? "all" : currentMemberId)}>
-          {t("scheduleMineOnly")}
-        </button>
-        <button type="button" className="choice-button" aria-pressed={openOnly} onClick={onToggleOpenOnly}>
-          {t("scheduleActiveOnly")}
-        </button>
-      </div>
-      {open ? filterFields : null}
-      {activeFilterNotice}
-    </section>
-  );
-}
-
-function HolidayChip({
-  holiday,
-  compact = false,
-}: {
-  holiday: JapanHoliday;
-  compact?: boolean;
-}) {
-  return (
-    <span
-      className={`inline-flex max-w-full shrink-0 items-center rounded-full bg-rose-50 font-semibold text-rose-700 ring-1 ring-rose-100 ${
-        compact ? "px-2 py-0.5 text-[11px]" : "mt-1 px-2 py-0.5 text-[11px]"
-      }`}
-      title={holiday.name}
-    >
-      <span className="mr-1 rounded-full bg-rose-100 px-1 text-[10px] leading-4">
-        休
-      </span>
-      <span className="max-w-[7rem] truncate">{holiday.name}</span>
-    </span>
-  );
-}
-
-function MyTodaySection({
-  items,
-  t,
-  language,
-  onOpen,
-}: {
-  items: ScheduleItem[];
-  t: ReturnType<typeof useLanguage>["t"];
-  language: ReturnType<typeof useLanguage>["language"];
-  onOpen: (itemId: string) => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const preview = expanded ? items : items.slice(0, 2);
-
-  return (
-    <section className="mb-2 overflow-hidden rounded-2xl bg-white px-3">
-      <div className="flex items-center gap-2">
-        <CalendarDaysIcon className="h-6 w-6" aria-hidden="true" />
-        <h2 className="min-w-0 flex-1 py-1 text-sm font-semibold text-ink">
-          {items.length ? t("scheduleMyToday") : t("scheduleMyTodayEmpty")}
-        </h2>
-        {items.length > 2 && (
-          <button type="button" className="btn-ghost !px-2 !text-brand-800" aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}>
-            {expanded ? t("commonShowLess") : t("scheduleMoreItems", { count: items.length - 2 })}
-          </button>
-        )}
-      </div>
-      {preview.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          className="flex min-h-11 w-full items-center gap-2 border-t border-stone-100 text-left text-sm font-medium text-ink hover:bg-brand-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600"
-          onClick={() => onOpen(item.id)}
-        >
-          <span className="shrink-0 font-bold tabular-nums text-brand-700">
-            {formatTime(item.starts_at, language)}
-          </span>
-          <span className="min-w-0 flex-1 truncate">{item.title}</span>
-          {item.visibility === "private" ? <LockBadge /> : null}
-          <ChevronRightIcon className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
-        </button>
-      ))}
-    </section>
-  );
-}
-
-function ScheduleEmptyState({
-  hasActiveFilters,
-  t,
-  onQuickAdd,
-}: {
-  hasActiveFilters: boolean;
-  t: ReturnType<typeof useLanguage>["t"];
-  onQuickAdd: () => void;
-}) {
-  return (
-    <div className="section-card text-center">
-      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-50 text-2xl">
-        {hasActiveFilters ? <MagnifyingGlassIcon className="h-6 w-6" aria-hidden /> : <CalendarDaysIcon className="h-8 w-8" aria-hidden />}
-      </div>
-      <h2 className="mt-3 text-base font-semibold text-slate-900">
-        {hasActiveFilters
-          ? t("scheduleSearchEmptyTitle")
-          : t("scheduleNoPlanTitle")}
-      </h2>
-      <p className="mt-1 text-sm leading-6 text-slate-500">
-        {hasActiveFilters
-          ? t("scheduleSearchEmptyDescription")
-          : t("scheduleNoPlanDescription")}
-      </p>
-      {!hasActiveFilters ? (
-        <button
-          type="button"
-          className="btn-primary mt-4"
-          onClick={onQuickAdd}
-        >
-          {t("scheduleNewForDay")}
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
-function DayView({
-  items,
-  session,
-  busy,
-  hasActiveFilters,
-  t,
-  language,
-  onOpen,
-  onQuickAdd,
-  onToggle,
-  onDelete,
-}: {
-  items: ScheduleItem[];
-  session: LocalSession;
-  busy: string | null;
-  hasActiveFilters: boolean;
-  t: ReturnType<typeof useLanguage>["t"];
-  language: ReturnType<typeof useLanguage>["language"];
-  onOpen: (itemId: string) => void;
-  onQuickAdd: () => void;
-  onToggle: (item: ScheduleItem) => void;
-  onDelete: (item: ScheduleItem) => void;
-}) {
-  if (items.length === 0) {
-    return (
-      <ScheduleEmptyState
-        hasActiveFilters={hasActiveFilters}
-        t={t}
-        onQuickAdd={onQuickAdd}
-      />
-    );
-  }
-
-  const open = items.filter((item) => item.status !== "done");
-  const done = items.filter((item) => item.status === "done");
-  const renderCard = (item: ScheduleItem) => (
-    <ScheduleCard key={item.id} item={item} session={session} busy={busy === item.id} t={t}
-      language={language} onOpen={() => onOpen(item.id)}
-      onToggle={() => onToggle(item)} onDelete={() => onDelete(item)} />
-  );
-  return (
-    <div className="flex flex-col gap-3">
-      {open.map(renderCard)}
-      {done.length > 0 && (
-        <details open className="group">
-          <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-slate-700">
-            {t("scheduleStatusDone")} · {done.length}
-          </summary>
-          <div className="flex flex-col gap-3">{done.map(renderCard)}</div>
-        </details>
-      )}
-    </div>
-  );
-}
-
-function WeekView({
-  onSelectDay,
-  onQuickAdd,
-  groupedItems,
-  visibleDays,
-  session,
-  busy,
-  t,
-  language,
-  onOpen,
-  onToggle,
-  onDelete,
-}: {
-  onSelectDay: (day: Date) => void;
-  onQuickAdd: (day: Date) => void;
-  groupedItems: Map<string, ScheduleItem[]>;
-  visibleDays: Date[];
-  session: LocalSession;
-  busy: string | null;
-  t: ReturnType<typeof useLanguage>["t"];
-  language: ReturnType<typeof useLanguage>["language"];
-  onOpen: (itemId: string) => void;
-  onToggle: (item: ScheduleItem) => void;
-  onDelete: (item: ScheduleItem) => void;
-}) {
-  return (
-    <>
-      {visibleDays.map((day) => {
-        const dayItems = groupedItems.get(toDateKey(day)) ?? [];
-        const holiday = getJapanHoliday(day);
-        return (
-          <section key={toDateKey(day)} className={dayItems.length
-            ? "flex flex-col gap-2"
-            : "flex flex-wrap items-center justify-between gap-2 border-t border-stone-200"}>
-            <div className="flex flex-1 items-center gap-2">
-              <h2 className="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-sm font-semibold">
-                <button type="button" onClick={() => onSelectDay(day)}
-                  aria-label={t("schedulePickDay", { date: formatWeekDayTitle(day, language) })}
-                  aria-current={toDateKey(day) === toDateKey(new Date()) ? "date" : undefined}
-                  className="min-h-11 rounded-xl px-1 text-slate-700 aria-[current=date]:bg-brand-100 aria-[current=date]:text-brand-950">
-                  {formatWeekDayTitle(day, language)}
-                </button>
-                {holiday ? <HolidayChip holiday={holiday} compact /> : null}
-              </h2>
-              {!dayItems.length && <span className="max-w-[48%] text-sm text-slate-600">{t("scheduleDayEmpty")}</span>}
-              <button type="button" className="btn-ghost btn-icon shrink-0"
-                onClick={() => onQuickAdd(day)}
-                aria-label={t("scheduleAddOn", { date: formatWeekDayTitle(day, language) })}>
-                <PlusIcon className="h-6 w-6" aria-hidden />
-              </button>
-            </div>
-            {dayItems.length === 0 ? null : (
-              dayItems.map((item) => (
-                <ScheduleCard
-                  key={item.id}
-                  item={item}
-                  session={session}
-                  busy={busy === item.id}
-                  t={t}
-                  language={language}
-                  onOpen={() => onOpen(item.id)}
-                  onToggle={() => onToggle(item)}
-                  onDelete={() => onDelete(item)}
-                />
-              ))
-            )}
-          </section>
-        );
-      })}
-    </>
-  );
-}
-
-type ScheduleTone = "schedule" | "todo" | "reminder" | "private" | "done";
-
-interface ScheduleToneClasses {
-  accent: string;
-  badge: string;
-  cardRing: string;
-  monthChip: string;
-  time: string;
-}
-
-function scheduleItemTone(item: ScheduleItem): ScheduleTone {
-  if (item.status === "done") return "done";
-  if (item.visibility === "private") return "private";
-  return item.item_type;
-}
-
-function scheduleToneClasses(item: ScheduleItem): ScheduleToneClasses {
-  switch (scheduleItemTone(item)) {
-    case "todo":
-      return {
-        accent: "bg-violet-500",
-        badge: "bg-violet-50 text-violet-700 ring-violet-100",
-        cardRing: "ring-slate-100 hover:ring-violet-100",
-        monthChip: "bg-violet-100 text-violet-900 ring-violet-200",
-        time: "text-violet-700",
-      };
-    case "reminder":
-      return {
-        accent: "bg-amber-400",
-        badge: "bg-amber-50 text-amber-700 ring-amber-100",
-        cardRing: "ring-slate-100 hover:ring-amber-100",
-        monthChip: "bg-amber-300 text-amber-950 ring-amber-200",
-        time: "text-amber-700",
-      };
-    case "private":
-      return {
-        accent: "bg-fuchsia-500",
-        badge: "bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-100",
-        cardRing: "ring-slate-100 hover:ring-fuchsia-100",
-        monthChip: "bg-fuchsia-100 text-fuchsia-900 ring-fuchsia-200",
-        time: "text-fuchsia-700",
-      };
-    case "done":
-      return {
-        accent: "bg-slate-300",
-        badge: "bg-slate-100 text-slate-500 ring-slate-200",
-        cardRing: "ring-slate-100",
-        monthChip: "bg-slate-200 text-slate-500 ring-slate-200 line-through",
-        time: "text-slate-500",
-      };
-    default:
-      return {
-        accent: "bg-brand-500",
-        badge: "bg-brand-50 text-brand-700 ring-brand-100",
-        cardRing: "ring-slate-100 hover:ring-brand-100",
-        monthChip: "bg-brand-100 text-brand-950 ring-brand-200",
-        time: "text-brand-700",
-      };
-  }
-}
-
 function dayNumberClass({
   day,
   isHoliday,
@@ -2350,7 +1733,8 @@ function dayNumberClass({
   return `${base} text-slate-700`;
 }
 
-function MonthView({
+const MonthView = memo(function MonthView({
+  todayKey,
   groupedItems,
   visibleDays,
   selectedDate,
@@ -2359,6 +1743,7 @@ function MonthView({
   onSelectDay,
   onOpen,
 }: {
+  todayKey: string;
   groupedItems: Map<string, ScheduleItem[]>;
   visibleDays: Date[];
   selectedDate: Date;
@@ -2367,7 +1752,6 @@ function MonthView({
   onSelectDay: (date: Date) => void;
   onOpen: (itemId: string) => void;
 }) {
-  const todayKey = toDateKey(new Date());
   const selectedKey = toDateKey(selectedDate);
   const selectedMonth = selectedDate.getMonth();
   const weekDayLabels = useMemo(() => weekDaysForLocale(language), [language]);
@@ -2478,7 +1862,7 @@ function MonthView({
       </div>
     </section>
   );
-}
+});
 
 function ScheduleMonthChip({
   item,
@@ -2601,23 +1985,6 @@ function reminderOffsetsFromItem(item: ScheduleItem): ScheduleReminderOffset[] {
   if (diffMinutes === 60) return [60];
   if (diffMinutes === 1440) return [1440];
   return [0];
-}
-
-function typeFilterLabel(
-  value: ScheduleTypeFilter,
-  t: ReturnType<typeof useLanguage>["t"],
-): string {
-  if (value === "all") return t("scheduleAllTypes");
-  return itemTypeLabel(value, t);
-}
-
-function visibilityFilterLabel(
-  value: ScheduleVisibilityFilter,
-  t: ReturnType<typeof useLanguage>["t"],
-): string {
-  if (value === "all") return t("scheduleAllVisibility");
-  if (value === "private") return t("scheduleVisibilityPrivate");
-  return t("scheduleVisibilityFamily");
 }
 
 function readScheduleLocation(params: Pick<URLSearchParams, "get" | "getAll">) {
@@ -2744,8 +2111,7 @@ function rangeContainsToday(
   return today >= range.start.getTime() && today < range.end.getTime();
 }
 
-function daysForView(mode: ScheduleViewMode, selectedDate: Date): Date[] {
-  const range = getRange(mode, selectedDate);
+function daysForView(range: ReturnType<typeof getRange>): Date[] {
   const days: Date[] = [];
   for (let day = range.start; day < range.end; day = addDays(day, 1)) {
     days.push(day);
@@ -2753,9 +2119,7 @@ function daysForView(mode: ScheduleViewMode, selectedDate: Date): Date[] {
   return days;
 }
 
-function calendarDaysForMonth(selectedDate: Date): Date[] {
-  const monthStart = startOfMonth(selectedDate);
-  const monthEnd = addMonths(monthStart, 1);
+function calendarDaysForMonth(monthStart: Date, monthEnd: Date): Date[] {
   const gridStart = startOfCalendarWeek(monthStart);
   const endWeekStart = startOfCalendarWeek(addDays(monthEnd, -1));
   const gridEnd = addDays(endWeekStart, 7);
@@ -2820,10 +2184,6 @@ function reminderToIso(
   const maxOffset = Math.max(...offsets);
   date.setMinutes(date.getMinutes() - maxOffset);
   return date.toISOString();
-}
-
-function formatWeekDayTitle(date: Date, language: string): string {
-  return calendarLabel(date, language, "dayTitle");
 }
 
 function weekDaysForLocale(language: string): string[] {

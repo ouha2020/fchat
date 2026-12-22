@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { makeMessage } from "@/tests/helpers/messages";
-import { createChatTimeline, firstExpandedRow } from "./chatTimeline";
+import { createChatTimeline, firstExpandedRow, reuseChatRows } from "./chatTimeline";
 import { mergeMessagesById } from "./messageList";
 
 describe("incremental chat timeline", () => {
@@ -81,4 +81,18 @@ describe("incremental chat timeline", () => {
     expect(timeline.remove("first").map(m => m.id)).toEqual(["last", "middle"]);
     expect(timeline.takeReceipts().map(m => m.id)).toEqual(["last", "middle"]);
   });
+});
+
+it("reuses unchanged rows without hiding roster changes or card updates", () => {
+  const empty: object[] = [];
+  expect(reuseChatRows(empty, [])).toBe(empty);
+  const rows = [{ id: "a", nickname: "A", avatar: null }, { id: "b", nickname: "B", avatar: null }];
+  expect(reuseChatRows(rows, rows.map(row => ({ ...row })))).toBe(rows);
+  const next = reuseChatRows(rows, [{ ...rows[0] }, { ...rows[1], nickname: "C" }]);
+  expect(next[0]).toBe(rows[0]);
+  expect(next[1].nickname).toBe("C");
+  expect(reuseChatRows(rows, rows.slice().reverse())).not.toBe(rows);
+  expect(reuseChatRows(rows, [])).toEqual([]);
+  const cards = [{ status: { done: false } }];
+  expect(reuseChatRows(cards, [{ status: { done: true } }])[0].status.done).toBe(true);
 });

@@ -1,11 +1,6 @@
 import { getImageProps } from "next/image";
-import { familyIconProps } from "@/components/ui/FamilyIcons";
+import { HomeIcon, UsersIcon } from "@/components/ui/FamilyIcons";
 import WelcomePage from "./WelcomePage";
-
-function WelcomeIcon({ name }: { name: "home" | "members" }) {
-  const { props } = getImageProps(familyIconProps(name));
-  return <picture className="contents"><img {...props} alt="" /></picture>;
-}
 
 // The two CSS crops use one responsive source. Compute its srcset at build
 // time and let the browser share the eager request across both windows.
@@ -21,6 +16,6 @@ export default function HomePage() {
   });
   return (
     <WelcomePage artwork={<picture><img {...props} alt="" /></picture>}
-      createIcon={<WelcomeIcon name="home" />} joinIcon={<WelcomeIcon name="members" />} />
+      createIcon={<HomeIcon />} joinIcon={<UsersIcon />} />
   );
 }

@@ -161,3 +161,23 @@ export function createChatTimeline() {
     },
   };
 }
+
+// Passive roster, card and notice reads often return the same rows. Preserve
+// object identity at unchanged positions, including across partial updates.
+// Changed nested values are intentionally treated as new data.
+export function reuseChatRows<T extends object>(current: T[], incoming: T[]): T[] {
+  if (!incoming.length) return current.length ? incoming : current;
+  let changed = current.length !== incoming.length;
+  const next = incoming.map((row, index) => {
+    const prior = current[index];
+    if (prior === row) return prior;
+    if (prior) {
+      const keys = Object.keys(row) as (keyof T)[];
+      if (keys.length === Object.keys(prior).length &&
+          keys.every(key => Object.hasOwn(prior, key) && Object.is(prior[key], row[key]))) return prior;
+    }
+    changed = true;
+    return row;
+  });
+  return changed ? next : current;
+}

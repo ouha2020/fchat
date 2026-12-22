@@ -1,15 +1,10 @@
-export type Language = "zh" | "ja" | "en";
+import { ENTRY_ZH, loadEntryLanguage, translateWithFallback, type Language } from "./entryLanguage";
 
-export const LANGUAGE_OPTIONS: { value: Language; label: string }[] = [
-  { value: "zh", label: "中文" },
-  { value: "ja", label: "日本語" },
-  { value: "en", label: "English" },
-];
-
-const STORAGE_KEY = "family-chat:language";
-
+export { detectBrowserLanguage, getStoredLanguage, isLanguageLoaded, LANGUAGE_OPTIONS, normalizeLanguage, saveLanguage,
+  type Language } from "./entryLanguage";
 
 const ZH_DICTIONARY = {
+  ...ENTRY_ZH,
   settingsUnknownPush: "状态待确认",
   recordAudienceChanged: "日程或收件人已变更，这条记录未发送。",
   chatDetails: "消息详情",
@@ -36,16 +31,10 @@ const ZH_DICTIONARY = {
   voiceManualHint: "正在录音，请在 60 秒内发送",
   voicePreview: "试听待重发的语音",
   chatFirstNew: "定位到第一条新消息",
-  commonConfirm: "确认",
   dialogCurrentPassword: "当前密码",
   dialogMinLength: "密码至少 {count} 位",
-  dialogTitle: "对话框",
-  dialogChangeAdmin: "修改管理密码",
-  dialogResetAdmin: "重置管理密码",
   dialogConfirmReset: "确认重置",
   dialogAdminNote: "使用家庭创建者邮箱账号确认身份，密码不会通过邮件发送。",
-  dialogGotIt: "知道了",
-  toastDismiss: "关闭提示 {message}",
   accountHidePassword: "隐藏{label}",
   accountShowPassword: "显示{label}",
   accountPasswordHint: "至少 8 位",
@@ -127,16 +116,10 @@ const ZH_DICTIONARY = {
   chatRefreshOffline: "刷新失败，当前离线",
   chatRefreshLocked: "刷新失败，消息仍在同步",
   chatRefreshPartial: "部分内容刷新失败",
-  welcomeTagline: "让家人的每一天，更轻松一点。",
-  welcomeCreate: "创建家庭",
-  welcomeCreateHint: "使用受邀邮箱注册",
-  welcomeJoinHint: "输入家人分享的家庭代码",
-  welcomeExisting: "你已创建过家庭，正在进入家人聊天室。",
   settingsBackToMe: "返回个人页",
   settingsChatLink: "聊天",
   chatKeyboardHint: "按 ↑ 或 ↓ 浏览消息，按 Enter 打开操作菜单。",
   registerJoinLink: "已有家庭代码？直接加入",
-  joinTitle: "加入家庭",
   joinSubtitle: "用家人分享的家庭代码加入，无需注册。",
   joinForgotCode: "找回代码",
   joinCreatorEmail: "创建家庭的邮箱",
@@ -167,8 +150,6 @@ const ZH_DICTIONARY = {
   chatToolKeeper: "家庭助理",
   keeperExitWhisperFirst: "请先退出悄悄话，再使用家庭助理。",
   chatSearchShort: "搜索",
-  appTitle: "家人聊天室",
-  commonLoading: "加载中…",
   mediaLoadFailed: "无法加载",
   error_email_required: "请输入邮箱",
   error_invalid_email: "邮箱格式不正确",
@@ -187,10 +168,8 @@ const ZH_DICTIONARY = {
   authLoginTitle: "登录",
   authLoginSubtitle: "登录后会继续未完成的家庭创建流程。",
   authLoginBusy: "登录中…",
-  authLoginButton: "登录",
   authLoginFailed: "登录失败，请稍后重试",
   authRegisterLink: "注册邮箱",
-  authForgotLink: "忘记密码",
   authRejoinRestored: "已恢复 {nickname} 的家庭身份",
   authRegisterTitle: "注册邮箱",
   authRegisterSubtitle: "请用受邀邮箱注册。家庭代码将发送到该邮箱。",
@@ -247,12 +226,10 @@ const ZH_DICTIONARY = {
   authCreateFailed: "创建家庭失败，请稍后重试",
   authNeedOwnerLogin: "请先用创建家庭的邮箱账号登录",
   settingsAccountPasswordChanged: "密码已修改，请重新登录",
-  settingsChangeAccountPassword: "修改密码",
   settingsFamilyCodeCopied: "家庭代码已复制",
   settingsInviteCopied: "邀请文案已复制",
   commonBackToChat: "返回聊天",
   commonSend: "发送",
-  commonCancel: "取消",
   commonYes: "是",
   commonNo: "否",
   commonAdmin: "管理员",
@@ -261,9 +238,6 @@ const ZH_DICTIONARY = {
   roleFather: "爸爸",
   roleMother: "妈妈",
   roleChild: "孩子",
-  envTitle: "尚未配置 Supabase",
-  envBody:
-    "请将 .env.local.example 复制为 .env.local，并填写 NEXT_PUBLIC_SUPABASE_URL 和 NEXT_PUBLIC_SUPABASE_ANON_KEY，再在 Supabase 后台执行 supabase/schema.sql。",
   homeFamilyCode: "家庭代码",
   homeNickname: "你的昵称",
   homeNicknamePlaceholder: "比如：小明",
@@ -477,7 +451,6 @@ const ZH_DICTIONARY = {
   settingsResetCode: "重置家庭代码",
   settingsAllowJoin: "允许新成员加入",
   settingsSession: "会话",
-  settingsLanguage: "语言",
   settingsPushTitle: "消息与日程通知",
   settingsPushDescription: "只更改这台设备的通知，其他设备不受影响。",
   settingsPushPrivacyNote: "开启后会保存当前设备的推送订阅，只用于接收新消息和日程提醒。通知不会包含消息正文、日程标题、位置坐标、图片或语音链接，可随时停止。",
@@ -656,7 +629,6 @@ const ZH_DICTIONARY = {
   scheduleReminderRetrying: "发送失败，稍后重试",
   scheduleReminderDeliveryMembers: "成员提醒状态",
   scheduleReminderDeliveryCount: "投递 {count} 条",
-  scheduleReminderForegroundToast: "日程时间到了，请查看家庭日程。",
   scheduleReminderSnoozed: "已稍后提醒",
   scheduleReminderSnooze5: "5 分钟后",
   scheduleReminderSnooze10: "10 分钟后",
@@ -842,66 +814,8 @@ type MissingKeys = Exclude<keyof typeof import("./locales/ja").JA_DICTIONARY, ke
 const _zhCoversJa: MissingKeys extends never ? true : never = true;
 void _zhCoversJa;
 
-const loadedDictionaries: Partial<Record<Language, Record<string, string>>> = {
-  zh: ZH_DICTIONARY,
-};
-const pendingLanguageLoads = new Map<Language, Promise<Record<string, string>>>();
-
-export function isLanguageLoaded(language: Language): boolean {
-  return Boolean(loadedDictionaries[language]);
-}
-
 export function loadLanguageDictionary(language: Language): Promise<Record<string, string>> {
-  const existing = loadedDictionaries[language];
-  if (existing) return Promise.resolve(existing);
-  const pending = pendingLanguageLoads.get(language);
-  if (pending) return pending;
-
-  const promise = (
-    language === "ja"
-      ? import("./locales/ja").then((mod) => mod.JA_DICTIONARY)
-      : import("./locales/en").then((mod) => mod.EN_DICTIONARY)
-  ).then((dict) => {
-    loadedDictionaries[language] = dict;
-    pendingLanguageLoads.delete(language);
-    return dict;
-  }).catch((error) => {
-    pendingLanguageLoads.delete(language);
-    throw error;
-  });
-
-  pendingLanguageLoads.set(language, promise);
-  return promise;
-}
-
-export function normalizeLanguage(value: string | null | undefined): Language | null {
-  if (!value) return null;
-  const lower = value.toLowerCase();
-  if (lower.startsWith("zh")) return "zh";
-  if (lower.startsWith("ja")) return "ja";
-  if (lower.startsWith("en")) return "en";
-  return null;
-}
-
-export function detectBrowserLanguage(): Language {
-  if (typeof navigator === "undefined") return "zh";
-  const candidates = [navigator.language, ...(navigator.languages ?? [])];
-  for (const candidate of candidates) {
-    const normalized = normalizeLanguage(candidate);
-    if (normalized) return normalized;
-  }
-  return "zh";
-}
-
-export function getStoredLanguage(): Language {
-  if (typeof window === "undefined") return "zh";
-  const stored = normalizeLanguage(window.localStorage.getItem(STORAGE_KEY));
-  return stored ?? detectBrowserLanguage();
-}
-
-export function saveLanguage(language: Language): void {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(STORAGE_KEY, language);
+  return language === "zh" ? Promise.resolve(ZH_DICTIONARY) : loadEntryLanguage(language);
 }
 
 export function translate(
@@ -909,12 +823,5 @@ export function translate(
   key: TranslationKey,
   vars?: Record<string, string | number>,
 ): string {
-  const table = loadedDictionaries[language];
-  const zhTable = ZH_DICTIONARY as Record<string, string>;
-  let text: string = table?.[key] ?? zhTable[key] ?? key;
-  if (!vars) return text;
-  for (const [name, value] of Object.entries(vars)) {
-    text = text.replaceAll(`{${name}}`, String(value));
-  }
-  return text;
+  return translateWithFallback(ZH_DICTIONARY, language, key, vars);
 }

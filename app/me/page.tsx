@@ -31,7 +31,7 @@ import { isMediaCacheGenerationCurrent, mediaCacheGeneration } from "@/lib/media
 import { prepareAvatarImage } from "@/lib/imageCompression";
 import { createLatestRequestGate } from "@/lib/latestRequest";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
-import { validateMember } from "@/lib/familyService";
+import { validateMemberPage } from "@/lib/documentMemberCheck";
 import { notifyMemberProfileChanged } from "@/lib/memberProfileEvents";
 import { getPersonalDashboard } from "@/lib/personalDashboardService";
 import { isSupabaseConfigured } from "@/lib/supabaseClient";
@@ -134,10 +134,7 @@ export default function MePage() {
 
     async function run() {
       try {
-        const fresh = await validateMember(
-          localSession.member_id,
-          localSession.member_token,
-        );
+        const fresh = await validateMemberPage("/me", localSession, context);
         if (!isCurrent()) return;
         if (!fresh) {
           clearSession();

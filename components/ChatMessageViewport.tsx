@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { observeChatMessage } from "@/lib/chatViewportObserver";
 
 /** Keep message anchors and component state while deferring off-screen media and paint. */
 export default function ChatMessageViewport({
+  scrollRoot,
   registerNode,
   messageId,
   forceActive = false,
@@ -15,6 +16,7 @@ export default function ChatMessageViewport({
   compactContent,
   children,
 }: {
+  scrollRoot: RefObject<HTMLDivElement | null>;
   registerNode: (node: HTMLDivElement | null) => void;
   messageId?: string;
   forceActive?: boolean;
@@ -54,8 +56,8 @@ export default function ChatMessageViewport({
       height: !measure ? undefined : height => {
         if (!element.style.blockSize) setMeasuredHeight(height);
       },
-    });
-  }, [observe, measure]);
+    }, scrollRoot.current ?? undefined);
+  }, [observe, measure, scrollRoot]);
 
   useLayoutEffect(() => {
     if (compact || !restoreLink.current) return;

@@ -6,7 +6,8 @@ import { captureMessageCacheContext, isMessageContextCurrent, messageIdentityMat
 import { requestMemberValidation, safeRestoreSession, type RestoreSessionResult } from "./memberRestore";
 import { isSupabaseConfigured } from "./supabaseConfig";
 
-type EntryPath = "/" | "/chat" | "/schedule";
+type MemberPage = "/album" | "/me" | "/members" | "/settings";
+export type EntryPath = "/" | "/chat" | "/schedule" | MemberPage;
 type EntryCheck = {
   path: EntryPath;
   device: string;
@@ -53,8 +54,14 @@ export function restoreEntryMember(path: EntryPath, local: LocalSession, context
       messageIdentityMatches(check.context.identity, local) && isMessageContextCurrent(check.context)) {
     return check.result;
   }
-  // Calendar navigation always has its own validation and cannot consume
-  // or create a welcome → chat handoff.
-  if (path === "/schedule") return requestMemberValidation(local.member_id, local.member_token);
+  // Other member pages have their own validation. Only the welcome and
+  // chat routes participate in the one-way handoff.
+  if (path !== "/" && path !== "/chat") return requestMemberValidation(local.member_id, local.member_token);
   return safeRestoreSession(local.member_id, local.member_token, path === "/chat" ? "chat" : undefined);
+}
+
+export async function validateMemberPage(path: MemberPage, local: LocalSession, context: MessageCacheContext) {
+  const result = await restoreEntryMember(path, local, context);
+  if (result.status === "recoverable_error") throw result.error;
+  return result.status === "valid" ? result.session : null;
 }

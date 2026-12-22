@@ -1,5 +1,3 @@
-import Image from "next/image";
-
 type IconProps = { className?: string };
 export function familyIconProps(name: string, className?: string) {
   return {
@@ -8,7 +6,16 @@ export function familyIconProps(name: string, className?: string) {
   } as const;
 }
 function FamilyIcon({ name, className }: IconProps & { name: string }) {
-  return <Image {...familyIconProps(name, className)} alt="" />;
+  const props = familyIconProps(name, className);
+  // Fixed 32px public icons only. Keep the default Next optimizer candidates
+  // through 4x density without loading the general Image component per route.
+  const url = (width: number) => `/_next/image?url=${encodeURIComponent(props.src)}&w=${width}&q=75`;
+  const srcSet = [32, 48, 64, 96, 128].map(width => `${url(width)} ${width}w`).join(", ");
+  return (
+    <picture className="contents">
+      <img {...props} alt="" decoding="async" loading="lazy" srcSet={srcSet} src={url(96)} />
+    </picture>
+  );
 }
 export function HomeIcon(props: IconProps) { return <FamilyIcon name="home" {...props} />; }
 export function CalendarDaysIcon(props: IconProps) { return <FamilyIcon name="calendar" {...props} />; }

@@ -1,11 +1,14 @@
+import { beginMemberCheck } from "./lib/documentMemberCheck";
 import { MESSAGE_SESSION_KEY } from "./lib/messageCacheLifecycle";
 
-// Only a real document entry can start this work. Router prefetches, hidden
-// documents and guests must not load the member SDK or send a validation.
+// Share the validation code with member routes without a second chunk request.
+// Guests, router prefetches and hidden documents never initialize the RPC
+// client here or send a validation.
 let entry: AbortController | undefined;
 
 const path = location.pathname;
-if ((path === "/" || path === "/chat" || path === "/schedule") &&
+if ((path === "/" || path === "/chat" || path === "/schedule" ||
+    path === "/album" || path === "/me" || path === "/members" || path === "/settings") &&
     document.visibilityState === "visible" && navigator.onLine !== false) {
   try {
     if (localStorage.getItem(MESSAGE_SESSION_KEY)) {
@@ -15,11 +18,9 @@ if ((path === "/" || path === "/chat" || path === "/schedule") &&
       window.addEventListener("popstate", cancelEntry, { signal });
       window.addEventListener("offline", cancelEntry, { signal });
       document.addEventListener("visibilitychange", cancelEntry, { signal });
-      void import("./lib/documentMemberCheck").then(({ beginMemberCheck }) => {
-        if (!entry || !beginMemberCheck(path, entry)) cancelEntry();
-      }).catch(cancelEntry);
+      if (!beginMemberCheck(path, entry)) cancelEntry();
     }
-  } catch { /* Storage can be disabled. */ }
+  } catch { cancelEntry(); }
 }
 
 function cancelEntry() {

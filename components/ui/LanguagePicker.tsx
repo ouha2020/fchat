@@ -1,11 +1,11 @@
 "use client";
 
 import { CheckIcon } from "@heroicons/react/24/outline";
-import { useLanguage } from "@/components/LanguageProvider";
-import { LANGUAGE_OPTIONS } from "@/lib/i18n";
+import { useEntryLanguage } from "@/components/EntryLanguageProvider";
+import { LANGUAGE_OPTIONS } from "@/lib/entryLanguage";
 
 export default function LanguagePicker({ quiet = false }: { quiet?: boolean }) {
-  const { t, language, setLanguage } = useLanguage();
+  const { t, language, setLanguage } = useEntryLanguage();
   return (
     <div role="group" aria-label={t("settingsLanguage")}
       className={`grid grid-cols-3 gap-1 p-1 ${quiet ? "rounded-2xl bg-white" : "rounded-xl bg-stone-100"}`}>

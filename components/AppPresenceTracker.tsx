@@ -33,27 +33,33 @@ export default function AppPresenceTracker() {
   useEffect(() => {
     const sync = () => report(inForeground());
     const hide = () => report(false);
-    const stopHeartbeat = foregroundInterval(sync, 30_000);
-    const unsubscribe = subscribeSessionChanges(() => {
-      if (!active.current || !messageIdentityMatches(loadSession(), active.current.session)) sync();
-    });
-    document.addEventListener("visibilitychange", sync);
-    window.addEventListener("focus", sync);
-    window.addEventListener("online", sync);
-    window.addEventListener("offline", sync);
-    window.addEventListener("pageshow", sync);
-    window.addEventListener("pagehide", hide);
-    window.addEventListener("beforeunload", hide);
+    let listeners: AbortController | undefined;
+    const updateSession = () => {
+      const session = loadSession();
+      if (!session) {
+        if (active.current) hide();
+        listeners?.abort();
+        listeners = undefined;
+        return;
+      }
+      if (!listeners) {
+        listeners = new AbortController();
+        const { signal } = listeners;
+        signal.addEventListener("abort", foregroundInterval(sync, 30_000), { once: true });
+        document.addEventListener("visibilitychange", sync, { signal });
+        for (const event of ["focus", "online", "offline", "pageshow"]) {
+          window.addEventListener(event, sync, { signal });
+        }
+        window.addEventListener("pagehide", hide, { signal });
+        window.addEventListener("beforeunload", hide, { signal });
+      }
+      if (!active.current || !messageIdentityMatches(session, active.current.session)) sync();
+    };
+    const unsubscribe = subscribeSessionChanges(updateSession);
+    updateSession();
     return () => {
       unsubscribe();
-      stopHeartbeat();
-      document.removeEventListener("visibilitychange", sync);
-      window.removeEventListener("focus", sync);
-      window.removeEventListener("online", sync);
-      window.removeEventListener("offline", sync);
-      window.removeEventListener("pageshow", sync);
-      window.removeEventListener("pagehide", hide);
-      window.removeEventListener("beforeunload", hide);
+      listeners?.abort();
     };
   }, []);
 

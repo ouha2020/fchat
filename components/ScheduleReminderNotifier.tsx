@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { useLanguage } from "@/components/LanguageProvider";
+import { useEntryLanguage } from "@/components/EntryLanguageProvider";
 import { useToast } from "@/components/Toast";
 import { loadSession, subscribeSessionChanges, type LocalSession } from "@/lib/authLocal";
 import { captureMessageCacheContext, isMessageContextCurrent, watchMessageContext } from "@/lib/messageCacheLifecycle";
@@ -33,7 +33,7 @@ function getSessionKey(session: LocalSession | null): string | null {
 }
 
 export default function ScheduleReminderNotifier() {
-  const { t } = useLanguage();
+  const { t } = useEntryLanguage();
   const { info } = useToast();
   const callbacksRef = useRef({ info, t });
   useLayoutEffect(() => {

@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import AppPresenceTracker from "@/components/AppPresenceTracker";
 import DialogProvider from "@/components/Dialog";
-import LanguageProvider from "@/components/LanguageProvider";
+import LanguageProvider from "@/components/EntryLanguageProvider";
 import MemberSessionBoundary from "@/components/MemberSessionBoundary";
 import ScheduleReminderNotifier from "@/components/ScheduleReminderNotifier";
 import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";

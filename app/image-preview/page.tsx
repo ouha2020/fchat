@@ -13,7 +13,7 @@ import { calendarLabel } from "@/lib/format";
 import { getMessageById } from "@/lib/messageService";
 import { safeRestoreSession } from "@/lib/memberRestore";
 import { isMessageVisibleToSession } from "@/lib/messageList";
-import { useCachedImage } from "@/lib/imageCache";
+import { trackLoadedImage, useCachedImage } from "@/lib/imageCache";
 import { safeHttpUrl } from "@/lib/security";
 import { captureMessageCacheContext, isMessageContextCurrent, messageIdentityMatches } from "@/lib/messageCacheLifecycle";
 
@@ -193,7 +193,7 @@ function ImageViewer({ onRetry }: { onRetry: () => void }) {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={src}
-              decoding="async"
+              decoding="async" onLoad={trackLoadedImage}
               sizes="100vw"
               onError={() => setDecodeFailed(true)}
               alt={t("previewAlt")}

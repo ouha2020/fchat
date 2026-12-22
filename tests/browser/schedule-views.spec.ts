@@ -41,10 +41,52 @@ test("month search starts before the member list settles and consumes its first 
     await pending.arrived;
     await expect.poll(() => app.count(search)).toBe(1);
     await expect.poll(() => app.count("list_schedule_items_for_member")).toBe(1);
+    await expect(page.getByText("回归日程 A", { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "新建", exact: true })).toBeDisabled();
   } finally {
     pending.release();
   }
   await expect(page.getByText("回归日程 A", { exact: true }).first()).toBeVisible();
   expect(app.count(search)).toBe(1);
   expect(app.count(members)).toBe(1);
+});
+
+test("a failed initial range retries without starting another member check", async ({ app, page }) => {
+  const failure = app.hold(search, { status: 400, data: { message: "bad_range" } });
+  failure.release();
+  await page.goto(schedule);
+  await expect(page.getByText("日程暂未更新，请重试")).toBeVisible();
+  await page.getByRole("button", { name: "重试" }).click();
+  await expect(page.getByText("回归日程 A", { exact: true }).first()).toBeVisible();
+  expect(app.count(search)).toBe(2);
+  expect(app.count("validate_member")).toBe(1);
+});
+
+test("a late month cannot replace the next range or trigger an RSC navigation", async ({ app, page }) => {
+  const requests: string[] = [];
+  page.on("request", req => {
+    if (req.headers().rsc && new URL(req.url()).pathname === "/schedule") requests.push(req.method());
+  });
+  // Two forward steps land on the fixture month. A stale replacement would
+  // be visible in that same grid, even when this test runs in a different year.
+  await page.clock.setFixedTime(new Date("2026-08-05T12:00:00Z"));
+  await page.goto("/schedule");
+  const next = page.getByRole("button", { name: "下一页", exact: true });
+  await expect(next).toBeVisible();
+  await expect(page).toHaveURL(/view=month&date=/);
+  await expect.poll(() => app.count(search)).toBe(1);
+  const pending = app.hold(search, { data: [{ ...app.items[0], title: "过期范围" }] });
+  try {
+    await next.click();
+    await pending.arrived;
+    await next.click();
+    await expect.poll(() => app.count(search)).toBe(3);
+  } finally {
+    pending.release();
+  }
+  await pending.finished;
+  await expect(page.locator("section[aria-busy]")).toHaveAttribute("aria-busy", "false");
+  await expect(page.getByText("回归日程 A", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("过期范围")).toHaveCount(0);
+  expect(requests).toEqual([]);
 });

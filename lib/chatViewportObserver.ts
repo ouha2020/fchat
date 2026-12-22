@@ -12,8 +12,9 @@ type ObserverPool = {
 const pools = new Map<Element | null, ObserverPool>();
 
 /** Share observers within a chat scroll container, releasing them with its last row. */
-export function observeChatMessage(element: Element, callbacks: RowCallbacks): () => void {
-  const root = element.closest("[data-chat-scroll]");
+export function observeChatMessage(
+  element: Element, callbacks: RowCallbacks, root = element.closest("[data-chat-scroll]"),
+): () => void {
   let pool = pools.get(root);
   if (!pool) {
     const rows = new Map<Element, RowCallbacks>();

@@ -171,6 +171,8 @@
 ### 当前资产范围
 
 - `components/ui/FamilyIcons.tsx` 按名称加载 `public/ui-icons/sprout/` 下的 160 × 160 透明 PNG，常用显示宽度为 32px。
+- 首屏按钮的彩色图标应尽量与文字同帧显示。个人、设置、成员、日程和聊天页按需提前请求各自的公开小图标，预加载和显示共用相同的尺寸与图片候选。不要为等图标而延迟显示文字或禁用按钮。
+- 欢迎页只内嵌创建和加入家庭的两个 96 × 96 WebP，数据由服务端页面引入。替换 `home.png` 或 `members.png` 后运行 `node scripts/generate-welcome-icons.mjs` 更新 `app/welcome-icons.json`。
 - 重要通知的 `location.png` 和 `voice.png` 位于 `public/ui-icons/`，原图为 96 × 96，显示为 24px。组件直接请求预缓存的 URL。替换图片时同步更新 `public/sw.js` 的缓存版本，改名时也要更新预缓存清单。
 - `public/ui-icons/role-father.png`、`role-mother.png`、`role-child.png` 为 128 × 128 的角色插图。角色选择器按 48px 显示宽度请求合适的分辨率。
 - PWA 图标 `icon.png` / `apple-icon.png` 不属于 `public/ui-icons` 体系，修改时必须按 PWA 发布规则单独验证。

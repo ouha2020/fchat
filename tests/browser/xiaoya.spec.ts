@@ -256,6 +256,69 @@ test("reading history cancels a queued jump before the browser delivers scroll",
   await expect(last).not.toBeInViewport();
 });
 
+test.describe("Xiaoya's Christmas coat", () => {
+  test.use({ timezoneId: "Asia/Tokyo" });
+  const regular = "/xiaoya-poses.webp";
+  const christmas = "/ui-icons/xiaoya-christmas.webp";
+
+  test("changes at local midnight on Dec 23 and Dec 27 without disturbing a draft", async ({ page, app }) => {
+    const downloads: string[] = [];
+    page.on("request", request => {
+      if (request.url().endsWith(christmas)) downloads.push(request.url());
+    });
+    await page.clock.install({ time: new Date("2026-12-22T23:58:00+09:00") });
+    await page.goto("/chat");
+    const portrait = page.getByRole("button", { name: greet }).locator("img");
+    const input = page.getByRole("textbox");
+    await expect(portrait).toHaveJSProperty("naturalWidth", 864);
+    await input.fill("待发送的家庭草稿");
+    await page.clock.pauseAt(new Date("2026-12-22T23:59:59+09:00"));
+    await expect(portrait).toHaveAttribute("src", regular);
+    expect(downloads).toHaveLength(0);
+
+    await page.clock.fastForward(1000);
+    await expect(portrait).toHaveAttribute("src", christmas);
+    await expect(portrait).toHaveJSProperty("naturalWidth", 864);
+    await page.clock.fastForward(4 * 86400000 - 1);
+    await expect(portrait).toHaveAttribute("src", christmas);
+    await page.clock.fastForward(1);
+    await expect(portrait).toHaveAttribute("src", regular);
+    await expect(input).toHaveValue("待发送的家庭草稿");
+    await expect(input).toBeFocused();
+    expect(app.count("send_message")).toBe(0);
+  });
+
+  test("rechecks the season on resume and keeps the outfit with reduced motion", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.clock.setFixedTime(new Date("2027-12-25T09:00:00+09:00"));
+    await page.goto("/chat");
+    const hero = page.getByRole("button", { name: greet });
+    await expect(hero.locator("img")).toHaveAttribute("src", christmas);
+    await page.getByRole("button", { name: "更多操作" }).click();
+    const wave = page.getByRole("menuitem").locator('[data-pose="wave"] img');
+    await expect(wave).toHaveAttribute("src", christmas);
+    expect(await hero.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
+    await page.clock.setFixedTime(new Date("2027-12-27T00:10:00+09:00"));
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(hero.locator("img")).toHaveAttribute("src", regular);
+    await expect(wave).toHaveAttribute("src", regular);
+  });
+
+  test("a missing Christmas image falls back to the original poses", async ({ page, app }) => {
+    await page.clock.setFixedTime(new Date("2026-12-24T12:00:00+09:00"));
+    await page.route("**" + christmas, route => route.abort());
+    const requested = page.waitForRequest("**" + christmas);
+    await page.goto("/chat");
+    await requested;
+    const hero = page.getByRole("button", { name: greet });
+    await expect(hero.locator("img")).toHaveAttribute("src", regular);
+    await expect(hero.locator("img")).toHaveJSProperty("naturalWidth", 864);
+    await hero.click();
+    await expect(hero.locator('[data-pose="smile"]')).toBeVisible();
+    expect(app.count("send_message")).toBe(0);
+  });
+});
+
 test("Xiaoya moves on her own while idle without taking focus or addressing the assistant", async ({ page, app }) => {
   app.makeMessages(2);
   await page.clock.install({ time: new Date("2026-12-23T01:00:00Z") });

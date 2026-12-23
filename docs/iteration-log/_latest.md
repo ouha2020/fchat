@@ -1,5 +1,12 @@
 # UI Iteration Latest
 
+## 2026-12-23 · 小芽圣诞装
+
+- **audit / select**　Codex 根据用户确认的 12 月 23 日至 26 日和 `TASKS_UI.md` P3 小芽动效任务，复核聊天、入口页和成员页共用的三帧角色。保留聊天点按问候、收件人、草稿和静态头像行为。
+- **implement**　`components/ui/useXiaoyaChristmas.ts` 让所有小芽共用一个本地午夜计时器，每年 23 日零点换装，27 日零点恢复。后台暂停，回到前台、恢复页面或窗口重新聚焦时重新判断。`components/ui/Xiaoya.tsx` 与 `Xiaoya.module.css` 使用 `public/ui-icons/xiaoya-christmas.webp`（864 × 288，76,908 字节），校准眨眼、摇叶和歪头。小雪点只在帽子旁短暂出现。复用公开图片的现有运行时缓存，圣诞图下载失败时回退日常图。同步 `DESIGN_SYSTEM.md`、`TASKS_UI.md`。
+- **validate / review**　`npm run lint`、`npm run typecheck`、`npm run test`（49 个文件、461 项）、`npm run build`、`git diff --check` 通过。分批通过 `xiaoya.spec.ts` 26 项及 `entry-accessibility.spec.ts` 17 项。首次登录用例在开发服务器整页重载时等待验权请求超时，单独预热登录页未解决。预热 `/chat` 和 `/login` 后原用例 2.3 秒通过，未改断言和超时。东京时区模拟 22 日至 23 日、26 日至 27 日跨午夜、次年后台恢复、减少动态效果和图片回退。隔离 Chromium 复核 360、390、430px 与横屏，按钮文字无溢出、输入焦点和草稿保留。逐帧查看眨眼、摇叶与歪头，调整头像缩放位置，保留三帧宽度比例。
+- **风险与后续**　日期依赖设备当地时间。浏览器使用隔离服务和合成数据，尚未在 iOS、Android 真机上复核锁屏跨日。回滚可还原小芽组件和样式，移除节日计时、图片及对应测试。未改消息、账号、数据库、API、RPC、Push 或 Service Worker。
+
 ## 2026-12-23 · 小芽聊天页待机动作
 
 - **audit / select**　Codex 按用户要求和 `TASKS_UI.md` P3 动效任务，补齐聊天页静置时的表情。只改页头小芽，保留点按问候、助理选中、收件人和草稿隔离。

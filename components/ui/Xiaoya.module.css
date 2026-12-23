@@ -57,6 +57,12 @@
 
 /* Make room for the tips of the leaves when the head turns. */
 .hero[data-pose="rest"] { border-radius: 30% 30% 50% 50%; }
+/* Keep the embroidered window above the label without resizing the pose strip. */
+.hero[data-christmas] {
+  border-radius: 24%;
+  transform: scale(.96);
+  transform-origin: top left;
+}
 
 .name {
   @apply bg-brand-100 text-brand-950;
@@ -138,7 +144,7 @@
   .idle[data-motion="sway"]::after,
   .idle[data-motion="tilt"]::before {
     content: "";
-    background: url("/xiaoya-poses.webp") left top / 300% 100% no-repeat;
+    background: var(--xiaoya-sprite) left top / 300% 100% no-repeat;
   }
 
   /* Separate the two leaves at the stem. The larger leaf follows a beat later. */
@@ -171,6 +177,43 @@
     animation: curious 2250ms ease-in-out;
   }
   .idle[data-motion="tilt"] .eyes { animation: blink 300ms 180ms, blink 320ms 1490ms; }
+
+  /* The holiday sprite has higher eyes, a lower hat brim and a shorter neck. */
+  .hero[data-christmas] .eyes { transform: translate(2.5%, -4.5%) scale(.89, .95); }
+  .hero[data-christmas] .eyes g { fill: #fbccb4; }
+  .hero[data-christmas] .idle[data-motion="tilt"] { transform-origin: 47% 69%; }
+  .hero[data-christmas] .idle[data-motion="tilt"] + picture .strip {
+    clip-path: polygon(0 83%, 9.3% 66%, 11% 63%, 23% 63%, 25% 66%, 33.34% 83%, 33.34% 100%, 0 100%);
+  }
+  .hero[data-christmas] .idle[data-motion="tilt"]::before {
+    clip-path: polygon(0 0, 100% 0, 100% 68%, 75% 68%, 72% 69%, 70% 69%, 69% 71%,
+      65% 71%, 63% 69.5%, 52% 70%, 38% 69.7%, 31% 69%, 27% 67%, 0 67%);
+  }
+
+  /* The hat holds the left leaf in place. Let only the free leaf sway. */
+  .hero[data-christmas] .idle[data-motion="sway"] + picture .strip {
+    clip-path: polygon(0 0, 17.4% 0, 17.4% 11%, 18.2% 14.6%, 24% 14%, 24% 0, 33.34% 0, 33.34% 100%, 0 100%);
+  }
+  .hero[data-christmas] .idle[data-motion="sway"]::after {
+    clip-path: polygon(52% 0, 72% 0, 72% 14%, 54% 14.6%, 52% 12%);
+    transform-origin: 53% 14%;
+  }
+  .hero[data-christmas] .idle[data-motion="sway"]::before {
+    inset: 9% auto auto 30%;
+    width: 3%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: white;
+    box-shadow: -.48em .36em 0 -.02em white, .51em -.22em 0 -.03em white;
+    clip-path: none;
+    animation: snow 2s ease-in-out both;
+  }
+}
+
+@keyframes snow {
+  0%, 100% { opacity: 0; }
+  32%, 64% { opacity: .9; }
+  100% { transform: translate(-210%, 430%); }
 }
 
 @keyframes blink {

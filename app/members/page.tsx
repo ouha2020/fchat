@@ -7,7 +7,7 @@ import MemberSearch, { matchesMember } from "@/components/ui/MemberSearch";
 import { useListReturn } from "@/components/ui/useListReturn";
 import PageHeader from "@/components/ui/PageHeader";
 
-import { LockClosedIcon } from "@/components/ui/FamilyIcons";
+import { LockClosedIcon, preloadFamilyIcons } from "@/components/ui/FamilyIcons";
 import Xiaoya from "@/components/ui/Xiaoya";
 
 import Link from "next/link";
@@ -33,6 +33,7 @@ import { isSupabaseConfigured } from "@/lib/supabaseConfig";
 import type { FamilyMember } from "@/types/member";
 
 export default function MembersPage() {
+  preloadFamilyIcons("whisper");
   return (
     <Suspense fallback={<AppLoading tone="members" message="" />}>
       <MembersContent />

@@ -15,6 +15,7 @@ import {
 import dynamic from "next/dynamic";
 import { foregroundInterval, inForeground } from "@/lib/foreground";
 import Xiaoya, { XiaoyaGreeting } from "@/components/ui/Xiaoya";
+import { preloadFamilyIcons } from "@/components/ui/FamilyIcons";
 import ChatInput, { type ChatComposerHandle } from "@/components/ChatInput";
 import type { ChatTextDraft } from "@/lib/chatInputDraft";
 import ChatMessageRow, { ChatThreadRows, type ChatMessageActions, useChatMessageActions, useRowSelection } from "@/components/ChatMessageRow";
@@ -616,6 +617,7 @@ function useChatRead<T extends object>(load: (session: LocalSession) => Promise<
 }
 
 export default function ChatPage() {
+  preloadFamilyIcons("photo", "location", "whisper");
   return (
     <Suspense fallback={<ChatLoadingState />}>
       <ChatContent />

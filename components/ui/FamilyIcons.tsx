@@ -1,19 +1,29 @@
-type IconProps = { className?: string };
-export function familyIconProps(name: string, className?: string) {
-  return {
-    src: `/ui-icons/sprout/${name}.png`, width: 96, height: 96, sizes: "32px", alt: "",
-    "aria-hidden": true, draggable: false, className: `shrink-0 object-contain ${className ?? "h-8 w-8"}`,
-  } as const;
-}
-function FamilyIcon({ name, className }: IconProps & { name: string }) {
-  const props = familyIconProps(name, className);
-  // Fixed 32px public icons only. Keep the default Next optimizer candidates
-  // through 4x density without loading the general Image component per route.
-  const url = (width: number) => `/_next/image?url=${encodeURIComponent(props.src)}&w=${width}&q=75`;
+import { preload } from "react-dom";
+
+type IconName = "home" | "calendar" | "members" | "profile" | "photo" | "location" | "whisper" | "plus" | "microphone";
+type IconProps = { className?: string; inlineSrc?: string };
+
+// Share the candidates so the browser reuses the same request at each density.
+function iconSource(name: IconName) {
+  const path = encodeURIComponent(`/ui-icons/sprout/${name}.png`);
+  const url = (width: number) => `/_next/image?url=${path}&w=${width}&q=75`;
   const srcSet = [32, 48, 64, 96, 128].map(width => `${url(width)} ${width}w`).join(", ");
+  return { sizes: "32px", srcSet, src: url(96) };
+}
+
+export function preloadFamilyIcons(...names: IconName[]) {
+  for (const name of names) {
+    const { src, srcSet, sizes } = iconSource(name);
+    preload(src, { as: "image", imageSrcSet: srcSet, imageSizes: sizes });
+  }
+}
+
+function FamilyIcon({ name, className, inlineSrc }: IconProps & { name: IconName }) {
+  const source = inlineSrc ? { src: inlineSrc } : iconSource(name);
   return (
     <picture className="contents">
-      <img {...props} alt="" decoding="async" loading="lazy" srcSet={srcSet} src={url(96)} />
+      <img {...source} width={96} height={96} alt="" aria-hidden="true" draggable={false}
+        decoding="sync" loading="eager" className={`shrink-0 object-contain ${className ?? "h-8 w-8"}`} />
     </picture>
   );
 }

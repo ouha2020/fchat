@@ -12,7 +12,7 @@ import {
   MagnifyingGlassIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
-import { PlusIcon } from "@/components/ui/FamilyIcons";
+import { PlusIcon, preloadFamilyIcons } from "@/components/ui/FamilyIcons";
 import Link from "next/link";
 import { pageOrigin } from "@/lib/pageOrigin";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -101,6 +101,7 @@ interface ScheduleRealtimeEvent {
 const VIEW_MODES: ScheduleViewMode[] = ["month", "week", "day"];
 
 export default function SchedulePage() {
+  preloadFamilyIcons("plus");
   const { t } = useLanguage();
   return (
     <Suspense fallback={<AppLoading tone="schedule" message={t("commonLoading")} />}>

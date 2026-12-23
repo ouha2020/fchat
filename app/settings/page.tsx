@@ -3,7 +3,7 @@
 import { memberLoadMessage, type MemberLoadError } from "@/lib/memberLoadError";
 
 import { ArrowLeftIcon, ShieldCheckIcon, KeyIcon, BellIcon, EyeIcon, EyeSlashIcon as EyeOffIcon } from "@heroicons/react/24/outline";
-import { HomeIcon, UsersIcon, UserIcon } from "@/components/ui/FamilyIcons";
+import { HomeIcon, UsersIcon, UserIcon, preloadFamilyIcons } from "@/components/ui/FamilyIcons";
 
 import Link from "next/link";
 import { createLatestRequestGate } from "@/lib/latestRequest";
@@ -43,6 +43,7 @@ import { usePushNotificationControls } from "@/lib/usePushNotificationControls";
 import type { ScheduleReminderHealth } from "@/types/schedule";
 
 export default function SettingsPage() {
+  preloadFamilyIcons("home", "profile", "members");
   const router = useRouter();
   const { language, t } = useLanguage();
   const dialog = useDialog();

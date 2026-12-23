@@ -49,6 +49,7 @@
 - [x] P1：AssistantActionCard / KeeperRequestSheet 审计，确保 action row 可换行/截断、sheet safe-area 稳定，且不会变成泛 AI 卡片堆叠风。完成：抽取 `assistant-action-row` / `assistant-action-button` 和 `sheet-backdrop` / `sheet-panel` / `sheet-body-safe` / `sheet-actions`；lint/typecheck/build/diff 和临时本地 smoke route 的 360px/390px/430px action row + sheet 验证通过，临时路由已删除。
 - [x] P2：AudioBubble 审计，确保播放态、已播放态、重要高亮与屏幕阅读体验清晰。完成：`docs/agent-reports/20260525-phase3-audio-bubble-orchestrator.md`；`AudioBubble` 增加本地化播放/暂停/未播放文案、`aria-label`、`aria-pressed`、`title`、未播放 `sr-only` 状态、focus-visible ring，并将装饰性播放图标和波形设为 `aria-hidden`；临时 `/audio-bubble-smoke` 在 360px/390px/430px 验证无横向溢出、2 个按钮具备可读标签和 pressed 状态、未播放文本可被读屏获取、重要高亮存在、按钮高度 48px；未改音频上传、消息发送、媒体 URL、RPC、Push、Service Worker、Realtime、Storage、权限或数据库；临时 smoke route 已删除。
 - [x] P3 聊天页顶部小芽在静置时随机眨眼、摇叶、歪头。输入、录音、滚动时暂停，尊重系统“减少动态效果”设置。
+- [x] P3 小芽每年按设备当地日期在 12 月 23–26 日穿圣诞装，跨午夜或从后台返回时自动切换，保留原有表情和动效偏好。
 
 ## Phase 4 — 页面任务
 

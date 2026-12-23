@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, createContext, startTransition, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
-import AppLoading from "@/components/AppLoading";
+import ChatLoading from "./loading";
 import { ChatBubbleOvalLeftIcon } from "@heroicons/react/24/solid";
 import {
   ArrowDownIcon, ArrowPathIcon,
@@ -129,6 +129,10 @@ const REFRESH_SUCCESS_MS = 2_000;
 const REFRESH_PULL_DISTANCE_PX = 72;
 const SCROLL_TOP_TOLERANCE_PX = 4;
 type ChatRefreshState = "idle" | "refreshing" | "success" | "failed" | "locked" | "partial";
+
+function isAwayFromLatest(scroller: HTMLElement) {
+  return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight >= NEAR_BOTTOM_PX;
+}
 
 // Only allocate the next RPC's worth of IDs, even after a long offline gap.
 function takePendingIds(pending: Set<string>, limit: number) {
@@ -431,10 +435,11 @@ function getMessageActionMenuPlacement({
   };
 }
 
-function removeWhisperParamFromUrl(): void {
+function removeChatParam(key: "whisper" | "keeper" | "mid"): void {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
-  url.searchParams.delete("whisper");
+  if (!url.searchParams.has(key)) return;
+  url.searchParams.delete(key);
   window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
@@ -442,14 +447,6 @@ function setWhisperParamInUrl(memberId: string): void {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
   url.searchParams.set("whisper", memberId);
-  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
-}
-
-function removeKeeperParamFromUrl(): void {
-  if (typeof window === "undefined") return;
-  const url = new URL(window.location.href);
-  if (!url.searchParams.has("keeper")) return;
-  url.searchParams.delete("keeper");
   window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
@@ -488,10 +485,6 @@ function AssistantReplyPendingBubble() {
   );
 }
 
-function ChatLoadingState() {
-  return <AppLoading tone="chat" />;
-}
-
 function ChatLoadErrorState({
   message,
   onRetry,
@@ -503,12 +496,9 @@ function ChatLoadErrorState({
 }) {
   const { t } = useLanguage();
   return (
-    <div
-      className="chat-paper-bg flex items-center justify-center px-5 py-8"
-      style={{ minHeight: "var(--chat-viewport-height, 100dvh)" }}
-    >
+    <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-5 py-8">
       <section
-        className="w-full max-w-sm rounded-[28px] bg-white/[0.92] p-5 text-center shadow-[0_18px_44px_rgba(70,62,48,0.12)] ring-1 ring-white/80"
+        className="my-auto w-full max-w-sm rounded-[28px] bg-white/[0.92] p-5 text-center shadow-[0_18px_44px_rgba(70,62,48,0.12)] ring-1 ring-white/80"
         role="alert"
       >
         <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-rose-50 text-base font-black text-rose-600 ring-1 ring-rose-100">
@@ -619,7 +609,7 @@ function useChatRead<T extends object>(load: (session: LocalSession) => Promise<
 export default function ChatPage() {
   preloadFamilyIcons("photo", "location", "whisper");
   return (
-    <Suspense fallback={<ChatLoadingState />}>
+    <Suspense fallback={<ChatLoading />}>
       <ChatContent />
     </Suspense>
   );
@@ -671,7 +661,14 @@ function ChatContent() {
   const [notificationTarget, setNotificationTarget] = useState<{
     id: string;
     focus?: boolean;
-  } | null>(null);
+    entry?: boolean;
+  } | null>(() => {
+    const id = searchParams.get("mid");
+    return isUuid(id) ? { id, entry: true } : null;
+  });
+  // Measure the thread in place, but don't flash the latest rows before a
+  // notification's first scroll. Later notification clicks keep the thread visible.
+  const positioningEntry = notificationTarget?.entry === true;
   const [messageActionMenu, setMessageActionMenu] =
     useState<MessageActionMenuState | null>(null);
   const [loading, setLoading] = useState(true);
@@ -872,6 +869,7 @@ function ChatContent() {
     preserveScrollRef.current = null;
     // At the history boundary, paging can prepend rows mid-animation and hide the target.
     el.scrollIntoView({ block: "center", behavior: "instant" });
+    if (scrollRef.current) setAwayFromLatest(isAwayFromLatest(scrollRef.current));
     historyAnchorRef.current = messageId;
     setHighlightedMessageId(messageId);
     if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
@@ -1285,7 +1283,7 @@ function ChatContent() {
   const scheduleChatReceipts = useCallback(
     () => {
       const activeSession = sessionRef.current;
-      if (!activeSession || !canReportChatReceipts()) return;
+      if (positioningEntry || !activeSession || !canReportChatReceipts()) return;
 
       timeline.takeReceipts().forEach((message) => {
         if (message.sender_member_id === activeSession.member_id) return;
@@ -1316,7 +1314,7 @@ function ChatContent() {
         }, MESSAGE_READ_REPORT_DELAY_MS);
       }
     },
-    [flushDeliveredReports, flushReadReports, timeline],
+    [flushDeliveredReports, flushReadReports, positioningEntry, timeline],
   );
 
   useEffect(() => {
@@ -1504,9 +1502,10 @@ function ChatContent() {
           const targetUrl = new URL(window.location.href);
           targetUrl.searchParams.set("mid", data.messageId);
           window.history.replaceState(null, "", targetUrl);
-          setNotificationTarget({ id: data.messageId });
-        } else if (targetId === data.messageId) {
-          setNotificationTarget({ id: data.messageId });
+        }
+        if (data.openedFromNotification === true || targetId === data.messageId) {
+          const id = data.messageId;
+          setNotificationTarget(current => current?.id === id ? current : { id });
         }
         fetchPushMessageNow(data.messageId)
           .then((fetched) => { if (!fetched) syncVisibleMessages(); })
@@ -1921,6 +1920,7 @@ function ChatContent() {
       let loadingInitialPage = true;
       let pagePublished = false;
       let firstWindow: Message[] | undefined;
+      let publishedBeforeSubscription = false;
       const publishPage = (visible: Message[]) => {
         // Merge once in arrival order. Yield only on a large first mount.
         // Corrections to an existing snapshot (including recalls) stay urgent.
@@ -1968,6 +1968,8 @@ function ChatContent() {
               forceFullRefresh,
               onFirstWindow(rows) {
                 if (!active() || !rows.length || !isMessageContextCurrent(context)) return;
+                // The socket may join after this paint but before IndexedDB commits.
+                publishedBeforeSubscription = !messageSubscribedRef.current;
                 firstWindow = rows;
                 publishPage(rows);
               },
@@ -1985,7 +1987,7 @@ function ChatContent() {
         const syncResult = await withTimeout(loadLivePage(), CHAT_DATA_TIMEOUT_MS, "chat_bootstrap_timeout");
         if (cancelled || !isMessageContextCurrent(context)) return;
         const catchUpFrom = syncResult.redirectCursor ??
-          (!messageSubscribedRef.current ? syncResult.fullCursor : undefined);
+          (publishedBeforeSubscription || !messageSubscribedRef.current ? syncResult.fullCursor : undefined);
         if (catchUpFrom) {
           redirectCursor.current = catchUpFrom;
           catchUpRedirect(fresh);
@@ -2235,6 +2237,12 @@ function ChatContent() {
   }, [cancelBottomScroll]);
 
   function jumpToLatest() {
+    // An explicit jump supersedes a pending notification and its reload target.
+    removeChatParam("mid");
+    setNotificationTarget(null);
+    setHighlightedMessageId(null);
+    isNearBottomRef.current = true;
+    setAwayFromLatest(false);
     suppressBottomScrollUntilRef.current = 0;
     preserveScrollRef.current = null;
     scrollToBottom("auto");
@@ -2248,9 +2256,7 @@ function ChatContent() {
     const scroller = scrollRef.current;
     if (!scroller) return;
     const measure = () => {
-      const distanceFromBottom =
-        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-      const near = distanceFromBottom < NEAR_BOTTOM_PX;
+      const near = !isAwayFromLatest(scroller);
       isNearBottomRef.current = near;
       setAwayFromLatest(!near);
       if (near) setFirstNewId(null);
@@ -2342,6 +2348,11 @@ function ChatContent() {
 
     let frame = 0;
     const observer = new ResizeObserver(() => {
+      // A lone target can arrive before the rest of the page. Appending below
+      // it changes the distance to the end without dispatching a scroll event.
+      if (historyAnchorRef.current && scrollRef.current) {
+        setAwayFromLatest(isAwayFromLatest(scrollRef.current));
+      }
       // Content grows when images/audio bubbles finish loading — only follow
       // it when the user is already at the bottom.
       const shouldStickToBottom = isNearBottomRef.current;
@@ -2398,14 +2409,18 @@ function ChatContent() {
       if (!inForeground()) return;
       const param = new URLSearchParams(window.location.search).get("mid");
       const mid = isUuid(param) ? param : null;
-      if (mid !== lastTarget) setNotificationTarget(mid ? { id: mid } : null);
+      if (mid !== lastTarget) {
+        setNotificationTarget(current => current?.id === mid ? current : mid ? { id: mid } : null);
+      }
       lastTarget = mid;
       if (!mid || pendingTarget === mid) return;
       pendingTarget = mid;
-      void fetchPushMessageNow(mid).then((fetched) => {
+      void fetchPushMessageNow(mid).catch(() => false).then((fetched) => {
         if (!active || fetched || mid !== lastTarget || !inForeground()) return;
+        // An unavailable target must not hold the conversation off screen.
+        setNotificationTarget(current => current?.entry && current.id === mid ? null : current);
         void syncMessages(session, { onMessages: handleSyncedMessages }).catch(() => undefined);
-      }).catch(() => undefined).finally(() => {
+      }).finally(() => {
         if (pendingTarget === mid) pendingTarget = null;
       });
     };
@@ -2425,11 +2440,12 @@ function ChatContent() {
     };
   }, [fetchPushMessageNow, handleSyncedMessages, retryNonce, session]);
 
-  // Do not consume a target while its message is hidden by the loading screen.
+  // Position the mounted row before revealing a notification entry.
   useEffect(() => {
     if (loading || loadError || !notificationTarget || !session) return;
     const context = captureMessageCacheContext(session);
     const frame = window.requestAnimationFrame(() => {
+      if (!notificationTarget.focus && new URLSearchParams(window.location.search).get("mid") !== notificationTarget.id) return;
       const row = messageRefs.current.get(notificationTarget.id);
       if (!row || !isMessageContextCurrent(context)) return;
       scrollToMessage(notificationTarget.id);
@@ -2459,14 +2475,14 @@ function ChatContent() {
   // The members link can pre-address one request. The chat itself has one URL
   // and one layout. Never restore a recipient when the session refreshes.
   useEffect(() => {
-    removeKeeperParamFromUrl();
+    removeChatParam("keeper");
   }, []);
 
   function exitWhisperMode() {
     // A mixed deep link must not switch to the assistant when a whisper ends.
-    removeKeeperParamFromUrl();
+    removeChatParam("keeper");
     setWhisperTargetId(null);
-    removeWhisperParamFromUrl();
+    removeChatParam("whisper");
   }
 
   function enterWhisperMode(memberId: string) {
@@ -2485,7 +2501,7 @@ function ChatContent() {
     setWhisperTargetId(target.id);
     setKeeperMode(false);
     setKeeperDraftText(null);
-    removeKeeperParamFromUrl();
+    removeChatParam("keeper");
     setWhisperParamInUrl(target.id);
   }
 
@@ -2500,7 +2516,7 @@ function ChatContent() {
   function exitKeeperMode() {
     setKeeperMode(false);
     setKeeperDraftText(null);
-    removeKeeperParamFromUrl();
+    removeChatParam("keeper");
   }
 
   const importantByMessageId = useMemo(() => {
@@ -3363,7 +3379,7 @@ function ChatContent() {
       if (!isMessageContextCurrent(context)) return;
       setKeeperDraftText(null);
       setKeeperMode(false);
-      removeKeeperParamFromUrl();
+      removeChatParam("keeper");
       toast.success(t("keeperCreated"));
       const fetched = await fetchRealtimeMessage(result.message_id).catch(() => false);
       if (!fetched && isMessageContextCurrent(context)) {
@@ -3757,7 +3773,7 @@ function ChatContent() {
   }
 
   if (loading) {
-    return <ChatLoadingState />;
+    return <ChatLoading />;
   }
 
   if (loadError) {
@@ -3785,6 +3801,7 @@ function ChatContent() {
 
   const assistantActive = keeperMode && whisperTargetId === null;
   const refreshing = refreshState === "refreshing";
+  const showLatest = awayFromLatest || positioningEntry;
   const refreshError = offline && refreshState !== "idle" ? t("chatRefreshOffline")
     : refreshState === "locked" ? t("chatRefreshLocked")
     : refreshState === "partial" ? t("chatRefreshPartial")
@@ -3792,11 +3809,7 @@ function ChatContent() {
     : null;
 
   return (
-    <div
-      className="chat-scene chat-paper-bg flex overflow-hidden flex-col"
-      onClickCapture={guardChatNavigation}
-      style={{ height: "var(--chat-viewport-height, 100dvh)" }}
-    >
+    <div className="contents" onClickCapture={guardChatNavigation}>
       {effectShow ? (
         <EffectOverlay
           key={effectShow.key}
@@ -3924,6 +3937,9 @@ function ChatContent() {
         </header>
 
         <div role="status" aria-atomic="true" className="chat-refresh-status">
+          {positioningEntry && refreshState === "idle" && (
+            <span className="text-sm text-stone-600">{t("commonLoading")}</span>
+          )}
           {(refreshing || refreshState === "success") && (
             <span className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-medium text-brand-950 shadow-sm ring-1 ring-stone-200/70">
               {refreshing
@@ -4007,6 +4023,7 @@ function ChatContent() {
         onTouchCancel={() => { pullStartRef.current = null; }}
         className="native-scroll chat-paper-bg peer/history min-h-0 flex-1 overflow-y-auto bg-cover bg-center bg-no-repeat focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600"
         role="log"
+        aria-busy={positioningEntry || undefined}
         tabIndex={0}
         aria-describedby="chat-keyboard-help"
         onKeyDown={handleMessageKey}
@@ -4016,6 +4033,7 @@ function ChatContent() {
       >
         <div
           ref={messagesContentRef}
+          style={positioningEntry ? { visibility: "hidden" } : undefined}
           className={
             messages.length === 0 && !assistantReplyPending
               ? "flex min-h-full flex-col justify-center pb-4"
@@ -4050,7 +4068,7 @@ function ChatContent() {
       </p>
 
       <div ref={chatComposerRef} data-keyboard={keyboardRaised} className="chat-compose-stack relative z-40 shrink-0">
-        {awayFromLatest && !finding && (firstNewId || keyboardRaised) ? (
+        {showLatest && !finding && (firstNewId || keyboardRaised) ? (
           <div className="absolute bottom-full right-3 mb-2 flex max-w-[calc(100%-1.5rem)] items-center gap-2">
             {firstNewId && (
               <button type="button" className="native-press min-h-11 min-w-0 rounded-full bg-brand-900 px-3 py-1.5 text-sm font-semibold text-white shadow-sm"
@@ -4094,9 +4112,9 @@ function ChatContent() {
         />
         <nav className="chat-dock" aria-label={t("chatNavigation")}>
           <button type="button" className="native-press" aria-current="page"
-            title={t("chatLatest")} aria-label={t(awayFromLatest ? "chatLatest" : "settingsChatLink")}
+            title={t("chatLatest")} aria-label={t(showLatest ? "chatLatest" : "settingsChatLink")}
             onClick={jumpToLatest}>
-            {awayFromLatest ? <ArrowDownIcon aria-hidden /> : <ChatBubbleOvalLeftIcon aria-hidden />}
+            {showLatest ? <ArrowDownIcon aria-hidden /> : <ChatBubbleOvalLeftIcon aria-hidden />}
           </button>
           {/* Warm this media destination while the dock is visible. */}
           <Link href="/album" className="native-press" aria-label={t("albumMineTitle")} title={t("albumMineTitle")}>

@@ -2,6 +2,32 @@ import { test, expect, session, otherMemberId } from "./fixtures";
 
 const replacement = { ...session, member_id: otherMemberId, member_token: "replacement-synthetic-token", nickname: "新会话成员" };
 
+test("chat keeps one frame through validation and first paint without exposing the conversation", async ({ app, page }) => {
+  app.makeMessages(4);
+  const check = app.hold("validate_member");
+  const messages = app.hold("list_messages_for_member");
+  const scene = page.locator(".chat-scene");
+  try {
+    await page.goto("/chat");
+    await check.arrived;
+    await expect(scene).toHaveCount(1);
+    await expect(scene.getByRole("status")).toHaveText("加载中…");
+    await expect(page.locator(".app-loading-screen, .chat-dock, [data-message-id], textarea")).toHaveCount(0);
+    const initial = await scene.evaluateHandle(node => node);
+    check.release();
+    await messages.arrived;
+    await expect(scene.getByRole("status")).toBeVisible();
+    messages.release();
+    await expect(scene.locator("[data-message-id]")).toHaveCount(4);
+    await expect(scene.locator(".chat-dock")).toBeVisible();
+    await expect(page.locator(".app-loading-screen")).toHaveCount(0);
+    expect(await initial.evaluate(node => node === document.querySelector(".chat-scene"))).toBe(true);
+  } finally {
+    check.release();
+    messages.release();
+  }
+});
+
 test("a verified redirect starts one message read while the chat route is still in flight", async ({ app, page }) => {
   app.makeMessages(7);
   const pageRows = app.messages.slice(0, 5);

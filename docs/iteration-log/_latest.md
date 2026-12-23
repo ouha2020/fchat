@@ -1,5 +1,12 @@
 # UI Iteration Latest
 
+## 2026-12-23 · 小芽聊天页待机动作
+
+- **audit / select**　Codex 按用户要求和 `TASKS_UI.md` P3 动效任务，补齐聊天页静置时的表情。只改页头小芽，保留点按问候、助理选中、收件人和草稿隔离。
+- **implement**　`components/ui/Xiaoya.tsx` 和 `Xiaoya.module.css` 复用原有角色图，前台静置约 5–9 秒后随机眨眼、连眨、摇叶或歪头。每次动作结束重新计时。输入或滚动时打断，搜索、录音和麦克风授权期间暂停。切到后台或系统开启“减少动态效果”时取消计时。`app/chat/page.tsx`、`components/ChatInput.tsx` 只向动效提供操作状态。无需读取草稿、请求助理或增加媒体文件。同步 `DESIGN_SYSTEM.md`、`TASKS_UI.md`。
+- **validate / review**　`npm run lint`、`npm run typecheck`、`npm run test`（49 个文件、461 项）、`npm run build`、`git diff --check` 通过。隔离 Chromium 运行 `xiaoya.spec.ts` 和 `recording-notification.spec.ts` 共 50 项通过。模拟空闲、输入法组合、滚动、切后台、动态效果偏好切换和录音，确认无额外发送、焦点变化或草稿丢失。复核 360、390、430px 与横屏，页头居中、按钮文字无溢出、键盘操作可用。逐帧检查后调整叶尖裁切和眨眼过渡，复跑相关 5 项及生产构建通过。三种宽度共用一次角色图请求。
+- **风险与后续**　仅使用合成数据和模拟麦克风。iOS 和 Android 真机的动画节奏与功耗待体验。更换角色图时复核眼睛、叶片和颈部定位。回滚可移除页头待机组件、局部动画样式和输入状态读取，原有进场与点按路径独立。未改数据库、API、RPC、Push 或 Service Worker。
+
 ## 2026-12-22 · P36–P40 · 月日程、聊天首屏与高清媒体
 
 ### 修改内容

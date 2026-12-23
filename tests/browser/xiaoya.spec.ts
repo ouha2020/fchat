@@ -256,6 +256,64 @@ test("reading history cancels a queued jump before the browser delivers scroll",
   await expect(last).not.toBeInViewport();
 });
 
+test("Xiaoya moves on her own while idle without taking focus or addressing the assistant", async ({ page, app }) => {
+  app.makeMessages(2);
+  await page.clock.install({ time: new Date("2026-12-23T01:00:00Z") });
+  await page.goto("/chat");
+  const hello = page.getByRole("button", { name: greet });
+  const motion = hello.locator("[data-motion]");
+  const input = page.getByRole("textbox");
+  await expect(hello.locator('[data-enter="true"]')).toBeVisible();
+  await expect(page.getByRole("log").locator("[data-message-id]").last()).toBeInViewport();
+  const before = await hello.boundingBox();
+  // Each jump fires a pending timeout at most once, including the shortest blink.
+  await page.clock.pauseAt(new Date("2026-12-23T01:01:00Z"));
+  await page.clock.fastForward(2500);
+  await page.clock.fastForward(9200);
+  await expect(motion).toHaveAttribute("data-motion", /^(blink|double|sway|tilt)$/);
+  expect(await motion.evaluate(el => el.getAnimations({ subtree: true }).length)).toBeGreaterThan(0);
+  await expect(hello).toHaveText("小芽");
+  await expect(input).not.toBeFocused();
+  expect(await hello.boundingBox()).toEqual(before);
+
+  await input.fill("留在家庭里的草稿");
+  await expect(motion).toHaveCount(0);
+  await page.clock.fastForward(4500);
+  await expect(motion).toHaveCount(0);
+  await input.dispatchEvent("compositionstart");
+  await page.clock.fastForward(9200);
+  await expect(motion).toHaveCount(0);
+  await input.dispatchEvent("compositionend");
+  await page.clock.fastForward(9200);
+  await expect(motion).toBeVisible();
+  await page.getByRole("log").dispatchEvent("wheel", { deltaY: -100 });
+  await expect(motion).toHaveCount(0);
+  await page.clock.fastForward(9200);
+  await expect(motion).toBeVisible();
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.fastForward(9200);
+  await expect(motion).toHaveCount(0);
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "visibilityState");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.fastForward(9200);
+  await expect(motion).toBeVisible();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(motion).toHaveCount(0);
+  await page.clock.fastForward(9200);
+  await expect(motion).toHaveCount(0);
+  await expect(input).toHaveValue("留在家庭里的草稿");
+  await expect(input).toBeFocused();
+  await expect(page.getByRole("button", { name: "退出家庭助理" })).toHaveCount(0);
+  expect(app.count("send_message")).toBe(0);
+  expect(app.count("create_assistant_action_cards_batch")).toBe(0);
+});
+
 test("Xiaoya enters, greets without sending, and keeps assistant and family drafts separate", async ({ page, app }) => {
   app.makeMessages(5);
   await page.goto("/chat");

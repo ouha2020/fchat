@@ -3890,7 +3890,11 @@ function ChatContent() {
             </button>
           )}
           {whisperTargetId === null ? (
-            <XiaoyaGreeting onSpeak={() => composerRef.current?.addressAssistant()} />
+            <XiaoyaGreeting
+              paused={finding || familyMenuOpen || !!messageActionMenu}
+              composerBusy={() => composerRef.current?.isInteracting() ?? false}
+              onSpeak={() => composerRef.current?.addressAssistant()}
+            />
           ) : !finding && (
             <div className="flex min-w-0 flex-col items-center justify-self-center rounded-2xl bg-violet-50 px-2 py-1 text-violet-800">
               <LockClosedIcon className="h-7 w-7" aria-hidden />

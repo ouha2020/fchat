@@ -1,5 +1,13 @@
 # UI Iteration Latest
 
+## 2026-12-23 · 聊天页统一布局与通知定位
+
+- **audit / select**　Codex 按用户反馈处理 `TASKS_UI.md` 的 P1 聊天布局问题。R24、R25 后只有一套完整聊天界面。仍有独立的整屏加载画面，旧通知打开时也能复现先显示最新消息、再跳到历史记录的现象。保留居中的小芽、胶囊输入栏和底部五项导航。
+- **implement**　`app/chat/layout.tsx` 提供唯一的页面容器。`app/chat/loading.tsx` 与 `app/chat/page.tsx` 共用本地化加载提示，移除 `components/AppLoading.tsx` 的聊天分支和 `app/globals.css` 中被覆盖的输入栏背景与阴影。验权后在原位定位通知，目标不可用时回退到当前会话。回到最新会取消原定位并移除 `mid`，保留其他参数和锚点。若首批消息先于实时订阅显示，缓存写入完成后仍按原游标补查一次。
+- **validate / review**　`tests/browser/member-session.spec.ts` 与 `tests/browser/recording-notification.spec.ts` 新增 5 项回归。首轮发现历史目标先到时列表增长却没有滚动事件，修正了返回箭头的显示。将缓存写入完成回调延迟 1.2 秒，修复前增量补查 0 次，修复后 1 次，漏掉的消息出现，其他收件人的悄悄话仍不可见。生产构建输出仅有一个 `chat-scene`，未包含旧整屏加载画面。
+- **验证结果**　隔离副本 `npm run lint`、`npm run typecheck`、`npm run test`（49 个文件、461 项）、`npm run build` 和工作区 `git diff --check` 通过。生产构建下 Playwright 聊天相关回归 155 项通过，另有 4 项本地专项通过，覆盖慢缓存和 360、390、430px 三种宽度。核对了加载、通知定位和返回最新的截图，输入栏与五个导航入口均在屏内。
+- **风险与后续**　测试使用合成家庭与本地浏览器。弱网等待通知消息时可点向下箭头返回最新。后续在 iOS 和 Android 已安装的 PWA 上复核冷启动、键盘收起及点击系统通知后返回最新。未改历史数据、权限、数据库、API、RPC 签名、Push 或 Service Worker。回滚时恢复 `ff25956` 的聊天页、加载组件、样式及对应测试，移除本次新增的聊天路由布局。
+
 ## 2026-12-23 · 按钮图标与文字的显示时机
 
 - **audit / select**　Codex 根据用户反馈和 `TASKS_UI.md` 的 P1 性能任务，处理多个页面按钮文字先出现、图标稍后补上的问题。保留原有图标、文字、触控区和身份校验时机。

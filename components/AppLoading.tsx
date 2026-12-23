@@ -1,8 +1,7 @@
-type AppLoadingTone = "home" | "chat" | "schedule" | "profile" | "settings" | "members";
+type AppLoadingTone = "home" | "schedule" | "profile" | "settings" | "members";
 
 const toneCopy: Record<AppLoadingTone, string> = {
   home: "家人空间准备中",
-  chat: "正在进入家人聊天室",
   schedule: "正在整理家庭日程",
   profile: "正在同步个人页",
   settings: "正在打开设置",

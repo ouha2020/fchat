@@ -47,10 +47,6 @@ body {
   transform: translateY(1px) scale(0.985);
 }
 
-.native-input-bar {
-  background: #ffffff;
-  box-shadow: 0 -4px 18px rgba(42, 48, 37, 0.04);
-}
 .chat-paper-bg { background-color: #f8f7f3; }
 .tool-icon-button {
   @apply inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-50 text-ink transition hover:bg-brand-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 disabled:cursor-not-allowed disabled:opacity-50;
@@ -486,11 +482,6 @@ body {
 }
 .chat-compose-stack[data-keyboard="true"] { padding-bottom: 6px; }
 .chat-compose-stack[data-keyboard="true"] .chat-dock { display: none; }
-
-.chat-compose-stack .native-input-bar {
-  background: transparent;
-  box-shadow: none;
-}
 
 .chat-compose-pill {
   @apply flex min-h-12 items-end rounded-[25px] px-1 py-0.5;

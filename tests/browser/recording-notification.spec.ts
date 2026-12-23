@@ -252,6 +252,70 @@ test("cold notification entry and successive message targets each recover the in
   await expect(page.locator(`[data-message-id="${app.messages[6].id}"]`)).toHaveCount(0);
 });
 
+test("returning to latest retires a notification target across reloads and preserves other URL state", async ({ page, app }) => {
+  app.makeMessages(160);
+  const mid = app.messages[12].id;
+  const last = page.locator(`[data-message-id="${app.messages[159].id}"]`);
+  await page.goto(`/chat?mid=${mid}&from=home#thread`);
+  await expect(page.locator(`[data-message-id="${mid}"]`)).toBeInViewport();
+  await page.locator(".chat-dock").getByRole("button", { name: "回到最新消息" }).click();
+  await expect(last).toBeInViewport();
+  await expect(page).toHaveURL(/\/chat\?from=home#thread$/);
+  const before = app.count("get_message_for_member");
+  await page.reload();
+  await expect(last).toBeInViewport();
+  await flush(page);
+  expect(app.count("get_message_for_member")).toBe(before);
+});
+
+test("cold chat reveals the notification row without first showing the latest messages", async ({ page, app }) => {
+  app.makeMessages(160);
+  const mid = app.messages[12].id;
+  const delayed = app.hold("get_message_for_member");
+  const log = page.getByRole("log");
+  try {
+    await page.goto(`/chat?mid=${mid}`);
+    await delayed.arrived;
+    await expect(log.locator("[data-message-id]")).toHaveCount(100);
+    await expect(log).toHaveAttribute("aria-busy", "true");
+    await expect(log.locator("[data-message-id]").last()).toBeHidden();
+    await expect(page.locator(".app-loading-screen")).toHaveCount(0);
+  } finally {
+    delayed.release();
+  }
+  const target = log.locator(`[data-message-id="${mid}"]`);
+  await expect(target).toBeVisible();
+  await expect(target).toBeInViewport({ ratio: 1 });
+  await expect(log).not.toHaveAttribute("aria-busy", "true");
+});
+
+test("an unavailable notification target still reveals the current conversation", async ({ page, app }) => {
+  app.makeMessages(6);
+  await page.goto("/chat?mid=40000000-0000-4000-8000-000000000099");
+  await expect(page.getByText("回归消息 6", { exact: true })).toBeVisible();
+  await expect(page.getByRole("log")).not.toHaveAttribute("aria-busy", "true");
+});
+
+test("a slow notification lookup cannot undo an explicit jump to latest", async ({ page, app }) => {
+  app.makeMessages(160);
+  const mid = app.messages[12].id;
+  const last = page.locator(`[data-message-id="${app.messages[159].id}"]`);
+  const delayed = app.hold("get_message_for_member");
+  try {
+    await page.goto(`/chat?mid=${mid}`);
+    await delayed.arrived;
+    await expect(last).toHaveCount(1);
+    await page.locator(".chat-dock").getByRole("button", { name: "回到最新消息" }).click();
+    await expect(last).toBeVisible();
+  } finally {
+    delayed.release();
+  }
+  await expect(page.locator(`[data-message-id="${mid}"]`)).toHaveCount(1);
+  await flush(page);
+  await expect(last).toBeInViewport();
+  await expect(page).toHaveURL(/\/chat$/);
+});
+
 test("a notification click with a stale URL opens its target and an older response cannot steal it", async ({ page, app }) => {
   app.makeMessages(200);
   const firstId = app.messages[0].id; const secondId = app.messages[60].id;

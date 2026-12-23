@@ -55,11 +55,15 @@ async function holdVoice(page: Page, requestCount = 1) {
 }
 
 test("Xiaoya greets but cannot change the recipient while microphone permission is pending", async ({ page, app }) => {
+  await page.clock.install();
   await installMicrophone(page);
   await page.goto("/chat");
   await page.getByRole("button", { name: "录制语音", exact: true }).press("Enter");
   await expect.poll(async () => (await microphone(page)).requests).toBe(1);
   const open = page.getByRole("button", { name: "和小芽说话" });
+  await expect(open.locator('[data-enter="true"]')).toBeVisible();
+  await page.clock.fastForward(9200);
+  await expect(open.locator("[data-motion]")).toHaveCount(0);
   await open.click();
   await expect(page.getByText("我在呀")).toBeVisible();
   await expect(page.getByText("请先完成当前操作")).toBeVisible();
@@ -102,8 +106,11 @@ test("a cancelled permission response cannot restart chat recording or cancel it
 });
 
 test("backgrounding an active chat recording releases tracks without sending", async ({ page, app }) => {
+  await page.clock.install();
   await installMicrophone(page); await page.goto("/chat"); await holdVoice(page); await grant(page);
   await expect.poll(async () => (await microphone(page)).started).toBe(1);
+  await page.clock.fastForward(9200);
+  await expect(page.getByRole("button", { name: "和小芽说话" }).locator("[data-motion]")).toHaveCount(0);
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await page.mouse.up();
   await expect.poll(async () => (await microphone(page)).ended).toBe(1);

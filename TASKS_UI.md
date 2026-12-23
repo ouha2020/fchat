@@ -48,6 +48,7 @@
 - [x] P2：RoleSelect / RoleBadge 审计，确保角色视觉一致、移动端触控友好，并补齐 selected state 语义。完成：`docs/agent-reports/20260525-phase3-role-select-badge-orchestrator.md`；`RoleSelect` 增加 `radiogroup` / `radio` / `aria-checked`，选中态增加可见 check 标记并保留 focus ring，360px 图标尺寸收紧；`RoleBadge` 接入 `tone-chip` 语义和 title；临时 `/role-select-smoke` 在 360px/390px/430px 验证无横向溢出、3 个 radio、1 个 checked、1 个 check 标记、3 个 badge；未改 role 值、join/create-family 提交逻辑、权限、RPC、API 或数据库；临时 smoke route 已删除。
 - [x] P1：AssistantActionCard / KeeperRequestSheet 审计，确保 action row 可换行/截断、sheet safe-area 稳定，且不会变成泛 AI 卡片堆叠风。完成：抽取 `assistant-action-row` / `assistant-action-button` 和 `sheet-backdrop` / `sheet-panel` / `sheet-body-safe` / `sheet-actions`；lint/typecheck/build/diff 和临时本地 smoke route 的 360px/390px/430px action row + sheet 验证通过，临时路由已删除。
 - [x] P2：AudioBubble 审计，确保播放态、已播放态、重要高亮与屏幕阅读体验清晰。完成：`docs/agent-reports/20260525-phase3-audio-bubble-orchestrator.md`；`AudioBubble` 增加本地化播放/暂停/未播放文案、`aria-label`、`aria-pressed`、`title`、未播放 `sr-only` 状态、focus-visible ring，并将装饰性播放图标和波形设为 `aria-hidden`；临时 `/audio-bubble-smoke` 在 360px/390px/430px 验证无横向溢出、2 个按钮具备可读标签和 pressed 状态、未播放文本可被读屏获取、重要高亮存在、按钮高度 48px；未改音频上传、消息发送、媒体 URL、RPC、Push、Service Worker、Realtime、Storage、权限或数据库；临时 smoke route 已删除。
+- [x] P3 聊天页顶部小芽在静置时随机眨眼、摇叶、歪头。输入、录音、滚动时暂停，尊重系统“减少动态效果”设置。
 
 ## Phase 4 — 页面任务
 

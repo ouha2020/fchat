@@ -55,6 +55,9 @@
   aspect-ratio: 1;
 }
 
+/* Make room for the tips of the leaves when the head turns. */
+.hero[data-pose="rest"] { border-radius: 30% 30% 50% 50%; }
+
 .name {
   @apply bg-brand-100 text-brand-950;
   position: relative;
@@ -111,4 +114,87 @@
   0%, 100% { transform: none; }
   35% { transform: translateY(5%) rotate(-5deg); }
   68% { transform: translateY(0) rotate(3deg); }
+}
+
+/* Reuse the first 288px pose. The strip is three poses wide, while the
+   positioned layers below are one pose wide. Keep the torso and label still. */
+.idle, .idle::before, .idle::after, .eyes {
+  position: absolute;
+  inset: 0;
+}
+
+.idle { z-index: 1; }
+.eyes {
+  width: 100%;
+  height: 100%;
+  clip-path: inset(50%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .idle[data-motion="blink"] .eyes { animation: blink 320ms ease-in-out; }
+  .idle[data-motion="double"] .eyes { animation: blink 340ms ease-in-out 2; }
+
+  .idle[data-motion="sway"]::before,
+  .idle[data-motion="sway"]::after,
+  .idle[data-motion="tilt"]::before {
+    content: "";
+    background: url("/xiaoya-poses.webp") left top / 300% 100% no-repeat;
+  }
+
+  /* Separate the two leaves at the stem. The larger leaf follows a beat later. */
+  .idle[data-motion="sway"] + picture .strip {
+    clip-path: polygon(0 20%, 11.5% 18%, 14% 16.3%, 16% 15.5%, 18% 15.5%,
+      21.5% 18%, 33.34% 20%, 33.34% 100%, 0 100%);
+  }
+  .idle[data-motion="sway"]::before {
+    clip-path: polygon(30% 0, 48% 0, 48.3% 13%, 50% 18%, 47% 18%, 46% 15.3%, 41% 16.3%, 30% 16.5%);
+    transform-origin: 49% 17%;
+    animation: rustle 2s ease-in-out;
+  }
+  .idle[data-motion="sway"]::after {
+    clip-path: polygon(48% 0, 71% 0, 71% 16%, 57% 15.4%, 52% 15%, 51% 18%, 48% 18%);
+    transform-origin: 49% 17%;
+    animation: rustle 2s 85ms ease-in-out;
+  }
+
+  /* Pivot at the neck, leaving the window on the chest upright. */
+  .idle[data-motion="tilt"] + picture .strip {
+    clip-path: polygon(0 95%, 7.1% 71.4%, 7.7% 69.6%, 9% 68%, 22% 68%,
+      25.5% 70.6%, 33.34% 76%, 33.34% 100%, 0 100%);
+  }
+  .idle[data-motion="tilt"]::before {
+    clip-path: polygon(0 0, 100% 0, 100% 70.5%, 76% 70.5%, 68% 72.5%,
+      58% 73.7%, 40% 73.7%, 30% 72.5%, 22% 70.5%, 0 70.5%);
+  }
+  .idle[data-motion="tilt"] {
+    transform-origin: 49% 71%;
+    animation: curious 2250ms ease-in-out;
+  }
+  .idle[data-motion="tilt"] .eyes { animation: blink 300ms 180ms, blink 320ms 1490ms; }
+}
+
+@keyframes blink {
+  /* Close from both sides along the slightly sloping eye line. */
+  0%, 100% {
+    clip-path: polygon(0 0, 100% 0, 100% 45%, 0 48.6%, 0 57%, 100% 53.4%, 100% 100%, 0 100%);
+  }
+  28%, 56% {
+    clip-path: polygon(0 0, 100% 0, 100% 49.2%, 0 52.8%, 0 52.8%, 100% 49.2%, 100% 100%, 0 100%);
+  }
+}
+@keyframes rustle {
+  0%, 100% { transform: none; }
+  12% { transform: rotate(-5deg); }
+  28% { transform: rotate(16deg); }
+  46% { transform: rotate(-11deg); }
+  61% { transform: rotate(6deg); }
+  76% { transform: rotate(-3deg); }
+  89% { transform: rotate(1deg); }
+}
+@keyframes curious {
+  0%, 100% { transform: none; }
+  14% { transform: translateY(.6%) rotate(-1deg); }
+  34% { transform: rotate(9deg); }
+  47%, 67% { transform: rotate(7.5deg); }
+  88% { transform: rotate(-1deg); }
 }

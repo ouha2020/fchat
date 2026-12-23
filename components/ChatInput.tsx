@@ -31,6 +31,7 @@ export type ChatComposerHandle = {
   addressAssistant: () => void;
   replyPrivately: (memberId: string) => void;
   hasUnsent: () => boolean;
+  isInteracting: () => boolean;
 };
 
 interface Props {
@@ -161,6 +162,8 @@ export default function ChatInput({
   const unsent = !!chatText || !!keeperText || recordingState.status !== "idle";
   useImperativeHandle(replyRef, () => ({
     hasUnsent: () => unsent,
+    isInteracting: () => composing.current || !!recordingRequestRef.current ||
+      recordingState.status === "recording" || actionsOpen || whisperPickerOpen,
     addressAssistant: requestKeeper,
     replyPrivately(memberId) {
       if (typedAddress) {

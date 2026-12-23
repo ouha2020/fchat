@@ -4,8 +4,8 @@ import type { LocalSession } from "./authLocal";
 import { captureMessageCacheContext, isMessageContextCurrent, watchMessageContext,
   type MessageCacheContext } from "./messageCacheLifecycle";
 
-// Chat needs one flag for local sound, never the settings form or permission
-// prompts. Only load the subscription code on a device with permission.
+// Chat uses subscription status for the unread badge and vibration.
+// Only load the subscription code on a device with permission.
 export function watchMessagePush(session: LocalSession, publish: (enabled: boolean) => void) {
   const context = captureMessageCacheContext(session);
   let retired = false;

@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { summarizePushEndpoint } from "../../lib/pushEndpointServer";
 import { expect, otherMemberId, session, test } from "./fixtures";
 
 // Model the Page Visibility events around screen lock. No real Push or device.
@@ -23,6 +24,46 @@ function observeReceipts(page: Page) {
   });
   return { delivered, read };
 }
+
+test("chat leaves notification audio to the system and still counts background messages", async ({ page, app }) => {
+  const endpoint = "https://push.example.test/chat";
+  await page.addInitScript(endpoint => {
+    Object.defineProperty(window, "Notification", { value: { permission: "granted" } });
+    const pushManager = { getSubscription: async () => ({ endpoint, expirationTime: null }) };
+    Object.defineProperty(navigator.serviceWorker, "getRegistration", { value: async () => ({ pushManager }) });
+
+    // Catch both first-gesture audio unlock and playback on incoming messages.
+    window.AudioContext = class extends AudioContext {
+      constructor() {
+        super();
+        performance.mark("chat-audio");
+      }
+    };
+    HTMLMediaElement.prototype.play = async () => { performance.mark("chat-audio"); };
+  }, endpoint);
+  const subscription = { ...summarizePushEndpoint(endpoint), enabled: true, messages_enabled: true };
+  const diagnostics = app.hold("/api/push/diagnostics", { data: { ok: true, subscriptions: [subscription] } });
+  diagnostics.release();
+  app.makeMessages(1);
+  await page.goto("/chat");
+  await diagnostics.finished;
+  await page.getByRole("textbox").click();
+  await expect.poll(() => app.channels.some(channel => channel.topic.includes("message_events:"))).toBe(true);
+  const title = await page.title();
+  app.makeMessages(2);
+  app.messageEvent(app.messages[1].id);
+  await expect(page.locator("[data-message-id]")).toHaveCount(2);
+  await expect(page).toHaveTitle(title);
+
+  await visibility(page, false);
+  app.makeMessages(3);
+  app.messages[2].sender_member_id = otherMemberId;
+  app.messageEvent(app.messages[2].id);
+  await expect(page).toHaveTitle("(1) " + title);
+  await visibility(page, true);
+  await expect(page).toHaveTitle(title);
+  expect(await page.evaluate(() => performance.getEntriesByName("chat-audio").length)).toBe(0);
+});
 
 test("hidden chat keeps family and private messages eligible for push until visible", async ({ page, app }) => {
   const reports = observeReceipts(page);

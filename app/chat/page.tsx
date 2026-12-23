@@ -84,11 +84,7 @@ import {
 import type { TranslationKey } from "@/lib/i18n";
 import { getCurrentLocation, createGoogleMapUrl } from "@/lib/locationService";
 import { createNotificationMessageLoader } from "@/lib/notificationMessageSync";
-import {
-  installAudioUnlock,
-  playNotificationSound,
-  vibrate,
-} from "@/lib/notify";
+import { vibrate } from "@/lib/notify";
 import { requestMessagePush, watchMessagePush } from "@/lib/messagePushClient";
 import { isUuid, safeGoogleMapsUrl } from "@/lib/security";
 import type { RecordingResult } from "@/lib/recordingService";
@@ -998,7 +994,7 @@ function ChatContent() {
     setEffectShow({ effect: eff, key: `replay-${m.id}-${Date.now()}` });
   }, []);
 
-  // Notifications: background sound + title badge, controlled by the PWA push switch.
+  // The OS handles notification sounds. A hidden tab only updates its badge and requests vibration.
   const [unreadCount, setUnreadCount] = useState(0);
   const pushEnabledRef = useRef(false);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
@@ -1167,7 +1163,6 @@ function ChatContent() {
       ) {
         rememberRecentId(notifiedIdsRef.current, incoming.id);
         if (typeof document !== "undefined" && document.hidden) {
-          playNotificationSound();
           setUnreadCount((c) => c + 1);
           vibrate(120);
         }
@@ -1557,9 +1552,6 @@ function ChatContent() {
       window.removeEventListener(CHAT_BACKGROUND_CHANGED, syncBackground);
     };
   }, [session]);
-
-  // Unlock AudioContext on the first user interaction so later pings can play.
-  useEffect(() => installAudioUnlock(), []);
 
   // Clear the title badge when the tab regains focus.
   useEffect(() => {

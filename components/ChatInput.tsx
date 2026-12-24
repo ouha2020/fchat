@@ -106,12 +106,17 @@ export default function ChatInput({
   // Keep the assistant's text out of both family and whisper submissions, even
   // when the user continues typing while a confirmation card is being created.
   const [chatText, setChatText] = useState("");
-  const [keeperText, setKeeperText] = useState("");
+  // An untouched example can be shown again without protecting it as user input.
+  const [keeperDraft, setKeeperDraft] = useState<{ text: string; preview?: boolean }>({ text: "" });
+  const hasKeeperDraft = !!keeperDraft.text && !keeperDraft.preview;
   // Keep a typed address in place for IME and caret stability. After submit,
   // edits and retries still belong to the assistant even without the prefix.
   const [addressLocked, setAddressLocked] = useState(false);
-  const text = keeperSelected ? keeperText : chatText;
-  const setText = keeperSelected ? setKeeperText : setChatText;
+  const text = keeperSelected ? keeperDraft.text : chatText;
+  function setText(value: string, source: "input" | "example" = "input") {
+    if (keeperSelected) setKeeperDraft({ text: value, preview: source === "example" });
+    else setChatText(value);
+  }
   const draft = resolveChatDraft(text, whisperTargetId, keeperSelected || addressLocked);
   const keeperMode = draft.to === "assistant";
   const typedAddress = keeperMode && !keeperSelected;
@@ -159,7 +164,7 @@ export default function ChatInput({
     ? whisperCandidates.filter((m) => matchesMember(m.nickname, recipientQuery)) : whisperCandidates,
     [recipientQuery, whisperCandidates]);
   // An unanswered microphone permission request has no draft; unmount aborts it.
-  const unsent = !!chatText || !!keeperText || recordingState.status !== "idle";
+  const unsent = !!chatText || hasKeeperDraft || recordingState.status !== "idle";
   useImperativeHandle(replyRef, () => ({
     hasUnsent: () => unsent,
     isInteracting: () => composing.current || !!recordingRequestRef.current ||
@@ -497,6 +502,8 @@ export default function ChatInput({
     if (!trimmed || blocked || disabled || sending || composing.current || submittingText.current ||
         recordingRequestRef.current || recordingState.status !== "idle") return;
     submittingText.current = true;
+    // Protect an explicit send while it is pending and if it needs a retry.
+    if (keeperSelected && keeperDraft.preview) setKeeperDraft({ text });
     if (typedAddress) setAddressLocked(true);
     setActionsOpen(false);
     setWhisperPickerOpen(false);
@@ -791,7 +798,7 @@ export default function ChatInput({
     if (typedAddress) {
       // Do not expose a manually addressed draft to chat or overwrite an
       // earlier draft parked by tapping the assistant's close button.
-      if (keeperText && text) {
+      if (hasKeeperDraft && text) {
         const version = draftVersion.current;
         const discard = await dialog.confirm({
           title: t("xiaoyaExit"),
@@ -802,7 +809,7 @@ export default function ChatInput({
         });
         if (!discard || !fieldRef.current || version !== draftVersion.current) return;
       } else if (text) {
-        setKeeperText(text);
+        setKeeperDraft({ text });
       }
       setChatText("");
       setAddressLocked(false);
@@ -1126,7 +1133,7 @@ export default function ChatInput({
             disabled={disabled || sending || !!text} onClick={() => {
               if (text || composing.current || submittingText.current) return;
               draftVersion.current++;
-              setText(t("xiaoyaExample"));
+              setText(t("xiaoyaExample"), "example");
               fieldRef.current?.focus({ preventScroll: true });
             }}>
             {t("xiaoyaExampleLabel")}

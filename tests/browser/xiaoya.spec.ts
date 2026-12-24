@@ -8,6 +8,10 @@ async function addressXiaoya(page: Page) {
   await page.getByRole("button", { name: greet }).click();
 }
 
+function wouldWarnOnUnload(page: Page) {
+  return page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+}
+
 async function checkChatColors(page: Page) {
   await expect(page.getByRole("log")).toHaveCSS("background-color", "rgb(248, 247, 243)");
   await expect(page.locator("header")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
@@ -423,6 +427,8 @@ test("Xiaoya enters, greets without sending, and keeps assistant and family draf
   const example = page.getByRole("button", { name: "填入提醒示例" });
   await example.click();
   await expect(input).toHaveValue("明天 8 点提醒我带伞");
+  // The family draft still needs protection while the example is visible.
+  expect(await wouldWarnOnUnload(page)).toBe(true);
   await expect(example).toBeDisabled();
   await expect(voice).toBeDisabled();
   await expect(more).toBeDisabled();
@@ -440,6 +446,49 @@ test("Xiaoya enters, greets without sending, and keeps assistant and family draf
   expect(app.count("send_message")).toBe(0);
   expect(app.count("create_assistant_action_cards_batch")).toBe(1);
   expect(app.count("confirm_assistant_action_card")).toBe(0);
+});
+
+test("closing an untouched assistant example lets the member open the album without a draft warning", async ({ page, app }) => {
+  await page.goto("/chat");
+  const input = page.getByRole("textbox");
+  const warnings: string[] = [];
+  page.on("dialog", async dialog => {
+    warnings.push(dialog.message());
+    await dialog.dismiss();
+  });
+  await page.getByRole("button", { name: "更多操作" }).click();
+  await page.getByRole("menuitem", { name: "和家庭助理说话" }).click();
+  await page.getByRole("button", { name: "填入提醒示例" }).click();
+  await expect(input).toHaveValue("明天 8 点提醒我带伞");
+  await page.getByRole("button", { name: "退出家庭助理" }).click();
+  await expect(input).toHaveValue("");
+  expect(await wouldWarnOnUnload(page)).toBe(false);
+  await page.locator('.chat-dock a[href="/album"]').click();
+  expect(warnings).toEqual([]);
+  await expect(page).toHaveURL(/\/album$/);
+  expect(app.count("send_message")).toBe(0);
+  expect(app.count("create_assistant_action_cards_batch")).toBe(0);
+});
+
+test("an edited assistant example remains protected even if the original wording is restored", async ({ page }) => {
+  await page.goto("/chat");
+  const input = page.getByRole("textbox");
+  await addressXiaoya(page);
+  await page.getByRole("button", { name: "填入提醒示例" }).click();
+  const example = await input.inputValue();
+  await input.fill(example + "。");
+  await input.fill(example);
+  await input.press("Escape");
+  await expect(input).toHaveValue("");
+  const warning = page.waitForEvent("dialog");
+  const navigation = page.locator('.chat-dock a[href="/album"]').click();
+  const dialog = await warning;
+  await dialog.dismiss();
+  await navigation;
+  expect(dialog.message()).toContain("未发送的内容");
+  await expect(page).toHaveURL(/\/chat$/);
+  await addressXiaoya(page);
+  await expect(input).toHaveValue(example);
 });
 
 test("Xiaoya preserves the member's wallpaper and original light overlay", async ({ page, app }) => {
@@ -596,6 +645,7 @@ test("Xiaoya lets the user retry a rejected card without publishing a chat messa
   expect(rejected[1]).toBe(rejected[0]);
   expect(app.messages).toHaveLength(0);
   await expect(input).toHaveValue("明天 8 点提醒我带伞");
+  expect(await wouldWarnOnUnload(page)).toBe(true);
   await expect(page.getByRole("button", { name: "退出家庭助理" })).toBeVisible();
   await expect(page).not.toHaveURL(/keeper=1/);
   await input.press("Enter");

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { expect, it } from "vitest";
 
@@ -9,12 +12,12 @@ function report() {
       startup: { validateStartMs: 120, validateEndMs: 350, messagesStartMs: 400, messagesEndMs: 700,
         mountedMs: 800, inputMs: 810, afterMessagesBlockingMs: 20 },
     })));
-  return { samples, conditions: { viewport: { width: 390, height: 844 }, dpr: 2, cpu: 4,
+  return { browser: "test-browser", samples, conditions: { viewport: { width: 390, height: 844 }, dpr: 2, cpu: 4,
     warmups: 1, guestMbps: 4, guestLatencyMs: 100, startupRpcDelayMs: 100, serviceWorkers: false } };
 }
 
-function run(value: ReturnType<typeof report>) {
-  return spawnSync(process.execPath, ["scripts/check-performance.mjs"], { input: JSON.stringify(value), encoding: "utf8" });
+function run(value: ReturnType<typeof report>, ...args: string[]) {
+  return spawnSync(process.execPath, ["scripts/check-performance.mjs", ...args], { input: JSON.stringify(value), encoding: "utf8" });
 }
 
 it("checks six medians including per-sample render time, accepting the exact budget", () => {
@@ -48,3 +51,28 @@ it.each(["missing", "duplicate", "failed", "cpu", "order", "reads", "invalid"])(
     expect(result.stdout).toBe("");
     expect(result.stderr).not.toContain("fixture-private");
   });
+
+it("flags changes above 15% without overriding budgets or comparing different browsers", () => {
+  const dir = mkdtempSync(join(tmpdir(), "performance-baseline-"));
+  try {
+    const path = join(dir, "before.json");
+    const baseline = report();
+    for (const row of baseline.samples) {
+      if (row.scenario === "guest" || row.scenario === "calendar") row.readyMs = 700;
+      row.startup.afterMessagesBlockingMs = 0;
+    }
+    writeFileSync(path, JSON.stringify(baseline));
+    const candidate = report();
+    for (const row of candidate.samples) if (row.scenario === "guest") row.readyMs = 805;
+    const result = run(candidate, "--details", "--baseline", path);
+    expect(result.status).toBe(0);
+    const { comparison } = JSON.parse(result.stdout);
+    expect(comparison).toContainEqual(expect.objectContaining({ scenario: "guest", changePct: 15, review: false }));
+    expect(comparison).toContainEqual(expect.objectContaining({ scenario: "calendar", deltaMs: 200, review: true }));
+    expect(comparison).toContainEqual(expect.objectContaining({ changePct: null, review: true }));
+    candidate.browser = "other-browser";
+    expect(run(candidate, "--baseline", path).status).toBe(2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

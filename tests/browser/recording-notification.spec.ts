@@ -305,7 +305,19 @@ test("a slow notification lookup cannot undo an explicit jump to latest", async 
     await page.goto(`/chat?mid=${mid}`);
     await delayed.arrived;
     await expect(last).toHaveCount(1);
-    await page.locator(".chat-dock").getByRole("button", { name: "回到最新消息" }).click();
+    const status = page.locator(".chat-refresh-status");
+    await expect(status).toContainText("正在定位通知中的消息");
+    for (const width of [360, 390, 430]) {
+      await page.setViewportSize({ width, height: 640 });
+      const jump = status.getByRole("button", { name: "回到最新消息" });
+      await expect(jump).toBeInViewport({ ratio: 1 });
+      expect(await jump.evaluate(button => document.documentElement.scrollWidth <= innerWidth &&
+        button.scrollWidth <= button.clientWidth && button.clientHeight >= 44)).toBe(true);
+    }
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    expect(app.count("get_message_for_member")).toBe(1);
+    await status.getByRole("button", { name: "回到最新消息" }).click();
+    await expect(status).not.toContainText("正在定位通知中的消息");
     await expect(last).toBeVisible();
   } finally {
     delayed.release();

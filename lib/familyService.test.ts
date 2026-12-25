@@ -5,8 +5,6 @@ import { prepareChatHandoff, safeRestoreSession } from "./familyService";
 import { captureMessageCacheContext, invalidateMessageCacheContext, messageVersionKey } from "./messageCacheLifecycle";
 
 const rpc = vi.hoisted(() => vi.fn());
-const beginRedirectRead = vi.hoisted(() => vi.fn());
-vi.mock("./messageSync", () => ({ beginRedirectRead }));
 vi.mock("./supabaseClient", () => ({ getSupabase: () => ({ rpc }) }));
 const session = makeSession();
 let local: ReturnType<typeof installLocalSession>;
@@ -16,8 +14,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("document", new EventTarget());
   local = installLocalSession(session);
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: local.localStorage }));
   rpc.mockReset().mockResolvedValue({ data: [] });
-  beginRedirectRead.mockReset();
 });
 afterEach(() => {
   vi.runOnlyPendingTimers();
@@ -41,34 +39,14 @@ it("permits a single handoff between home and chat", async () => {
   expect((await restore()).status).toBe("expired");
 });
 
-it.each(["chat", "expiry", "background", "device", "generation", "other page", "offline"])(
-  "ties a speculative read to the original welcome redirect only (%s)", async change => {
-    Object.assign(window, { location: { pathname: "/" } });
-    vi.stubGlobal("navigator", { onLine: change !== "offline" });
-    const take = vi.fn().mockResolvedValue({ status: "synced", messages: [] });
-    const cancel = vi.fn();
-    beginRedirectRead.mockReturnValue({ take, cancel });
-    prepareChatHandoff(session, captureMessageCacheContext(session));
-    await vi.dynamicImportSettled();
-    expect(beginRedirectRead).toHaveBeenCalledTimes(change === "offline" ? 0 : 1);
-    if (change === "expiry") vi.advanceTimersByTime(2_501);
-    if (change === "background") document.dispatchEvent(new Event("visibilitychange"));
-    if (change === "generation") invalidateMessageCacheContext(session);
-    if (change === "device") local.data.set("family-chat:device-id", "different");
-    const result = change === "other page" ? await safeRestoreSession(session.member_id, session.member_token) : await restore();
-    if (change === "chat" && result.status === "valid") {
-      await expect(result.firstPage).resolves.toEqual({ status: "synced", messages: [] });
-      expect(take).toHaveBeenCalledOnce();
-    } else {
-      expect(result.status).toBe(change === "offline" ? "valid" : "expired");
-      expect(take).not.toHaveBeenCalled();
-      if (change !== "offline") expect(cancel).toHaveBeenCalledOnce();
-    }
-    expect((await restore()).status).toBe("expired");
-  },
-);
+it("does not hand a verified chat visit to a different destination or reuse it afterwards", async () => {
+  prepareChatHandoff(session, captureMessageCacheContext(session));
+  expect((await safeRestoreSession(session.member_id, session.member_token)).status).toBe("expired");
+  expect((await restore()).status).toBe("expired");
+  expect(rpc).toHaveBeenCalledTimes(2);
+});
 
-it.each(["expiry", "generation", "version", "token", "family", "device", "hidden"])(
+it.each(["expiry", "generation", "version", "token", "family", "device", "hidden", "pagehide", "popstate", "offline"])(
   "discards the pending redirect after a change to %s", async change => {
     prepareChatHandoff(session, captureMessageCacheContext(session));
     if (change === "expiry") vi.advanceTimersByTime(2_501);
@@ -78,6 +56,7 @@ it.each(["expiry", "generation", "version", "token", "family", "device", "hidden
     if (change === "family") local.setSession({ ...session, family_id: "changed" });
     if (change === "device") local.data.set("family-chat:device-id", "changed");
     if (change === "hidden") document.dispatchEvent(new Event("visibilitychange"));
+    if (["pagehide", "popstate", "offline"].includes(change)) window.dispatchEvent(new Event(change));
     expect((await restore()).status).toBe("expired");
     expect(rpc).toHaveBeenCalledOnce();
   },

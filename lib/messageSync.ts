@@ -18,7 +18,7 @@ import {
 } from "@/lib/messageService";
 import type { Message } from "@/types/message";
 import { filterVisibleMessages, mergeMessagesById } from "@/lib/messageList";
-import { assertMessageContext, captureMessageCacheContext, isMessageContextCurrent, messageIdentityMatches, type MessageCacheContext } from "@/lib/messageCacheLifecycle";
+import { assertMessageContext, captureMessageCacheContext, isMessageContextCurrent, type MessageCacheContext } from "@/lib/messageCacheLifecycle";
 
 const FULL_REFRESH_LIMIT = 100;
 const DELTA_LIMIT = 300;
@@ -53,7 +53,6 @@ export interface MessageSyncResult {
   status: "synced" | "locked" | "failed" | "cancelled";
   messages: Message[];
   isHistoryPartial?: boolean;
-  redirectCursor?: SyncCursor;
   fullCursor?: SyncCursor;
 }
 
@@ -264,43 +263,6 @@ async function runSeqSync(
   return { status: "synced", messages: latestMessages };
 }
 
-// A validated home redirect can overlap the network read with loading the
-// chat route. The same lock spans the read and commit. No rows, checkpoints
-// or "full sync completed" flags are written until chat takes the handoff.
-export function beginRedirectRead(session: LocalSession, context: MessageCacheContext) {
-  if (!context.version || !messageIdentityMatches(context.identity, session) ||
-      !isMessageContextCurrent(context) || hasCompletedTabFullSync(session, context)) return;
-  const lock = acquireSyncLock(session, context);
-  if (!lock) return;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), LOCK_TTL_MS - 1_000);
-  const page = listMessages(session, FULL_REFRESH_LIMIT, controller.signal)
-    .catch(() => null).finally(() => clearTimeout(timer));
-  let taken = false;
-  return {
-    cancel() {
-      if (taken) return;
-      taken = true;
-      clearTimeout(timer);
-      controller.abort();
-      releaseSyncLock(session, lock);
-    },
-    async take() {
-      if (taken) return;
-      taken = true;
-      try {
-        const rows = await page;
-        if (!rows || controller.signal.aborted || !isMessageContextCurrent(context)) return;
-        const checkpoint = pageCheckpoint(rows);
-        const result = await commitFullRefresh(session, rows, true, context, checkpoint);
-        return { ...result, redirectCursor: checkpoint.cursor };
-      } finally {
-        releaseSyncLock(session, lock);
-      }
-    },
-  };
-}
-
 async function runFullRefresh(
   session: LocalSession,
   isHistoryPartial: boolean,
@@ -310,15 +272,7 @@ async function runFullRefresh(
 ): Promise<MessageSyncResult> {
   assertMessageContext(context);
   const rows = await listMessages(session, FULL_REFRESH_LIMIT);
-  return commitFullRefresh(session, rows, isHistoryPartial, context, pageCheckpoint(rows), onMessages, onFirstWindow);
-}
-
-async function commitFullRefresh(
-  session: LocalSession, rows: Message[], isHistoryPartial: boolean, context: MessageCacheContext,
-  checkpoint: ReturnType<typeof pageCheckpoint>,
-  onMessages?: (messages: Message[]) => void,
-  onFirstWindow?: SyncOptions["onFirstWindow"],
-): Promise<MessageSyncResult> {
+  const checkpoint = pageCheckpoint(rows);
   assertMessageContext(context);
   const messages = await persistSyncPage(session, rows, {
     ...checkpoint.cursor,

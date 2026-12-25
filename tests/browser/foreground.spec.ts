@@ -187,6 +187,26 @@ test("chat navigation keeps presence active and an actual hide sends one inactiv
   await expect.poll(() => states.filter(state => state.endsWith("-"))).toEqual(["chat-", "chat-"]);
 });
 
+test("a late first pageshow does not repeat chat reads but a back-forward restore does", async ({ page, app }) => {
+  await page.clock.install();
+  app.makeMessages(5);
+  await page.goto("/chat?mid=" + app.messages[2].id);
+  await expect(page.locator("[data-message-id]")).toHaveCount(5);
+  await expect(page.getByRole("log")).not.toHaveAttribute("aria-busy", "true");
+  const metadata = () => ["list_family_members_for_member", "list_important_notifications_for_member",
+    "list_assistant_action_cards_for_member", "get_message_for_member"].map(name => app.count(name));
+  await expect.poll(metadata).toEqual([1, 1, 1, 1]);
+  const show = async (persisted: boolean) => {
+    await page.evaluate(value => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: value })), persisted);
+    await page.clock.runFor(250);
+  };
+  await show(false);
+  expect(metadata()).toEqual([1, 1, 1, 1]);
+  expect(app.count("list_messages_for_member")).toBe(1);
+  await show(true);
+  await expect.poll(metadata).toEqual([2, 2, 2, 2]);
+});
+
 test("a visibility, pageshow, focus and online burst refreshes chat only once", async ({ app, page }) => {
   app.makeMessages(5);
   await page.goto("/chat");

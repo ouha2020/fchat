@@ -466,16 +466,10 @@ body {
 .chat-thread > [data-message-id][data-continuation="true"] { margin-top: 4px; }
 .chat-thread > :last-child { margin-top: 4px; }
 
-/* Match the expanded text bubble's wrapping width and padding. The byline
-   occupies 2.75rem above it, or 2.75rem plus a .25rem gap beside it. */
+/* The row itself wraps the original text beside or below its sender link. */
 .chat-thread > [data-compact-text] {
-  @apply w-[92%] whitespace-pre-wrap break-words px-4 py-2.5 text-base [overflow-wrap:anywhere] sm:w-full sm:max-w-[34rem];
-  /* Isolate the row's internal layout without paint clipping or a fixed
-     block size. Real text, search and zoom still determine its height. */
   contain: inline-size layout style;
 }
-.chat-thread > [data-compact-text][data-continuation="false"] { padding-top: 3.375rem; }
-.chat-thread > [data-compact-text][data-continuation="true"] { padding-right: 4rem; }
 
 .chat-compose-stack {
   padding-bottom: max(env(safe-area-inset-bottom), 6px);

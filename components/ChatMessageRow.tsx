@@ -1,11 +1,11 @@
 "use client";
 
-import { memo, PureComponent, useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore, type MutableRefObject, type ReactElement } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore, type MutableRefObject, type ReactElement } from "react";
 import type { Message } from "@/types/message";
 import { calendarLabel, formatTime, localDayNumber } from "@/lib/format";
 import { hasLinkCandidate } from "@/lib/linkify";
 import { firstExpandedRow } from "@/lib/chatTimeline";
-import ChatMessage, { type ChatMessageProps } from "@/components/ChatMessage";
+import ChatMessage, { bubbleLayout, bylineSpace, messageLineClass, plainTextLayout, type ChatMessageProps } from "@/components/ChatMessage";
 import { useLanguage } from "@/components/LanguageProvider";
 import ChatMessageViewport from "@/components/ChatMessageViewport";
 
@@ -112,10 +112,12 @@ const ChatMessageRow = memo(function ChatMessageRow({
     !message.recipient_member_id && !message.effect_id && !message.deleted_at && !message.upload_status &&
     message.content && !hasLinkCandidate(message.content) ? (
       <>
-        {sender ? <a className="sr-only"
+        {sender ? <a className={`self-stretch ${bylineSpace(continuation)}`}
           href={`/album?member=${encodeURIComponent(sender.id)}`}
           aria-label={`${t("albumOpenAria")} · ${sender.nickname} · ${formatTime(date, language, today)}`} />
-          : <span className="sr-only">{t("commonUnknownMember")} · {formatTime(date, language, today)}</span>}
+          : <span className={`self-stretch ${bylineSpace(continuation)}`}>
+              <span className="sr-only">{t("commonUnknownMember")} · {formatTime(date, language, today)}</span>
+            </span>}
         {message.content}
       </>
     ) : null;
@@ -134,6 +136,9 @@ const ChatMessageRow = memo(function ChatMessageRow({
         scrollRoot={scrollRoot}
         messageId={id}
         compactContent={compactContent}
+        compactClass={compactContent
+          ? `w-full ${messageLineClass(props.isMine, continuation)} ${bubbleLayout} ${plainTextLayout}`
+          : ""}
         continuation={message.deleted_at || message.message_type === "system" ? undefined : continuation}
         deferText={compactMode === "defer" && compactContent !== null}
         needsMedia={(!continuation && Boolean(sender?.avatar_url)) || message.message_type === "image" || message.message_type === "audio"}
@@ -157,56 +162,13 @@ export default ChatMessageRow;
 type ThreadProps = {
   messages: Message[];
   recentRows: number;
-  unchangedPrefix: (before: Message[], after: Message[]) => number;
   renderRow: (messages: Message[], index: number, fullFrom: number, today: number) => ReactElement | ReactElement[] | null;
 };
 
-type ThreadState = {
-  input: ThreadProps | null;
-  elements: ReactElement[];
-};
-
-// Retain flat sibling keys for scroll anchors, focused links and playing audio.
-// Derived React state keeps interrupted renders isolated. A new roster, card,
-// gap, session or action policy changes renderRow and discards the prefix.
-export class ChatThreadRows extends PureComponent<ThreadProps, ThreadState> {
-  state: ThreadState = { input: null, elements: [] };
-
-  static getDerivedStateFromProps(input: ThreadProps, { input: prior, elements }: ThreadState): ThreadState | null {
-    const { messages, recentRows, renderRow, unchangedPrefix } = input;
-    let start = 0;
-    let shift = 0;
-    if (prior && prior.renderRow === renderRow && prior.recentRows === recentRows &&
-        prior.unchangedPrefix === unchangedPrefix) {
-      if (messages === prior.messages) return null;
-      // A gap inserts another element. Only use positional slicing on a
-      // continuous page. Rebuild the tail as it crosses the compact boundary.
-      if (elements.length === prior.messages.length) {
-        shift = messages.length - prior.messages.length;
-        start = Math.max(0, Math.min(unchangedPrefix(prior.messages, messages),
-          Math.min(messages.length, prior.messages.length) - recentRows));
-      }
-    }
-    const next = start ? elements.slice(0, start) : [];
-    const fullFrom = firstExpandedRow(messages, recentRows);
-    const today = localDayNumber(new Date());
-    for (let index = start; index < messages.length; index++) {
-      // Paging older history shifts the entire suffix. Its day labels and
-      // grouping depend on both the row and its immediate predecessor.
-      const old = index - shift;
-      if (prior && shift > 0 && old > 0 && old < prior.messages.length - recentRows &&
-          messages[index] === prior.messages[old] && messages[index - 1] === prior.messages[old - 1]) {
-        next.push(elements[old]);
-        continue;
-      }
-      const row = renderRow(messages, index, fullFrom, today);
-      if (Array.isArray(row)) next.push(...row);
-      else if (row) next.push(row);
-    }
-    return { input, elements: next };
-  }
-
-  render() {
-    return this.state.elements;
-  }
-}
+// Keep flat message keys across paging and gap changes. React.memo on the
+// rows preserves unchanged bubbles without storing a second tree of elements.
+export const ChatThreadRows = memo(function ChatThreadRows({ messages, recentRows, renderRow }: ThreadProps) {
+  const fullFrom = firstExpandedRow(messages, recentRows);
+  const today = localDayNumber(new Date());
+  return messages.flatMap((_, index) => renderRow(messages, index, fullFrom, today));
+});

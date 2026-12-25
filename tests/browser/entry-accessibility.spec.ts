@@ -67,6 +67,11 @@ test.describe("guest entry", () => {
       }
     });
     await page.goto("/");
+    const icons = page.locator(".welcome-entry img");
+    await expect(icons).toHaveCount(2);
+    expect(await icons.evaluateAll(items => items.every(image =>
+      image instanceof HTMLImageElement && image.complete && image.naturalWidth === 64 &&
+      image.src.startsWith("data:image/webp;") && !image.srcset))).toBe(true);
     const images = page.locator(".welcome-illustration img");
     await expect(images).toHaveCount(2);
     const sources = await images.evaluateAll(nodes => Promise.all(nodes.map(async node => {

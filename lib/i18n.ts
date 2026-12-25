@@ -96,6 +96,7 @@ const ZH_DICTIONARY = {
   chatNotFound: "已加载的消息中没有匹配项",
   chatOlderHit: "上一条匹配消息",
   chatNewerHit: "下一条匹配消息",
+  chatLocatingMessage: "正在定位通知中的消息…",
   chatLatest: "回到最新消息",
   chatNewBelow: "有新消息",
   chatNewSchedule: "有新的日程提醒",

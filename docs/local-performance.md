@@ -60,9 +60,17 @@ PLAYWRIGHT_CHANNEL=chrome PERF_CHROMIUM_PATH=/usr/bin/chromium \
 | 长消息 `long` | 每个样本的 `readyMs - startup.messagesEndMs` | ≤ 200 ms |
 | 长消息 `long` | `startup.afterMessagesBlockingMs` | ≤ 20 ms |
 
-检查器只读标准输入，按场景输出实际中位数、目标和是否达标。退出码 0 表示六项均达标，1 表示至少一项超出目标，2 表示样本缺失、采样失败、口径不符或关键计数与时序不成立。它独立于功能测试，按需在本地运行。不会触发 CI、发布或数据上报。
+默认从标准输入读取当前采样，按场景输出实际中位数、目标和是否达标。退出码 0 表示六项均达标，1 表示至少一项超出目标，2 表示样本缺失、采样失败、口径不符或关键计数与时序不成立。它独立于功能测试，按需在本地运行。不会触发 CI、发布或数据上报。
 
-分析首页交接时，同时看验权后等待（`messagesStartMs - validateEndMs`）、响应至就绪和整体 `readyMs`。验权后的消息请求可以与路由加载重叠，此时响应至就绪还包含剩余路由等待。首次成功交接在实时订阅建立后额外读取一次 `list_messages_delta`，补查期间新增或撤回的消息。此请求计入 `requests`，与五类启动请求各一次的断言分开统计。若验权失败、交接取消或锁已占用，不能提前使用交接数据。
+用同一台机器、同一版本的浏览器和相同次数交替采集两个版本，可加 `--baseline` 对比。两份报告必须符合上面的场景、环境和时序约束。
+
+```sh
+node scripts/check-performance.mjs --details --baseline /tmp/before.json < /tmp/after.json
+```
+
+`comparison` 列出六项中位数、差值与百分比。耗时上升超过 15% 时标注 `review: true`，基线为 0 时百分比为 `null`，正增长也提示复核。提示不改变原有退出码。遇到提示先重复交替采样并查看各批分布，再复现相关交互。预算和相对变化均不单独决定业务架构或发布。
+
+分析首页转聊天时，同时看验权后等待（`messagesStartMs - validateEndMs`）、响应至就绪和整体 `readyMs`。当前首页只交接验权结果，聊天挂载后再取同步锁和发起首屏请求。仅当首屏发布早于订阅就绪时，从首批游标补查 `list_messages_delta`。补查计入 `requests`，与五类启动请求各一次的断言分开统计。
 
 ## P30 分段分析与真机验收
 

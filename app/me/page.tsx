@@ -2,7 +2,7 @@
 
 import { memberLoadMessage, type MemberLoadError, useRefreshError } from "@/lib/memberLoadError";
 
-import { PhotoIcon, UsersIcon, CalendarDaysIcon, preloadFamilyIcons } from "@/components/ui/FamilyIcons";
+import { PhotoIcon, UsersIcon, CalendarDaysIcon } from "@/components/ui/FamilyIcons";
 import { useListReturn } from "@/components/ui/useListReturn";
 import PageHeader from "@/components/ui/PageHeader";
 
@@ -41,7 +41,6 @@ import type {
 } from "@/types/personalDashboard";
 
 export default function MePage() {
-  preloadFamilyIcons("photo", "calendar", "members");
   const router = useRouter();
   const toast = useToast();
   const dialog = useDialog();

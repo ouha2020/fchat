@@ -1,5 +1,23 @@
 import { expect, otherMemberId, session, test } from "./fixtures";
 
+test("profile quick links render their icons without a separate image request", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", request => {
+    if (request.resourceType() === "image" && decodeURIComponent(request.url()).includes("/ui-icons/sprout/")) {
+      requests.push(request.url());
+    }
+  });
+  await page.goto("/me");
+  const links = page.locator(".quick-links a");
+  await expect(links).toHaveCount(3);
+  expect(await links.evaluateAll(items => items.every(link => {
+    const icon = link.querySelector("img");
+    return icon?.complete && icon.naturalWidth === 64 && icon.width > 0 && !icon.srcset &&
+      icon.src.startsWith("data:image/webp;") && link.textContent?.trim();
+  }))).toBe(true);
+  expect(requests).toEqual([]);
+});
+
 test("member contact preserves the private audience, assistant and removal confirmation", async ({ page, app }) => {
   await page.setViewportSize({ width: 360, height: 844 });
   await page.goto("/members");

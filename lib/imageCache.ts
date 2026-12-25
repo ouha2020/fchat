@@ -27,22 +27,27 @@ const MAX_READY_BYTES = 16 * 1024 * 1024;
 // pixels of already loaded images as a second LRU weight. Never force decode.
 const MAX_READY_PIXEL_BYTES = 32 * 1024 * 1024;
 
-// Cache writes are already serialized and recheck the original generation.
-// Allow a small number to finish after paint, then apply backpressure to
-// transfers rather than retaining an unbounded backlog of encoded blobs.
+// Slow disks should delay further downloads before they can accumulate an
+// unbounded queue. A stalled Cache API may outlive even an aborted transfer.
+const BACKGROUND_WRITES = 4;
+export function imageWriteMode(count: number, totalBytes: number) {
+  if (count > BACKGROUND_WRITES * 2 || totalBytes > MAX_READY_BYTES * 2) return "skip";
+  if (count > BACKGROUND_WRITES || totalBytes > MAX_READY_BYTES) return "wait";
+  return "background";
+}
+
 let writing = 0;
 let writingBytes = 0;
 function persistDownload(session: LocalSession, ref: string, blob: Blob, generation: MediaCacheGeneration) {
-  // A suspended native put can outlive a transfer's abort timeout.
-  if (writing >= 8 || writingBytes + blob.size > 2 * MAX_READY_BYTES) return;
-  const defer = writing < 4 && writingBytes + blob.size <= MAX_READY_BYTES;
+  const mode = imageWriteMode(writing + 1, writingBytes + blob.size);
+  if (mode === "skip") return;
   writing++;
   writingBytes += blob.size;
   const write = writeCachedImageBlob(session, ref, blob, generation).catch(() => undefined).finally(() => {
     writing--;
     writingBytes -= blob.size;
   });
-  return defer ? undefined : write;
+  return mode === "wait" ? write : undefined;
 }
 
 interface ReadyObjectUrlEntry {
@@ -56,21 +61,17 @@ interface ReadyObjectUrlEntry {
 }
 
 const readyObjectUrls = new Map<string, ReadyObjectUrlEntry>();
-let readyBytes = 0;
-let readyPixelBytes = 0;
-let ownerClearUnsubscribed = true;
+let listening = false;
 
 function dropReadyImage(key: string, entry: ReadyObjectUrlEntry) {
   if (readyObjectUrls.get(key) !== entry) return;
   readyObjectUrls.delete(key);
-  readyBytes -= entry.bytes;
-  readyPixelBytes -= entry.pixelBytes;
   URL.revokeObjectURL(entry.url);
 }
 
 function ensureOwnerClearListener(): void {
-  if (!ownerClearUnsubscribed) return;
-  ownerClearUnsubscribed = false;
+  if (listening) return;
+  listening = true;
   const purge = (owner?: string) => {
     for (const [key, entry] of readyObjectUrls) {
       if ((!owner || entry.owner === owner) && !isMediaCacheGenerationCurrent(entry.session, entry.generation)) {
@@ -85,10 +86,20 @@ function ensureOwnerClearListener(): void {
 }
 
 function evictOverflowObjectUrls(): void {
+  // Derive both weights from the small LRU itself. No accounting to undo
+  // on logout, late image events or a revoked object URL.
+  let encoded = 0;
+  let decoded = 0;
+  for (const entry of readyObjectUrls.values()) {
+    encoded += entry.bytes;
+    decoded += entry.pixelBytes;
+  }
   for (const [key, entry] of readyObjectUrls) {
-    if (readyObjectUrls.size <= MAX_READY_OBJECT_URLS && readyBytes <= MAX_READY_BYTES &&
-        readyPixelBytes <= MAX_READY_PIXEL_BYTES) break;
-    if (entry.activeRefs <= 0) dropReadyImage(key, entry);
+    if (readyObjectUrls.size <= MAX_READY_OBJECT_URLS && encoded <= MAX_READY_BYTES && decoded <= MAX_READY_PIXEL_BYTES) break;
+    if (entry.activeRefs) continue;
+    encoded -= entry.bytes;
+    decoded -= entry.pixelBytes;
+    dropReadyImage(key, entry);
   }
 }
 
@@ -101,28 +112,17 @@ export function trackLoadedImage({ currentTarget: image }: { currentTarget: HTML
     if (entry.url !== url) continue;
     const bytes = image.naturalWidth * image.naturalHeight * 4;
     if (bytes <= entry.pixelBytes) return;
-    readyPixelBytes += bytes - entry.pixelBytes;
     entry.pixelBytes = bytes;
     evictOverflowObjectUrls();
     return;
   }
 }
 
-function getReadyObjectUrl(
-  key: string,
-  session: LocalSession,
-  generation: MediaCacheGeneration,
-): ReadyObjectUrlEntry | null {
+// Render can be interrupted. Only committed consumers may change recency
+// or revoke a URL. The key includes the owner, generation and media context.
+function peekReadyImage(key: string) {
   const entry = readyObjectUrls.get(key);
-  if (!entry) return null;
-  if (!isMediaCacheGenerationCurrent(session, generation) || !isMediaCacheGenerationCurrent(entry.session, entry.generation)) {
-    dropReadyImage(key, entry);
-    return null;
-  }
-  // Refresh LRU order.
-  readyObjectUrls.delete(key);
-  readyObjectUrls.set(key, entry);
-  return entry;
+  return entry && isMediaCacheGenerationCurrent(entry.session, entry.generation) ? entry : null;
 }
 
 // Chat images live in Supabase Storage and are fetched through short-lived
@@ -235,10 +235,8 @@ export function useCachedImage(
   const request = useMemo(() => ({ session, ref, messageId, contextEventId, enabled, cacheKey }),
     [session, ref, messageId, contextEventId, enabled, cacheKey]);
   const [result, setResult] = useState<{ request: typeof request; media: CachedImage } | null>(null);
-  const readyEntry = cacheKey && session && generation
-    ? getReadyObjectUrl(cacheKey, session, generation)
-    : null;
-  const readyUrl = readyEntry?.url ?? null;
+  const readyUrl = cacheKey && session && generation && isMediaCacheGenerationCurrent(session, generation)
+    ? peekReadyImage(cacheKey)?.url : null;
 
   useEffect(() => {
     if (!enabled || !session || !ref || !isStorageBackedMediaRef(ref) || !cacheKey) return;
@@ -247,32 +245,30 @@ export function useCachedImage(
     const current = () => isMediaCacheGenerationCurrent(session, activeGeneration);
     if (!current()) return;
 
-    let retainedEntry: ReadyObjectUrlEntry | null = null;
-    let entryReleased = false;
+    let retained: ReadyObjectUrlEntry | null = null;
     const retain = (entry: ReadyObjectUrlEntry) => {
-      if (retainedEntry === entry) return;
-      entry.activeRefs += 1;
-      retainedEntry = entry;
-      entryReleased = false;
+      retained = entry;
+      entry.activeRefs++;
+      readyObjectUrls.delete(cacheKey);
+      readyObjectUrls.set(cacheKey, entry);
+      evictOverflowObjectUrls();
+      return entry.url;
     };
     const releaseRetained = () => {
-      if (!retainedEntry || entryReleased) return;
-      entryReleased = true;
-      retainedEntry.activeRefs = Math.max(0, retainedEntry.activeRefs - 1);
-      if (!isMediaCacheGenerationCurrent(retainedEntry.session, retainedEntry.generation)) {
-        dropReadyImage(cacheKey, retainedEntry);
-      } else {
-        evictOverflowObjectUrls();
-      }
+      if (!retained) return;
+      const entry = retained;
+      retained = null;
+      entry.activeRefs--;
+      if (!isMediaCacheGenerationCurrent(entry.session, entry.generation)) dropReadyImage(cacheKey, entry);
+      else evictOverflowObjectUrls();
     };
 
-    const hit = getReadyObjectUrl(cacheKey, session, activeGeneration);
+    const hit = peekReadyImage(cacheKey);
     if (hit) {
       retain(hit);
       return releaseRetained;
     }
 
-    const owner = mediaCacheOwner(session);
     let progressFrame = 0;
     let fraction = 0;
     const stopProgress = () => {
@@ -330,27 +326,10 @@ export function useCachedImage(
         if (!current()) return;
         let url: string | null = null;
         if (source instanceof Blob) {
-          const existing = getReadyObjectUrl(cacheKey, session, activeGeneration);
-          if (existing) {
-            retain(existing);
-            url = existing.url;
-          } else {
-            const created = URL.createObjectURL(source);
-            const entry: ReadyObjectUrlEntry = {
-              owner,
-              generation: activeGeneration,
-              session,
-              url: created,
-              bytes: source.size,
-              pixelBytes: 0,
-              activeRefs: 0,
-            };
-            readyObjectUrls.set(cacheKey, entry);
-            readyBytes += entry.bytes;
-            retain(entry);
-            evictOverflowObjectUrls();
-            url = created;
-          }
+          url = retain(peekReadyImage(cacheKey) ?? {
+            owner: mediaCacheOwner(session), generation: activeGeneration, session,
+            url: URL.createObjectURL(source), bytes: source.size, pixelBytes: 0, activeRefs: 0,
+          });
         } else if (typeof source === "string") {
           url = source;
         }

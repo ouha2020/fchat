@@ -28,7 +28,7 @@ test("chat keeps one frame through validation and first paint without exposing t
   }
 });
 
-test("a verified redirect starts one message read while the chat route is still in flight", async ({ app, page }) => {
+test("a verified redirect waits for chat before locking and reading, then catches up a late subscription", async ({ app, page }) => {
   app.makeMessages(7);
   const pageRows = app.messages.slice(0, 5);
   const changed = new Date("2026-10-01T00:01:00Z").toISOString();
@@ -39,6 +39,8 @@ test("a verified redirect starts one message read while the chat route is still 
     body => body.p_cursor_id === pageRows[4].id && body.p_cursor_updated_at === pageRows[4].updated_at);
   const validation = app.hold("validate_member");
   let resume!: () => void;
+  let join!: () => void;
+  app.messageJoinGate = new Promise<void>(resolve => { join = resolve; });
   const routeReady = new Promise<void>(resolve => { resume = resolve; });
   let waiting = false;
   await page.route(url => url.pathname === "/chat", async route => {
@@ -51,7 +53,9 @@ test("a verified redirect starts one message read while the chat route is still 
     await validation.arrived;
     expect(app.count("list_messages_for_member")).toBe(0);
     validation.release();
-    await expect.poll(() => waiting && app.count("list_messages_for_member")).toBe(1);
+    await expect.poll(() => waiting).toBe(true);
+    expect(app.count("list_messages_for_member")).toBe(0);
+    expect(await page.evaluate(() => Object.keys(localStorage).some(k => k.startsWith("sync_lock:")))).toBe(false);
     await expect(page.locator("[data-message-id]")).toHaveCount(0);
     expect(app.count("list_family_members_for_member")).toBe(0);
   } finally {
@@ -60,9 +64,11 @@ test("a verified redirect starts one message read while the chat route is still 
   }
   try {
     await expect(page.locator("[data-message-id]")).toHaveCount(5);
+    expect(app.count("list_messages_delta")).toBe(0);
+    join();
     await expect.poll(() => app.count("list_messages_delta")).toBe(1);
     await expect(page.getByText("回归消息 2", { exact: true })).toHaveCount(1);
-  } finally { delta.release(); }
+  } finally { join(); delta.release(); }
   await expect(page.getByText("回归消息 7", { exact: true })).toHaveCount(1);
   await expect(page.getByText("回归消息 2", { exact: true })).toHaveCount(0);
   await expect(page.locator(`[data-message-id="${hidden.id}"]`)).toHaveCount(0);

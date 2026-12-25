@@ -14,6 +14,7 @@ export default function ChatMessageViewport({
   continuation,
   deferText,
   compactContent,
+  compactClass,
   children,
 }: {
   scrollRoot: RefObject<HTMLDivElement | null>;
@@ -23,6 +24,7 @@ export default function ChatMessageViewport({
   needsMedia?: boolean;
   keepImageHeight?: boolean;
   compactContent?: ReactNode;
+  compactClass: string;
   continuation?: boolean;
   deferText: boolean;
   children: (mediaActive: boolean) => ReactNode;
@@ -72,7 +74,7 @@ export default function ChatMessageViewport({
       data-continuation={continuation}
       data-compact-text={compact || undefined}
       tabIndex={-1}
-      className="[overflow-clip-margin:4px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
+      className={`[overflow-clip-margin:4px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 ${compact ? compactClass : ""}`}
       onFocusCapture={(event) => {
         restoreLink.current = compact && event.target !== event.currentTarget;
         setFocused(true);

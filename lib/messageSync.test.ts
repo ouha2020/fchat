@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getSyncState, loadCachedMessages, upsertMessagesAndSyncState, upsertMessagesToCache } from "@/lib/messageCache";
 import { listMessages, listMessagesAfterSeq, listMessagesDelta } from "@/lib/messageService";
-import { beginRedirectRead, hasCompletedTabFullSync, mergeRealtimeMessage, mergeRealtimeMessages, syncMessages } from "@/lib/messageSync";
+import { hasCompletedTabFullSync, mergeRealtimeMessage, mergeRealtimeMessages, syncMessages } from "@/lib/messageSync";
 import { makeMessage, makeSession } from "@/tests/helpers/messages";
 import type { MessageSyncState } from "@/lib/messageCache";
 import type { Message } from "@/types/message";
@@ -57,47 +57,28 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("authorized home redirect", () => {
-  const key = "sync_lock:f1:alice";
-  it("defers writes and uses the same lock and checkpoint as a full sync exactly once", async () => {
+describe("initial chat read", () => {
+  it("takes the lock only for a chat sync and records one completed checkpoint", async () => {
     const context = captureMessageCacheContext(session);
+    const key = "sync_lock:f1:alice";
     vi.mocked(listMessages).mockResolvedValue([missing]);
-    const read = beginRedirectRead(session, context)!;
-    expect(listMessages).toHaveBeenCalledWith(session, 100, expect.any(AbortSignal));
-    await Promise.resolve();
-    expect(upsertMessagesAndSyncState).not.toHaveBeenCalled();
-    expect(hasCompletedTabFullSync(session, context)).toBe(false);
-    expect(beginRedirectRead(session, context)).toBeUndefined();
-    const page = read.take();
-    read.cancel();
+    const read = syncMessages(session, { forceFullRefresh: true });
     expect(window.localStorage.getItem(key)).not.toBeNull();
-    expect(await page).toMatchObject({ status: "synced", messages: [missing] });
+    expect(await read).toMatchObject({ status: "synced", messages: [missing] });
     expect(window.localStorage.getItem(key)).toBeNull();
     expect(state.lastSyncedSeq).toBe(2);
-    expect(await read.take()).toBeUndefined();
     expect(hasCompletedTabFullSync(session, context)).toBe(true);
-    expect(beginRedirectRead(session, context)).toBeUndefined();
     expect(listMessages).toHaveBeenCalledOnce();
     expect(upsertMessagesAndSyncState).toHaveBeenCalledOnce();
   });
 
-  it.each(["abandoned", "new generation", "failed"])("drops an uncommitted page when %s", async reason => {
-    const context = captureMessageCacheContext(session);
-    let finish!: () => void;
-    vi.mocked(listMessages).mockImplementationOnce(() => new Promise((resolve, reject) => {
-      finish = () => reason === "failed" ? reject(Error("offline")) : resolve([missing]);
-    }));
-    const read = beginRedirectRead(session, context)!;
-    if (reason === "abandoned") {
-      read.cancel();
-      expect(vi.mocked(listMessages).mock.calls[0][2]?.aborted).toBe(true);
-    }
-    const pending = read.take();
-    if (reason === "new generation") invalidateMessageCacheContext(session);
-    finish();
-    expect(await pending).toBeUndefined();
-    expect(window.localStorage.getItem(key)).toBeNull();
+  it("rejects a first page that arrived after a session change", async () => {
+    vi.mocked(listMessages).mockResolvedValueOnce([missing]);
+    const read = syncMessages(session, { forceFullRefresh: true });
+    invalidateMessageCacheContext(session);
+    expect(await read).toEqual({ status: "cancelled", messages: [] });
     expect(upsertMessagesAndSyncState).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem("sync_lock:f1:alice")).toBeNull();
   });
 });
 

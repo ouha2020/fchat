@@ -261,6 +261,7 @@ export const JA_DICTIONARY = {
   chatNotFound: "読み込み済みの履歴に一致なし",
   chatOlderHit: "前の検索結果",
   chatNewerHit: "次の検索結果",
+  chatLocatingMessage: "通知のメッセージを探しています…",
   chatLatest: "最新のメッセージへ",
   chatNewBelow: "新着メッセージ",
   chatNewSchedule: "新しい予定の通知",

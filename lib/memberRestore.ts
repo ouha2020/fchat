@@ -4,13 +4,13 @@ import { getSupabase } from "./supabaseClient";
 import { getOrCreateDeviceId, loadSession, type LocalSession } from "./authLocal";
 import {
   captureMessageCacheContext, isMessageContextCurrent, messageIdentityMatches,
-  watchMessageContext, type MessageCacheContext,
+  type MessageCacheContext,
 } from "@/lib/messageCacheLifecycle";
+import { openMemberVisit } from "./memberVisit";
 import { withTimeout } from "@/lib/timeout";
-import type { beginRedirectRead, MessageSyncResult } from "./messageSync";
 
 export type RestoreSessionResult =
-  | { status: "valid"; session: LocalSession; firstPage?: Promise<MessageSyncResult | undefined> }
+  | { status: "valid"; session: LocalSession }
   | { status: "expired" }
   | { status: "recoverable_error"; error: unknown };
 
@@ -59,44 +59,17 @@ export function requestMemberValidation(memberId: string, memberToken: string): 
 // immediate, one-way handoff from the welcome page to chat after validation.
 type RestoreScope = { context: MessageCacheContext; device: string };
 let pending: (RestoreScope & { promise: Promise<RestoreSessionResult> }) | null = null;
-let handoff: (RestoreScope & {
-  session: LocalSession; expires: number; clear: () => void;
-  read?: ReturnType<typeof beginRedirectRead>;
-}) | null = null;
-const HANDOFF_MS = 2_500;
+type ChatHandoff = {
+  session: LocalSession;
+  visit: ReturnType<typeof openMemberVisit>;
+};
+let handoff: ChatHandoff | null = null;
 
 export function prepareChatHandoff(session: LocalSession, context: MessageCacheContext): void {
-  handoff?.clear();
+  handoff?.visit.close();
   if (document.hidden || !context.version || !isMessageContextCurrent(context) ||
       !messageIdentityMatches(session, context.identity)) return;
-  const clear = () => {
-    if (handoff?.clear !== clear) return;
-    handoff.read?.cancel();
-    handoff = null;
-    unsubscribe();
-    clearTimeout(timer);
-    window.removeEventListener("pagehide", clear);
-    window.removeEventListener("popstate", clear);
-    window.removeEventListener("offline", clear);
-    document.removeEventListener("visibilitychange", clear);
-  };
-  const unsubscribe = watchMessageContext(context, clear);
-  const timer = setTimeout(clear, HANDOFF_MS);
-  window.addEventListener("pagehide", clear);
-  window.addEventListener("popstate", clear);
-  window.addEventListener("offline", clear);
-  document.addEventListener("visibilitychange", clear);
-  handoff = { context, session, device: getOrCreateDeviceId(), expires: Date.now() + HANDOFF_MS, clear };
-  // Only the immediate welcome → chat redirect can own this optional read.
-  // A slow chunk must never initiate work for an expired or consumed visit.
-  if (window.location?.pathname === "/" && navigator.onLine !== false) {
-    void import("./messageSync").then(({ beginRedirectRead }) => {
-      if (handoff?.clear !== clear || handoff.expires <= Date.now() || document.hidden ||
-          handoff.device !== getOrCreateDeviceId() || navigator.onLine === false ||
-          !["/", "/chat"].includes(window.location.pathname)) return;
-      handoff.read = beginRedirectRead(session, context);
-    }).catch(() => undefined);
-  }
+  handoff = { session, visit: openMemberVisit(context, () => { handoff = null; }) };
 }
 
 export async function safeRestoreSession(
@@ -109,17 +82,15 @@ export async function safeRestoreSession(
   const device = getOrCreateDeviceId();
   const context = local && local.member_id === memberId && local.member_token === memberToken
     ? captureMessageCacheContext(local) : null;
-  const matches = (scope: RestoreScope) => !!context?.version && scope.device === device &&
-    isMessageContextCurrent(scope.context) && scope.context.version === context.version;
-  try {
-    if (destination === "chat" && previous && !document.hidden && previous.expires > Date.now() && matches(previous)) {
-      const firstPage = previous.read?.take().catch(() => undefined);
-      return { status: "valid", session: previous.session, firstPage };
-    }
-  } finally {
-    previous?.clear();
+  if (previous) {
+    const usable = destination === "chat" && context && previous.visit.matches(context);
+    previous.visit.close();
+    if (usable) return { status: "valid", session: previous.session };
   }
-  if (pending && matches(pending)) return pending.promise;
+  if (pending && context?.version && pending.device === device &&
+      pending.context.version === context.version && isMessageContextCurrent(pending.context)) {
+    return pending.promise;
+  }
 
   const promise = requestMemberValidation(memberId, memberToken);
   if (context?.version) pending = { context, device, promise };

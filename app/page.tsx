@@ -1,6 +1,5 @@
 import { getImageProps } from "next/image";
 import { HomeIcon, UsersIcon } from "@/components/ui/FamilyIcons";
-import welcomeIcons from "./welcome-icons.json";
 import WelcomePage from "./WelcomePage";
 
 // The two CSS crops use one responsive source. Compute its srcset at build
@@ -17,7 +16,7 @@ export default function HomePage() {
   });
   return (
     <WelcomePage artwork={<picture><img {...props} alt="" /></picture>}
-      createIcon={<HomeIcon inlineSrc={welcomeIcons.home} />}
-      joinIcon={<UsersIcon inlineSrc={welcomeIcons.members} />} />
+      createIcon={<HomeIcon />}
+      joinIcon={<UsersIcon />} />
   );
 }

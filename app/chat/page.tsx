@@ -15,7 +15,6 @@ import {
 import dynamic from "next/dynamic";
 import { foregroundInterval, inForeground } from "@/lib/foreground";
 import Xiaoya, { XiaoyaGreeting } from "@/components/ui/Xiaoya";
-import { preloadFamilyIcons } from "@/components/ui/FamilyIcons";
 import ChatInput, { type ChatComposerHandle } from "@/components/ChatInput";
 import type { ChatTextDraft } from "@/lib/chatInputDraft";
 import ChatMessageRow, { ChatThreadRows, type ChatMessageActions, useChatMessageActions, useRowSelection } from "@/components/ChatMessageRow";
@@ -84,6 +83,8 @@ import {
 } from "@/lib/messageRepository";
 import type { TranslationKey } from "@/lib/i18n";
 import { getCurrentLocation, createGoogleMapUrl } from "@/lib/locationService";
+import { useChatViewport } from "./useChatViewport";
+import { useChatNotificationRecovery, type NotificationTarget } from "./useChatNotificationRecovery";
 import { createNotificationMessageLoader } from "@/lib/notificationMessageSync";
 import { vibrate } from "@/lib/notify";
 import { requestMessagePush, watchMessagePush } from "@/lib/messagePushClient";
@@ -213,14 +214,6 @@ interface ScheduleRealtimeEvent {
   recipient_member_id: string;
   event_type: "created" | "updated" | "status_changed" | "deleted" | "reminder_updated";
   created_at: string;
-}
-
-interface PushReceivedMessage {
-  type?: string;
-  familyId?: string | null;
-  messageId?: string | null;
-  openedFromNotification?: boolean;
-  scheduleItemId?: string | null;
 }
 
 function scheduleAttentionStorageKey(session: Pick<LocalSession, "family_id" | "member_id">): string {
@@ -607,7 +600,6 @@ function useChatRead<T extends object>(load: (session: LocalSession) => Promise<
 }
 
 export default function ChatPage() {
-  preloadFamilyIcons("photo", "location", "whisper");
   return (
     <Suspense fallback={<ChatLoading />}>
       <ChatContent />
@@ -658,11 +650,7 @@ function ChatContent() {
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(
     null,
   );
-  const [notificationTarget, setNotificationTarget] = useState<{
-    id: string;
-    focus?: boolean;
-    entry?: boolean;
-  } | null>(() => {
+  const [notificationTarget, setNotificationTarget] = useState<NotificationTarget | null>(() => {
     const id = searchParams.get("mid");
     return isUuid(id) ? { id, entry: true } : null;
   });
@@ -702,7 +690,6 @@ function ChatContent() {
   useLayoutEffect(() => {
     if (familyMenuOpen) familyMenuRef.current?.showModal();
   }, [familyMenuOpen]);
-  const [keyboardRaised, setKeyboardRaised] = useState(false);
   const [historyEnded, setHistoryEnded] = useState(false);
   // A single old notification is not a continuous page of history. Preserve
   // the boundary after it independently of the top-of-thread paging cursor.
@@ -740,7 +727,7 @@ function ChatContent() {
   const [realtimeConnected, setRealtimeConnected] = useState(true);
   const realtime = useMemberRealtime();
   const messageSubscribedRef = useRef(false);
-  const redirectCursor = useRef<MessageSyncResult["redirectCursor"]>(undefined);
+  const subscriptionCursor = useRef<MessageSyncResult["fullCursor"]>(undefined);
   const chatHeadRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const messagesContentRef = useRef<HTMLDivElement>(null);
@@ -801,7 +788,7 @@ function ChatContent() {
     cancelBottomScroll();
   }
 
-  const isIOSRef = useRef(false);
+  const { keyboardRaised, isIOSRef } = useChatViewport(cancelBottomScroll);
   const membersRef = useRef<FamilyMember[]>([]);
   useLayoutEffect(() => {
     membersRef.current = members;
@@ -878,112 +865,6 @@ function ChatContent() {
         current === messageId ? null : current,
       );
     }, 3000);
-  }, [cancelBottomScroll]);
-
-  useEffect(() => {
-    const html = document.documentElement;
-    const body = document.body;
-    const previous = {
-      htmlOverflow: html.style.overflow,
-      htmlOverscrollBehavior: html.style.overscrollBehavior,
-      chatViewportHeight: html.style.getPropertyValue("--chat-viewport-height"),
-      bodyOverflow: body.style.overflow,
-      bodyHeight: body.style.height,
-      bodyOverscrollBehavior: body.style.overscrollBehavior,
-    };
-    const visualViewport = window.visualViewport;
-
-    isIOSRef.current =
-      /iP(ad|hone|od)/.test(window.navigator.userAgent) ||
-      (window.navigator.platform === "MacIntel" &&
-        window.navigator.maxTouchPoints > 1);
-
-    let viewportFrame = 0;
-    let settleTimer = 0;
-    let lastViewportHeight = 0;
-    let lastKeyboardRaised: boolean | undefined;
-
-    const applyViewportHeight = () => {
-      viewportFrame = 0;
-      const rawHeight = visualViewport?.height ?? window.innerHeight;
-      if (document.hidden || !Number.isFinite(rawHeight) || rawHeight <= 0) return;
-      // Only collapse the shortcuts when the on-screen keyboard occupies the
-      // viewport. A hardware keyboard, landscape or zoom keeps them available.
-      const raised = visualViewport?.scale === 1 && window.innerHeight - rawHeight > 100;
-      if (lastKeyboardRaised !== raised) {
-        lastKeyboardRaised = raised;
-        setKeyboardRaised(raised);
-      }
-      // In landscape the keyboard can leave less than 320px of usable space.
-      const height = Math.max(raised ? 1 : 320, Math.round(rawHeight));
-      if (height === lastViewportHeight) return;
-      lastViewportHeight = height;
-      html.style.setProperty("--chat-viewport-height", `${height}px`);
-    };
-
-    const updateViewportHeight = () => {
-      if (viewportFrame || document.hidden) return;
-      viewportFrame = window.requestAnimationFrame(applyViewportHeight);
-    };
-
-    const updateAfterTransition = () => {
-      window.clearTimeout(settleTimer);
-      if (document.hidden) {
-        window.cancelAnimationFrame(viewportFrame);
-        viewportFrame = 0;
-        return;
-      }
-      updateViewportHeight();
-      // WebKit can report pre-transition dimensions on focus and BFCache restore.
-      settleTimer = window.setTimeout(updateViewportHeight, 250);
-    };
-    const onFieldFocus = (event: FocusEvent) => {
-      if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) {
-        updateAfterTransition();
-      }
-    };
-
-    html.style.overflow = "hidden";
-    html.style.overscrollBehavior = "none";
-    body.style.overflow = "hidden";
-    body.style.height = "var(--chat-viewport-height, 100dvh)";
-    body.style.overscrollBehavior = "none";
-    updateViewportHeight();
-    visualViewport?.addEventListener("resize", updateViewportHeight);
-    visualViewport?.addEventListener("scroll", updateViewportHeight);
-    window.addEventListener("resize", updateViewportHeight);
-    window.addEventListener("orientationchange", updateAfterTransition);
-    window.addEventListener("pageshow", updateAfterTransition);
-    document.addEventListener("visibilitychange", updateAfterTransition);
-    document.addEventListener("focusin", onFieldFocus);
-    document.addEventListener("focusout", onFieldFocus);
-
-    return () => {
-      cancelBottomScroll();
-      if (viewportFrame) window.cancelAnimationFrame(viewportFrame);
-      window.clearTimeout(settleTimer);
-      visualViewport?.removeEventListener("resize", updateViewportHeight);
-      visualViewport?.removeEventListener("scroll", updateViewportHeight);
-      window.removeEventListener("resize", updateViewportHeight);
-      window.removeEventListener("orientationchange", updateAfterTransition);
-      window.removeEventListener("pageshow", updateAfterTransition);
-      document.removeEventListener("visibilitychange", updateAfterTransition);
-      document.removeEventListener("focusin", onFieldFocus);
-      document.removeEventListener("focusout", onFieldFocus);
-      if (previous.chatViewportHeight) {
-        html.style.setProperty(
-          "--chat-viewport-height",
-          previous.chatViewportHeight,
-        );
-      } else {
-        html.style.removeProperty("--chat-viewport-height");
-      }
-      html.style.overflow = previous.htmlOverflow;
-      html.style.overscrollBehavior = previous.htmlOverscrollBehavior;
-      body.style.overflow = previous.bodyOverflow;
-      body.style.height = previous.bodyHeight;
-      body.style.overscrollBehavior = previous.bodyOverscrollBehavior;
-    };
   }, [cancelBottomScroll]);
 
   const handleReplayEffect = useCallback((m: Message) => {
@@ -1195,12 +1076,12 @@ function ChatContent() {
     [applyMessageRows, handleIncomingMessageSideEffects, refreshAssistantCards],
   );
 
-  // A redirect or a slow socket can leave a gap after the initial read.
+  // A slow socket can leave a gap after the initial read.
   // Reconcile it once without advancing the ordered cursor.
-  const catchUpRedirect = useCallback((owner: LocalSession) => {
-    const cursor = redirectCursor.current;
+  const catchUpSubscription = useCallback((owner: LocalSession) => {
+    const cursor = subscriptionCursor.current;
     if (!cursor || !messageSubscribedRef.current || !inForeground()) return;
-    redirectCursor.current = undefined;
+    subscriptionCursor.current = undefined;
     const context = captureMessageCacheContext(owner);
     if (!isMessageContextCurrent(context)) return;
     void listMessagesDelta(owner, cursor.cursorUpdatedAt, cursor.cursorId).then(async rows => {
@@ -1471,62 +1352,9 @@ function ChatContent() {
     [handleSyncedMessages, noteSingleMessage, setLoadError],
   );
 
-  useEffect(() => {
-    if (!session) return;
-    if (!("serviceWorker" in navigator)) return;
-
-    const syncVisibleMessages = () => {
-      if (document.visibilityState !== "visible") return;
-      syncMessages(session, { onMessages: handleSyncedMessages }).catch(
-        () => undefined,
-      );
-    };
-
-    const handleServiceWorkerMessage = (event: MessageEvent) => {
-      const data = event.data as PushReceivedMessage | null;
-      if (!data) return;
-
-      if (data.type === "family-chat:schedule-reminder") {
-        if (data.familyId && data.familyId !== session.family_id) return;
-        markScheduleAttention(session);
-        return;
-      }
-      if (data.type !== "family-chat:push-received") return;
-      if (data.familyId !== session.family_id) return;
-      if (window.location.pathname !== "/chat") return;
-
-      if (data.messageId) {
-        if (!isUuid(data.messageId)) return;
-        const targetId = new URLSearchParams(window.location.search).get("mid");
-        if (data.openedFromNotification === true) {
-          const targetUrl = new URL(window.location.href);
-          targetUrl.searchParams.set("mid", data.messageId);
-          window.history.replaceState(null, "", targetUrl);
-        }
-        if (data.openedFromNotification === true || targetId === data.messageId) {
-          const id = data.messageId;
-          setNotificationTarget(current => current?.id === id ? current : { id });
-        }
-        fetchPushMessageNow(data.messageId)
-          .then((fetched) => { if (!fetched) syncVisibleMessages(); })
-          .catch(syncVisibleMessages);
-        return;
-      }
-
-      syncVisibleMessages();
-    };
-
-    navigator.serviceWorker.addEventListener(
-      "message",
-      handleServiceWorkerMessage,
-    );
-    return () => {
-      navigator.serviceWorker.removeEventListener(
-        "message",
-        handleServiceWorkerMessage,
-      );
-    };
-  }, [fetchPushMessageNow, handleSyncedMessages, markScheduleAttention, session]);
+  useChatNotificationRecovery({
+    session, retryNonce, fetchPushMessageNow, handleSyncedMessages, markScheduleAttention, setNotificationTarget,
+  });
 
   useEffect(() => {
     if (!session) {
@@ -1637,6 +1465,12 @@ function ChatContent() {
       }, 60);
     };
 
+    // A fast bootstrap can finish before the initial load / pageshow.
+    // Only a page restored from the back-forward cache needs a catch-up.
+    const restorePage = (event: PageTransitionEvent) => {
+      if (event.persisted) updateConnection();
+    };
+
     // Bootstrap owns the first read. Keep the full verification deadline
     // across short background stays, even if every stay interrupts a poll.
     if (inForeground()) setRealtimeConnected(true);
@@ -1648,7 +1482,7 @@ function ChatContent() {
     window.addEventListener("online", updateConnection);
     window.addEventListener("offline", updateConnection);
     window.addEventListener("focus", updateConnection);
-    window.addEventListener("pageshow", updateConnection);
+    window.addEventListener("pageshow", restorePage);
     return () => {
       retired = true;
       window.clearTimeout(pendingResume);
@@ -1658,7 +1492,7 @@ function ChatContent() {
       window.removeEventListener("online", updateConnection);
       window.removeEventListener("offline", updateConnection);
       window.removeEventListener("focus", updateConnection);
-      window.removeEventListener("pageshow", updateConnection);
+      window.removeEventListener("pageshow", restorePage);
     };
   }, [
     handleSyncedMessages,
@@ -1879,7 +1713,6 @@ function ChatContent() {
         context,
       ).catch(() => [] as Message[]);
       let fresh: LocalSession | null = null;
-      let firstPage: Promise<MessageSyncResult | undefined> | undefined;
       try {
         const restored = await restoreEntryMember("/chat", local, context);
         if (cancelled || !isMessageContextCurrent(context)) return;
@@ -1900,13 +1733,12 @@ function ChatContent() {
         }
         reconnect.abort();
         fresh = restored.session;
-        firstPage = restored.firstPage;
         saveSession(fresh);
         setSession(fresh);
         cacheExhaustedRef.current = false;
         // A full refresh resets openCount together with its checkpoint. Avoid
-        // a competing increment that can land after a redirect's full refresh.
-        if (!firstPage && hasCompletedTabFullSync(fresh, context)) {
+        // a competing increment that can land after the full refresh.
+        if (hasCompletedTabFullSync(fresh, context)) {
           void noteMessageCacheOpen(fresh).catch(() => undefined);
         }
       } catch (err) {
@@ -1961,10 +1793,9 @@ function ChatContent() {
         void refreshAssistantCards(fresh, initial).catch(() => undefined);
         const loadLivePage = async () => {
           try {
-            const redirected = firstPage && await firstPage;
             if (cancelled || !isMessageContextCurrent(context)) throw new Error("message_operation_cancelled");
             const forceFullRefresh = !hasCompletedTabFullSync(fresh, context);
-            const sync = redirected ?? await syncMessages(fresh, {
+            const sync = await syncMessages(fresh, {
               forceFullRefresh,
               onFirstWindow(rows) {
                 if (!active() || !rows.length || !isMessageContextCurrent(context)) return;
@@ -1974,7 +1805,7 @@ function ChatContent() {
                 publishPage(rows);
               },
             });
-            if (!redirected && forceFullRefresh && sync.status !== "synced" && isMessageContextCurrent(context)) {
+            if (forceFullRefresh && sync.status !== "synced" && isMessageContextCurrent(context)) {
               void noteMessageCacheOpen(fresh).catch(() => undefined);
             }
             if (!sync.messages.length) await showCached;
@@ -1986,11 +1817,9 @@ function ChatContent() {
         };
         const syncResult = await withTimeout(loadLivePage(), CHAT_DATA_TIMEOUT_MS, "chat_bootstrap_timeout");
         if (cancelled || !isMessageContextCurrent(context)) return;
-        const catchUpFrom = syncResult.redirectCursor ??
-          (publishedBeforeSubscription || !messageSubscribedRef.current ? syncResult.fullCursor : undefined);
-        if (catchUpFrom) {
-          redirectCursor.current = catchUpFrom;
-          catchUpRedirect(fresh);
+        if (syncResult.fullCursor && (publishedBeforeSubscription || !messageSubscribedRef.current)) {
+          subscriptionCursor.current = syncResult.fullCursor;
+          catchUpSubscription(fresh);
         }
         if (syncResult.status === "failed" && !pagePublished && !syncResult.messages.length) {
           setLoadError({ kind: "key", key: "chatLoadFailed" });
@@ -2028,10 +1857,10 @@ function ChatContent() {
     return () => {
       cancelled = true;
       reconnect.abort();
-      redirectCursor.current = undefined;
+      subscriptionCursor.current = undefined;
       manualRefreshRef.current = null;
     };
-  }, [retryNonce, router, setLoadError, refreshMemberList, refreshImportantNotifications, refreshAssistantCards, timeline, catchUpRedirect]);
+  }, [retryNonce, router, setLoadError, refreshMemberList, refreshImportantNotifications, refreshAssistantCards, timeline, catchUpSubscription]);
 
   // Realtime subscription for lightweight message events.
   useEffect(() => {
@@ -2059,7 +1888,7 @@ function ChatContent() {
       .subscribe((status) => {
         if (!active) return;
         messageSubscribedRef.current = status === "SUBSCRIBED";
-        if (messageSubscribedRef.current) catchUpRedirect(session);
+        if (messageSubscribedRef.current) catchUpSubscription(session);
         if (isRealtimeProblemStatus(status) && inForeground()) {
           syncMessages(session, { onMessages: handleSyncedMessages }).catch(
             () => undefined,
@@ -2168,7 +1997,7 @@ function ChatContent() {
       pendingRealtimeMessageIds.clear();
     };
   }, [
-    catchUpRedirect,
+    catchUpSubscription,
     handleSyncedMessages,
     markScheduleAttention,
     refreshAssistantCards,
@@ -2234,7 +2063,7 @@ function ChatContent() {
     } else {
       requestAnimationFrame(position);
     }
-  }, [cancelBottomScroll]);
+  }, [cancelBottomScroll, isIOSRef]);
 
   function jumpToLatest() {
     // An explicit jump supersedes a pending notification and its reload target.
@@ -2301,7 +2130,7 @@ function ChatContent() {
     scrollToBottom(forceScroll || isIOSRef.current ? "auto" : "smooth");
     forceImmediateBottomScrollRef.current = false;
     didInitialScrollRef.current = true;
-  }, [loading, messages.length, scrollToBottom]);
+  }, [isIOSRef, loading, messages.length, scrollToBottom]);
 
   // Let the log scroll behind the controls. The same inset keeps the first
   // row and scrollIntoView targets clear of the actual header and notices.
@@ -2339,7 +2168,7 @@ function ChatContent() {
   useEffect(() => {
     if (loading || !assistantReplyPending) return;
     scrollToBottom(isIOSRef.current ? "auto" : "smooth");
-  }, [assistantReplyPending, loading, scrollToBottom]);
+  }, [assistantReplyPending, isIOSRef, loading, scrollToBottom]);
 
   useEffect(() => {
     if (loading || messages.length === 0) return;
@@ -2371,7 +2200,7 @@ function ChatContent() {
       window.cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [loading, messages.length, scrollToBottom]);
+  }, [isIOSRef, loading, messages.length, scrollToBottom]);
 
   useEffect(() => {
     if (loading || typeof ResizeObserver === "undefined") return;
@@ -2398,47 +2227,6 @@ function ChatContent() {
       observer.disconnect();
     };
   }, [loading, scrollToBottom]);
-
-  // Recover notification targets when identity is ready, even with no cache.
-  useEffect(() => {
-    if (!session) return;
-    let active = true;
-    let lastTarget: string | null = null;
-    let pendingTarget: string | null = null;
-    const recoverTarget = () => {
-      if (!inForeground()) return;
-      const param = new URLSearchParams(window.location.search).get("mid");
-      const mid = isUuid(param) ? param : null;
-      if (mid !== lastTarget) {
-        setNotificationTarget(current => current?.id === mid ? current : mid ? { id: mid } : null);
-      }
-      lastTarget = mid;
-      if (!mid || pendingTarget === mid) return;
-      pendingTarget = mid;
-      void fetchPushMessageNow(mid).catch(() => false).then((fetched) => {
-        if (!active || fetched || mid !== lastTarget || !inForeground()) return;
-        // An unavailable target must not hold the conversation off screen.
-        setNotificationTarget(current => current?.entry && current.id === mid ? null : current);
-        void syncMessages(session, { onMessages: handleSyncedMessages }).catch(() => undefined);
-      }).finally(() => {
-        if (pendingTarget === mid) pendingTarget = null;
-      });
-    };
-    recoverTarget();
-    document.addEventListener("visibilitychange", recoverTarget);
-    window.addEventListener("focus", recoverTarget);
-    window.addEventListener("online", recoverTarget);
-    window.addEventListener("pageshow", recoverTarget);
-    window.addEventListener("popstate", recoverTarget);
-    return () => {
-      active = false;
-      document.removeEventListener("visibilitychange", recoverTarget);
-      window.removeEventListener("focus", recoverTarget);
-      window.removeEventListener("online", recoverTarget);
-      window.removeEventListener("pageshow", recoverTarget);
-      window.removeEventListener("popstate", recoverTarget);
-    };
-  }, [fetchPushMessageNow, handleSyncedMessages, retryNonce, session]);
 
   // Position the mounted row before revealing a notification entry.
   useEffect(() => {
@@ -3938,7 +3726,11 @@ function ChatContent() {
 
         <div role="status" aria-atomic="true" className="chat-refresh-status">
           {positioningEntry && refreshState === "idle" && (
-            <span className="text-sm text-stone-600">{t("commonLoading")}</span>
+            <div className="flex max-w-full flex-wrap items-center justify-center gap-x-2 rounded-2xl bg-white px-3 text-center text-sm text-stone-700 ring-1 ring-stone-200">
+              <span className="min-w-0 [overflow-wrap:anywhere]">{t("chatLocatingMessage")}</span>
+              <button type="button" className="pointer-events-auto min-h-11 min-w-11 font-semibold text-brand-800 underline"
+                onClick={jumpToLatest}>{t("chatLatest")}</button>
+            </div>
           )}
           {(refreshing || refreshState === "success") && (
             <span className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-medium text-brand-950 shadow-sm ring-1 ring-stone-200/70">
@@ -4048,7 +3840,7 @@ function ChatContent() {
           ) : (
             <FillingAfter.Provider value={fillingAfter}>
               <ChatThreadRows messages={messages} recentRows={RECENT_FULL_ROWS}
-                unchangedPrefix={timeline.unchangedPrefix} renderRow={renderMessageRow} />
+                renderRow={renderMessageRow} />
             </FillingAfter.Provider>
           )}
           {assistantReplyPending ? <AssistantReplyPendingBubble /> : null}

@@ -263,6 +263,7 @@ export const EN_DICTIONARY = {
   chatNotFound: "No matches in loaded messages",
   chatOlderHit: "Previous match",
   chatNewerHit: "Next match",
+  chatLocatingMessage: "Finding the message from your notification…",
   chatLatest: "Jump to latest",
   chatNewBelow: "New messages",
   chatNewSchedule: "New schedule alert",

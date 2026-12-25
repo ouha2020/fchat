@@ -19,8 +19,7 @@ describe("incremental chat timeline", () => {
     const history = Array.from({ length: 300 }, (_, i) => makeMessage({ id: String(i).padStart(4, "0") }));
     const initial = timeline.merge(history.slice(200)).rows;
     const page = timeline.merge(history.slice(100, 200), true);
-    expect(page.rows[100]).toBe(initial[0]);
-    expect(timeline.unchangedPrefix(initial, page.rows)).toBe(0);
+    initial.forEach((row, index) => expect(page.rows[100 + index]).toBe(row));
     expect(timeline.merge(history.slice(0, 110).reverse(), true).rows).toEqual(history);
     const updated = timeline.update("0217", row => ({ ...row, content: "updated" }));
     expect(updated[217].content).toBe("updated");

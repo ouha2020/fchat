@@ -58,7 +58,7 @@
 - [ ] P1：真机/PWA 手动验证连续两个不同 `mid` 通知点击，确认每次都能滚动并高亮目标消息；覆盖 iOS/Android 可用设备、前台/后台/已打开 chat client。
 - [x] P2：`ChatInput` 录音中 visual viewport / orientation 变化专项审计。完成：`docs/agent-reports/20260525-phase4-chatinput-recording-viewport.md`；采用隐私取消策略而不是静默重算 release/cancel safe rect；录音中 visual viewport `resize` / `scroll`、窗口 `resize` 和 `orientationchange` 会取消录音并展示隐私提示；未改录音服务、上传、发送、RPC、Push、Service Worker 或数据库；更新三语提示文案并用临时 route 验证 360px/390px/430px 授权 Dialog 无横向溢出，临时 route 已删除。
 - [x] P2：`ChatMessage` 长文本/长地址/媒体/悄悄话 bubble smoke。完成：`docs/agent-reports/20260525-phase4-chatmessage-bubble-smoke.md`；临时 route 渲染真实 `ChatMessage` 覆盖长昵称、长无空格文本、长地址、图片、语音、悄悄话、删除和系统消息；360px/390px/430px 浏览器 smoke 未复现横向溢出，因此未改永久 `ChatMessage` 代码；临时 route 已删除。
-- [ ] P0：`/chat` 回归审计：动态视口、输入栏、Realtime 补偿、消息定位、悄悄话、Push 点击回流和连续两个 `mid` 通知点击。
+- [x] P0 `/chat` 本地回归审计 · 动态视口、输入栏、Realtime 补偿、消息定位、悄悄话、模拟 Push 点击回流和连续两个 `mid` 已在生产构建中验证。实机推送仍按上面的双端验收项跟进。
 - [x] P1：`/chat` 消息 action menu viewport clamp。完成：菜单保留原始触发点并按实际 DOM 尺寸、`window.visualViewport` 和底部 composer 边界重算位置；dismiss/menu 层级沉淀为 `chat-action-dismiss-layer` / `chat-action-menu`；补齐 `role="menu"` / `menuitem`、Escape 关闭和焦点恢复；lint/typecheck/build/diff 与临时本地 smoke route 的 360px/390px/430px 验证通过，临时路由已删除。
 - [ ] P0：`/schedule` 回归审计：月/周/日切换、详情面板键盘、评论输入、负责人响应、提醒状态和私密可见性文案。进展：`docs/agent-reports/20260525-phase4-schedule-regression-orchestrator.md`；已补 `ScheduleDetailPanel` modal 语义、初始焦点、焦点恢复、Tab 焦点圈、Escape 行为、visual viewport 高度跟随，并用临时 fixture 验证 360px/390px/430px 宽、520px 压缩高度下拒绝原因、评论输入/发送和编辑保存可触达；临时 fixture 已删除；未改日程 RPC、权限、Push、Service Worker、Realtime 或数据库；真实 360px/390px/430px 软键盘、私密可见性矩阵和提醒 Push 回流仍需验证后才能关闭本 P0 项。
 - [x] P1：`/settings` 审计：Push 开关、家庭管理、owner 敏感操作、健康入口的视觉层级，以及长值 Row / DiagRow 收缩策略。完成：`docs/agent-reports/20260525-phase4-settings-orchestrator.md`；新增 `settings-row-*`、`settings-family-code-*`、`settings-action-grid` 语义，设置页长家庭名、长家庭代码、Push 诊断值、按钮组和提醒健康入口在 360px/390px/430px smoke 中无横向溢出；未改 Push、API、RPC、Service Worker、权限或数据库逻辑；临时 smoke route 已删除。
@@ -111,6 +111,7 @@
 - [x] P39 首页与模块 · 入口独立中文词表、会话心跳、密码弹窗、下载、小芽写入与日程备用视图按需处理。保留实时订阅原时机。直达聊天首批脚本 236313.5 → 222202 B，达到低于 230,000 B 的附加目标。相对本次 P35 减少 14111.5 B（6.0%）。
 - [x] P40-A/B 成员与媒体 · 相册、个人、成员和设置复用同文档一次验权。已有 Blob 数量与编码限额叠加 32 MiB 像素权重软限，保护在用图片，未启用 Storage Image Transform。
 - [x] P40 交叉采样 · 461 项单测和 263 个不同浏览器用例通过。A1/B1/B2/A2 共 100 个正式样本，P35 0/6 → P40 0/6。长消息响应至就绪 274.5 → 257.5 ms，阻塞 29.5 → 35 ms。完整分位数、首次交互与回滚记录见 `docs/iteration-log/_latest.md`。
+- [x] 聊天与入口简化 · 首页只交接一次验权结果，移除跨页消息预读和手工元素数组复用。首屏 `pageshow` 不重复刷新，历史缓存恢复仍补查。屏外文字与气泡共用布局，图标随组件显示，保留图片缓存容量和身份边界。458 项单测、277 项浏览器回归通过。交替采样与回滚范围见 `docs/iteration-log/_latest.md` 的 2026-12-25 记录。
 - [ ] P40-C 双平台安装版 · iOS 主屏幕与 Android 安装版复核键盘、高清图解码峰值、长列表、断网重连、前台静默、后台通知与定位、换人清理。六项本地预算仍未达标，优先跟进访客水合、首页交接和长消息阻塞。
 - [x] P14 第十四批 · 基于 `634b8b2`，五个成员页切换语言不重复验权，日程默认首屏并行读取。批量媒体签名按收件人和具体引用校验，聊天按新增消息处理回执，IndexedDB v2 倒序限量读。四场景各五轮，首页转聊天就绪中位数 1719 → 1414 ms，直达聊天和日程首批 JS 分别减少 38101 和 40084 字节。306 项单测、230 项浏览器回归通过，完整数据见 `docs/iteration-log/_latest.md`。
 

@@ -87,7 +87,24 @@ function check({ conditions: c, failures = [], samples }, details) {
 }
 
 try {
-  const result = check(JSON.parse(readFileSync(0, "utf8")), process.argv.includes("--details"));
+  const current = JSON.parse(readFileSync(0, "utf8"));
+  const result = check(current, process.argv.includes("--details"));
+  const baselineArg = process.argv.indexOf("--baseline");
+  if (baselineArg !== -1) {
+    const previous = JSON.parse(readFileSync(process.argv[baselineArg + 1], "utf8"));
+    const baseline = check(previous, false);
+    // Both reports passed the same fixed workload checks. Comparisons are
+    // observations only. Preserve the absolute budgets and their exit codes.
+    requireSample(typeof current.browser === "string" && current.browser.length > 0 &&
+      previous.browser === current.browser && baseline.samplesPerScenario === result.samplesPerScenario);
+    result.comparison = result.checks.map(({ scenario, metric, median }, index) => {
+      const before = baseline.checks[index].median;
+      const deltaMs = median - before;
+      return { scenario, metric, before, after: median, deltaMs,
+        changePct: before ? Number((100 * deltaMs / before).toFixed(2)) : null,
+        review: deltaMs > before * 0.15 };
+    });
+  }
   console.log(JSON.stringify(result, null, 2));
   if (!result.passed) process.exitCode = 1;
 } catch {

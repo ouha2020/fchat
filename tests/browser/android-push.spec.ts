@@ -2,6 +2,7 @@ import { summarizePushEndpoint } from "../../lib/pushEndpointServer";
 import { expect, session, test } from "./fixtures";
 
 // Synthetic browser state only. This does not exercise Android Doze or a real push service.
+// Production registers after load. Registration and lookup must see the same fake device.
 test.use({ userAgent: "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/135 Mobile" });
 
 test("subscription rotation reaches an opted-in device outside chat without trusting the hint", async ({ page }) => {
@@ -10,8 +11,9 @@ test("subscription rotation reaches an opted-in device outside chat without trus
     const endpoint = "https://push.example.test/rotated";
     const pushManager = { getSubscription: async () => ({ endpoint, expirationTime: null, toJSON: () => ({ endpoint }) }) };
     Object.defineProperty(window, "Notification", { value: { permission: "granted" } });
+    const getRegistration = async () => ({ pushManager });
     Object.defineProperty(navigator, "serviceWorker", {
-      value: Object.assign(new EventTarget(), { getRegistration: async () => ({ pushManager }) }),
+      value: Object.assign(new EventTarget(), { getRegistration, register: getRegistration }),
     });
     localStorage.setItem(key, JSON.stringify({ messagesEnabled: true }));
   }, key);
@@ -47,8 +49,9 @@ for (const width of [360, 390, 430]) {
       Object.defineProperty(window, "Notification", {
         value: { permission: "granted", requestPermission: async () => "granted" },
       });
+      const getRegistration = async () => ({ pushManager });
       Object.defineProperty(navigator, "serviceWorker", {
-        value: Object.assign(new EventTarget(), { getRegistration: async () => ({ pushManager }) }),
+        value: Object.assign(new EventTarget(), { getRegistration, register: getRegistration }),
       });
     }, { old, fresh });
 
@@ -119,10 +122,9 @@ test("Android settings distinguish a blocked permission from a stopped subscript
     Object.defineProperty(window, "Notification", {
       value: { permission: "denied", requestPermission: () => { throw new Error("unexpected prompt"); } },
     });
+    const getRegistration = async () => ({ pushManager: { getSubscription: async () => null } });
     Object.defineProperty(navigator, "serviceWorker", {
-      value: Object.assign(new EventTarget(), {
-        getRegistration: async () => ({ pushManager: { getSubscription: async () => null } }),
-      }),
+      value: Object.assign(new EventTarget(), { getRegistration, register: getRegistration }),
     });
   });
   let lookups = 0;

@@ -49,6 +49,21 @@ const messageBodyWidthClass = "min-w-0 max-w-[82%] sm:max-w-md";
 const messageMetaClass =
   "chat-row-meta flex max-w-full items-center gap-1.5 text-xs leading-4 text-slate-600";
 
+// Both offscreen text and interactive bubbles use the same flex layout.
+export function messageLineClass(isMine: boolean, continuation: boolean) {
+  return `flex min-w-0 max-w-[92%] sm:max-w-[min(100%,34rem)] ${isMine ? "ml-auto" : ""} ${continuation
+    ? `items-end gap-1 ${isMine ? "flex-row" : "flex-row-reverse"}`
+    : `flex-col ${isMine ? "items-end" : "items-start"}`}`;
+}
+
+// The sender link takes one row above a bubble or one column beside it.
+export function bylineSpace(continuation: boolean) {
+  return continuation ? "min-w-11 shrink-0" : "min-h-11";
+}
+
+export const bubbleLayout = "px-4 py-2.5 text-base [overflow-wrap:anywhere]";
+export const plainTextLayout = "whitespace-pre-wrap break-words";
+
 export interface ChatMessageProps {
   session: LocalSession;
   message: Message;
@@ -240,13 +255,11 @@ export default function ChatMessage({
       {time}
     </>
   );
-  const bylineClass = `${messageMetaClass} min-h-11 ${continuation
-    ? "min-w-11 shrink-0 justify-center"
+  const bylineClass = `${messageMetaClass} ${bylineSpace(continuation)} ${continuation
+    ? "min-h-11 justify-center"
     : `min-w-0 px-0.5 ${isMine ? "flex-row-reverse" : ""}`}`;
   return (
-    <div className={`flex w-fit min-w-0 max-w-[92%] sm:max-w-[min(100%,34rem)] ${isMine ? "ml-auto" : ""} ${continuation
-      ? `items-end gap-1 ${isMine ? "flex-row" : "flex-row-reverse"}`
-      : `flex-col ${isMine ? "items-end" : "items-start"}`}`}>
+    <div className={`w-fit ${messageLineClass(isMine, continuation)}`}>
       {sender ? (
         <Link prefetch={false} href={`/album?member=${encodeURIComponent(sender.id)}`} title={albumLabel}
           aria-label={`${albumLabel} · ${fullTime}`}
@@ -358,7 +371,7 @@ export type BubbleProps = {
 function Bubble(props: BubbleProps) {
   const { message, isMine, isPrivate, highlighted, actionHandlers, actionClass, onReplayEffect } = props;
   const { t } = useLanguage();
-  const base = `min-w-0 max-w-full rounded-[21px] px-4 py-2.5 text-base [overflow-wrap:anywhere] ${isMine ? "rounded-br-sm" : "rounded-bl-sm"} ${
+  const base = `min-w-0 max-w-full ${bubbleLayout} rounded-[21px] ${isMine ? "rounded-br-sm" : "rounded-bl-sm"} ${
     isPrivate && isMine
       ? "bg-violet-700 text-white"
       : isPrivate
@@ -427,7 +440,7 @@ function Bubble(props: BubbleProps) {
   if (!isPrivate && !isEffect && !linked) {
     return (
       <div {...actionHandlers} data-chat-text={isMine ? "mine" : "family"}
-        className={`${base} whitespace-pre-wrap break-words ${actionClass} ${highlightClass}`}>
+        className={`${base} ${plainTextLayout} ${actionClass} ${highlightClass}`}>
         {text}
       </div>
     );

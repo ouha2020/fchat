@@ -1,4 +1,4 @@
-import { expect, otherMemberId, session, test, testPng } from "./fixtures";
+import { expect, openChatSearch, otherMemberId, session, test, testPng } from "./fixtures";
 
 test("a removed whisper target cannot turn a private draft into a family message", async ({ page, app }) => {
   await page.clock.install({ time: new Date("2026-10-05T06:00:00Z") });
@@ -246,8 +246,7 @@ test("chat search respects IME, excludes recalled text and keeps the private com
   await page.goto("/chat?whisper=" + otherMemberId);
   const draft = page.getByRole("textbox", { name: /回归家人/ });
   await draft.fill("保留这条草稿");
-  const open = page.getByRole("button", { name: "查找聊天记录" });
-  await open.click();
+  await openChatSearch(page);
   const search = page.getByRole("search");
   const input = search.getByRole("searchbox");
   await input.fill("home");
@@ -261,7 +260,7 @@ test("chat search respects IME, excludes recalled text and keeps the private com
   await expect(search.getByRole("status")).toHaveText("1 / 1");
   await expect(page.getByText("ＨＯＭＥ 便签")).toBeInViewport();
   await input.press("Escape");
-  await expect(open).toBeFocused();
+  await expect(page.getByRole("button", { name: /家庭菜单/ })).toBeFocused();
   await page.getByRole("button", { name: "回到最新消息" }).click();
   await expect(page.getByText("回归消息 115", { exact: true })).toBeInViewport();
   await expect(draft).toHaveValue("保留这条草稿");

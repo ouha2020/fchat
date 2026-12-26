@@ -150,7 +150,6 @@ const ZH_DICTIONARY = {
   chatToolLocation: "位置",
   chatToolKeeper: "家庭助理",
   keeperExitWhisperFirst: "请先退出悄悄话，再使用家庭助理。",
-  chatSearchShort: "搜索",
   mediaLoadFailed: "无法加载",
   error_email_required: "请输入邮箱",
   error_invalid_email: "邮箱格式不正确",

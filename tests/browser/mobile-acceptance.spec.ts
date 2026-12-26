@@ -1,4 +1,4 @@
-import { test, expect, itemA, otherMemberId, session } from "./fixtures";
+import { test, expect, itemA, openChatSearch, otherMemberId, session } from "./fixtures";
 
 test("destructive actions identify the operation, meet AA and keep cancel safe", async ({ page, app }) => {
   for (const [route, action] of [
@@ -176,12 +176,14 @@ for (const [width, language] of [[360, "ja"], [390, "en"], [430, "zh"]] as const
         expect(await element.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       }
     }
-    await page.locator(".chat-search-trigger").click();
+    await openChatSearch(page, language);
     const search = page.getByRole("search");
     await expect(search.getByRole("searchbox")).toBeInViewport({ ratio: 1 });
     expect(await search.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await expect(draft).toBeInViewport({ ratio: 1 });
-    await page.keyboard.press("Escape");
+    const cancel = { zh: "取消", en: "Cancel", ja: "キャンセル" }[language];
+    await search.getByRole("button", { name: cancel, exact: true }).click();
+    await expect(page.locator(".chat-family-trigger")).toBeFocused();
     await expect(draft).toHaveValue("家庭草稿とEnglish\n".repeat(9));
     expect(app.count("send_message")).toBe(0);
   });

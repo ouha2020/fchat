@@ -683,7 +683,6 @@ function ChatContent() {
       window.removeEventListener("online", sync);
     };
   }, []);
-  const findButtonRef = useRef<HTMLButtonElement>(null);
   const familyButtonRef = useRef<HTMLButtonElement>(null);
   const familyMenuRef = useRef<HTMLDialogElement>(null);
   const [familyMenuOpen, setFamilyMenuOpen] = useState(false);
@@ -3682,7 +3681,7 @@ function ChatContent() {
               loading={loadingOlderMessages || !!fillingAfter} atStart={historyEnded && !newestBreak}
               onClose={() => {
                 setFinding(false);
-                requestAnimationFrame(() => findButtonRef.current?.focus({ preventScroll: true }));
+                requestAnimationFrame(() => familyButtonRef.current?.focus({ preventScroll: true }));
               }} />
           ) : (
             <button type="button" ref={familyButtonRef} className="chat-family-trigger native-press"
@@ -3704,23 +3703,14 @@ function ChatContent() {
               <span className="max-w-full truncate text-xs font-semibold">{t("inputWhisper")}</span>
             </div>
           )}
-          {!finding && (
-            <div className="chat-header-actions">
-              {visibleImportantNotifications.length > 0 && (
-                <ImportantNoticeBar
-                  session={session}
-                  notifications={visibleImportantNotifications}
-                  members={memberMap}
-                  onSelect={handleSelectImportant}
-                  onRemove={(notification) => handleRemoveImportant(notification.id)}
-                />
-              )}
-              <button type="button" ref={findButtonRef} className="chat-search-trigger native-press"
-                aria-label={t("chatFind")} title={t("chatFind")} onClick={() => setFinding(true)}>
-                <MagnifyingGlassIcon className="h-5 w-5" aria-hidden />
-                <span>{t("chatSearchShort")}</span>
-              </button>
-            </div>
+          {!finding && visibleImportantNotifications.length > 0 && (
+            <ImportantNoticeBar
+              session={session}
+              notifications={visibleImportantNotifications}
+              members={memberMap}
+              onSelect={handleSelectImportant}
+              onRemove={(notification) => handleRemoveImportant(notification.id)}
+            />
           )}
         </header>
 
@@ -3786,6 +3776,13 @@ function ChatContent() {
               <XMarkIcon className="h-5 w-5" aria-hidden />
             </button>
           </div>
+          <button type="button" className="chat-family-action native-press" onClick={() => {
+            familyMenuRef.current?.close();
+            setFinding(true);
+          }}>
+            <MagnifyingGlassIcon className="h-5 w-5 shrink-0" aria-hidden />
+            <span>{t("chatFind")}</span>
+          </button>
           <Link className="chat-family-action native-press" href="/settings"
             onClick={() => familyMenuRef.current?.close()}>
             <Cog6ToothIcon className="h-5 w-5 shrink-0" aria-hidden />

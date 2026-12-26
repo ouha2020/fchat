@@ -1,4 +1,4 @@
-const PRECACHE = "family-chat-precache-v19";
+const PRECACHE = "family-chat-precache-v20";
 const RUNTIME = "family-chat-runtime-v19";
 
 const MAX_RUNTIME_ENTRIES = 80;
@@ -12,11 +12,14 @@ let runtimeWrites = Promise.resolve();
 const PUSH_RECEIVED = "family-chat:push-received";
 const SCHEDULE_REMINDER_RECEIVED = "family-chat:schedule-reminder";
 const CLOSE_NOTIFICATIONS = "family-chat:close-notifications";
+// Android tints the badge's alpha mask. The full-color app icon is opaque.
+const NOTIFICATION_BADGE = "/ui-icons/notification-badge.png";
 
 const PRECACHE_URLS = [
   "/offline",
   "/icon.png",
   "/apple-icon.png",
+  NOTIFICATION_BADGE,
   "/ui-icons/location.png",
   "/ui-icons/voice.png",
 ];
@@ -104,7 +107,7 @@ self.addEventListener("push", (event) => {
   const options = {
     body: data.body || "\u6709\u65b0\u6d88\u606f",
     icon: "/icon.png",
-    badge: "/icon.png",
+    badge: NOTIFICATION_BADGE,
     tag: data.tag || "family-chat",
     renotify: false,
     data: {

@@ -177,6 +177,7 @@
 - `public/ui-icons/sprout/` 下的 9 个透明 PNG 为设计源图。替换后运行 `node scripts/generate-family-icons.mjs`，将产物 `components/ui/familyIconSources.ts` 与源图同步更新。仅包含公开图标。
 - `FamilyIcons` 统一使用 64 × 64 内嵌 WebP，通常显示为 32px。欢迎页由服务端提供两个入口图标，成员页随组件加载。无需在各页配置图标预加载、等待网络缩图或延迟显示按钮文字。
 - 重要通知的 `location.png` 和 `voice.png` 位于 `public/ui-icons/`，原图为 96 × 96，显示为 24px。组件直接请求预缓存的 URL。替换图片时同步更新 `public/sw.js` 的缓存版本，改名时也要更新预缓存清单。
+- 系统通知的 `badge` 使用 `public/ui-icons/notification-badge.png`，96 × 96 透明底白色气泡，双人轮廓镂空。Android 按透明度着色，须在 16px 和 24px 下检查轮廓。彩色大图标 `icon` 沿用 `/icon.png`，通知标题和安全摘要独立可读。
 - `public/ui-icons/role-father.png`、`role-mother.png`、`role-child.png` 为 128 × 128 的角色插图。角色选择器按 48px 显示宽度请求合适的分辨率。
 - PWA 图标 `icon.png` / `apple-icon.png` 不属于 `public/ui-icons` 体系，修改时必须按 PWA 发布规则单独验证。
 

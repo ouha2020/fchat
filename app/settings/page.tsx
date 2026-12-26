@@ -116,25 +116,17 @@ export default function SettingsPage() {
     if (!session || typeof Notification === "undefined" || Notification.permission !== "granted") return;
     setBusy("test");
     try {
-      let shown = false;
-      if ("serviceWorker" in navigator) {
-        const reg = await navigator.serviceWorker.getRegistration("/");
-        if (reg?.showNotification) {
-          await reg.showNotification(t("settingsPushTitle"), {
-            body: t("settingsPushDiagnosticsTestSuccess"),
-            icon: "/icon.png",
-            badge: "/icon.png",
-            tag: "family-chat-test",
-          });
-          shown = true;
-        }
-      }
-      if (!shown) {
-        new Notification(t("settingsPushTitle"), {
-          body: t("settingsPushDiagnosticsTestSuccess"),
-          icon: "/icon.png",
-          tag: "family-chat-test",
-        });
+      const options: NotificationOptions = {
+        body: t("settingsPushDiagnosticsTestSuccess"),
+        icon: "/icon.png",
+        badge: "/ui-icons/notification-badge.png",
+        tag: "family-chat-test",
+      };
+      const reg = await navigator.serviceWorker?.getRegistration("/");
+      if (reg?.showNotification) {
+        await reg.showNotification(t("settingsPushTitle"), options);
+      } else {
+        new Notification(t("settingsPushTitle"), options);
       }
       toast.success(t("settingsPushDiagnosticsTestSuccess"));
     } catch {

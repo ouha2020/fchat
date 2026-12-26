@@ -339,8 +339,7 @@ body {
 
 .chat-head-layer > :not(.chat-topbar, .chat-refresh-status),
 .chat-topbar[data-searching="true"],
-.chat-topbar > button,
-.chat-header-actions > :is(button, dialog) {
+.chat-topbar > :is(button, dialog) {
   pointer-events: auto;
 }
 
@@ -362,14 +361,12 @@ body {
 }
 
 .chat-family-trigger,
-.chat-search-trigger,
 .chat-notice-trigger,
 .chat-compose-pill {
   @apply rounded-full bg-white text-ink ring-1 ring-stone-200/70;
 }
 
 .chat-family-trigger,
-.chat-search-trigger,
 .chat-notice-trigger,
 .chat-compose-tool,
 .chat-dock > :is(a, button) {
@@ -377,32 +374,20 @@ body {
 }
 
 .chat-family-trigger,
-.chat-search-trigger,
 .chat-notice-trigger {
   @apply mt-1;
   width: clamp(44px, 2.75rem, 14cqw);
   height: clamp(44px, 2.75rem, 14cqw);
 }
 
-.chat-header-actions {
-  @apply flex min-w-0 items-start justify-self-end;
-  gap: clamp(4px, 1.8cqw, 10px);
-}
-
-.chat-search-trigger,
 .chat-notice-trigger {
+  @apply relative justify-self-end text-amber-800;
+  width: clamp(44px, 14cqw, 3.5rem);
   flex-direction: column;
   gap: 1px;
   font-size: clamp(11px, min(3.5cqw, .75rem), 14px);
   line-height: 1.2;
   font-weight: 500;
-}
-
-.chat-search-trigger { width: clamp(44px, 15.5cqw, 4rem); }
-
-.chat-notice-trigger {
-  @apply relative text-amber-800;
-  width: clamp(44px, 14cqw, 3.5rem);
 }
 
 .chat-notice-count {
@@ -505,7 +490,7 @@ body {
 
 @container chat (max-height: 560px) {
   .chat-topbar { padding-top: max(env(safe-area-inset-top), 2px); }
-  .chat-family-trigger, .chat-search-trigger, .chat-notice-trigger { margin-top: 0; }
+  .chat-family-trigger, .chat-notice-trigger { margin-top: 0; }
   .chat-notice-count { top: 0; }
   .chat-dock { padding-top: 2px; }
   .chat-compose-pill { margin-top: 2px; }

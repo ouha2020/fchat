@@ -63,7 +63,7 @@ function worker(origin = "https://family.test") {
 
 it("precaches the offline page and active icons, retiring only old worker caches", async () => {
   const app = worker();
-  app.cacheNames.add("family-chat-precache-v17");
+  app.cacheNames.add("family-chat-precache-v19");
   app.cacheNames.add("family-chat-runtime-v17");
   app.cacheNames.add("family-chat-media-v3");
   app.cacheNames.add("unrelated");
@@ -71,13 +71,14 @@ it("precaches the offline page and active icons, retiring only old worker caches
   await app.emit("install", {});
   expect(app.skipWaiting).not.toHaveBeenCalled();
   expect(app.precached.sort()).toEqual([
-    "/apple-icon.png", "/icon.png", "/offline", "/ui-icons/location.png", "/ui-icons/voice.png",
+    "/apple-icon.png", "/icon.png", "/offline", "/ui-icons/location.png",
+    "/ui-icons/notification-badge.png", "/ui-icons/voice.png",
   ]);
   app.cacheNames.add("family-chat-runtime-v18");
   app.cacheNames.add("family-chat-runtime-v19");
   await app.emit("activate", {});
   expect(app.cacheNames).toEqual(new Set([
-    "family-chat-precache-v19", "family-chat-runtime-v19", "family-chat-media-v3", "unrelated",
+    "family-chat-precache-v20", "family-chat-runtime-v19", "family-chat-media-v3", "unrelated",
   ]));
 });
 
@@ -164,6 +165,15 @@ describe("shipped Service Worker notification paths", () => {
     await app.emit("notificationclick", { notification: { close: vi.fn(), data: { messageId: "latest", familyId: "fixture-family" } } });
     expect(client.focus).toHaveBeenCalledOnce();
     expect(client.postMessage).toHaveBeenCalledWith({ type: "family-chat:push-received", familyId: "fixture-family", messageId: "latest", openedFromNotification: true });
+  });
+
+  it.each(["message", "schedule-reminder"])("uses a separate Android badge for %s", async type => {
+    const app = worker();
+    await app.emit("push", { data: { json: () => ({ title: "HomeTree", type }) } });
+    expect(app.registration.showNotification).toHaveBeenCalledWith("HomeTree", expect.objectContaining({
+      icon: "/icon.png",
+      badge: "/ui-icons/notification-badge.png",
+    }));
   });
 
   it("notifies only visible same-origin clients and strips payload extras from the client signal", async () => {

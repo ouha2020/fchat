@@ -1,4 +1,4 @@
-import { test, expect, otherMemberId, type AppFixture } from "./fixtures";
+import { test, expect, openChatSearch, otherMemberId, type AppFixture } from "./fixtures";
 
 function mark(app: AppFixture, count: number) {
   app.notices = app.messages.slice(0, count).map((message, i) => ({
@@ -30,11 +30,11 @@ for (const [width, language] of [[360, "ja"], [390, "zh"], [430, "en"]] as const
       await expect.poll(() => page.evaluate(() => {
         const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
         const bell = rect(".chat-notice-trigger");
-        const search = rect(".chat-search-trigger");
+        const family = rect(".chat-family-trigger");
         const mascot = rect("[data-hello]");
         const head = rect(".chat-head-layer");
         return bell.width >= 44 && bell.height >= 44 && bell.left >= mascot.right &&
-          bell.right <= search.left && search.right <= innerWidth && head.bottom <= mascot.bottom + 1 &&
+          Math.abs(innerWidth - bell.right - family.left) < 1 && head.bottom <= mascot.bottom + 1 &&
           Math.abs(mascot.left + mascot.width / 2 - innerWidth / 2) < 2 &&
           document.documentElement.scrollWidth <= innerWidth;
       })).toBe(true);
@@ -83,7 +83,7 @@ for (const [width, language] of [[360, "ja"], [390, "zh"], [430, "en"]] as const
       expect(await log.evaluate(el => [el.clientHeight, el.scrollTop])).toEqual(before);
     }
     await expect(log.locator("[data-message-id]").last()).toHaveCSS("border-top-right-radius", "0px");
-    await page.locator(".chat-search-trigger").click();
+    await openChatSearch(page, language);
     await expect(page.getByRole("search")).toBeVisible();
     await expect(bell).toBeHidden();
     await page.keyboard.press("Escape");
@@ -253,7 +253,7 @@ test("opening an old notice keeps intervening history reachable from search", as
   await page.locator(".chat-notice-trigger").click();
   await page.getByRole("dialog").getByRole("button", { name: /回归消息 1/ }).click();
   await expect(rows.first()).toBeFocused();
-  await page.locator(".chat-search-trigger").click();
+  await openChatSearch(page);
   const search = page.getByRole("search");
   await search.getByRole("searchbox").fill("回归消息 28");
   await expect(search.getByText("已加载的消息中没有匹配项")).toBeVisible();

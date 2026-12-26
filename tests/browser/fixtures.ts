@@ -1,4 +1,4 @@
-import { test as base, expect, type Route, type WebSocketRoute } from "@playwright/test";
+import { test as base, expect, type Page, type Route, type WebSocketRoute } from "@playwright/test";
 import type { AlbumItem } from "@/types/album";
 import type { LocalSession } from "@/lib/authLocal";
 import type { ScheduleItem, ScheduleContextEvent } from "@/types/schedule";
@@ -366,4 +366,13 @@ export const test = base.extend<{ app: AppFixture }>({
     expect(app.unexpected, "all external/API/RPC traffic must be explicitly mocked").toEqual([]);
   }, { auto: true }],
 });
+export async function openChatSearch(page: Page, language: "zh" | "ja" | "en" = "zh") {
+  const name = { zh: "查找聊天记录", ja: "メッセージを検索", en: "Find messages" }[language];
+  await page.locator(".chat-family-trigger").click();
+  const menu = page.getByRole("dialog");
+  await menu.getByRole("button", { name, exact: true }).click();
+  await expect(menu).toBeHidden();
+  await expect(page.getByRole("searchbox")).toBeFocused();
+}
+
 export { expect };

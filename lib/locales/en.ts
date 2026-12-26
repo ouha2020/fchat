@@ -336,7 +336,6 @@ export const EN_DICTIONARY = {
   chatToolLocation: "Location",
   chatToolKeeper: "Assistant",
   keeperExitWhisperFirst: "Exit the whisper before talking to Home Assistant.",
-  chatSearchShort: "Search",
   appTitle: "Family Chat",
   commonLoading: "Loading…",
   mediaLoadFailed: "Unavailable",

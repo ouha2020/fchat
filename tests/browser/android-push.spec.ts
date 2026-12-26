@@ -5,6 +5,44 @@ import { expect, session, test } from "./fixtures";
 // Production registers after load. Registration and lookup must see the same fake device.
 test.use({ userAgent: "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/135 Mobile" });
 
+test("the local test notification uses a transparent Android badge and keeps the color icon", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "Notification", { value: { permission: "granted" } });
+    const getRegistration = async () => ({
+      pushManager: { getSubscription: async () => null },
+      showNotification: async (_title: string, options: NotificationOptions) => {
+        Object.assign(window, { testNotification: options });
+      },
+    });
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: Object.assign(new EventTarget(), { getRegistration, register: getRegistration }),
+    });
+  });
+  await page.goto("/settings");
+  await page.getByText("通知诊断", { exact: true }).click();
+  await page.getByRole("button", { name: "测试本机通知" }).click();
+  await expect(page.getByText("测试通知已发送，请查看通知栏")).toBeVisible();
+  const options = await page.evaluate(() => (window as Window & { testNotification?: NotificationOptions }).testNotification);
+  expect(options).toMatchObject({ icon: "/icon.png", badge: "/ui-icons/notification-badge.png" });
+
+  // Android discards RGB. Both the glyph and its negative space must survive downscaling.
+  const mask = await page.evaluate(async path => {
+    const image = new Image();
+    image.src = path;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 24;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(image, 0, 0, 24, 24);
+    const alpha = ctx.getImageData(0, 0, 24, 24).data.filter((_, i) => i % 4 === 3);
+    return { width: image.naturalWidth, height: image.naturalHeight,
+      clear: alpha.filter(a => a < 16).length, solid: alpha.filter(a => a > 240).length };
+  }, options!.badge!);
+  expect(mask).toMatchObject({ width: 96, height: 96 });
+  expect(mask.clear).toBeGreaterThan(100);
+  expect(mask.solid).toBeGreaterThan(100);
+});
+
 test("subscription rotation reaches an opted-in device outside chat without trusting the hint", async ({ page }) => {
   const key = "family-chat:push-preferences:" + session.family_id + ":" + session.member_id;
   await page.addInitScript(key => {

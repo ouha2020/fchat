@@ -334,7 +334,6 @@ export const JA_DICTIONARY = {
   chatToolLocation: "位置情報",
   chatToolKeeper: "お手伝い",
   keeperExitWhisperFirst: "内緒話を終了してから、おうちアシスタントを使ってください。",
-  chatSearchShort: "検索",
   appTitle: "家族チャット",
   commonLoading: "読み込み中…",
   mediaLoadFailed: "読み込めません",

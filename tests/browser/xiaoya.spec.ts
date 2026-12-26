@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect, otherMemberId, session } from "./fixtures";
+import { test, expect, openChatSearch, otherMemberId, session } from "./fixtures";
 
 const greet = "和小芽说话";
 const chatTools = ["图片", "位置", "悄悄话", "家庭助理"];
@@ -15,7 +15,7 @@ function wouldWarnOnUnload(page: Page) {
 async function checkChatColors(page: Page) {
   await expect(page.getByRole("log")).toHaveCSS("background-color", "rgb(248, 247, 243)");
   await expect(page.locator("header")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  await expect(page.locator(".chat-search-trigger")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(page.locator(".chat-family-trigger")).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await expect(page.locator(".chat-compose-pill")).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await expect(page.locator('[data-chat-text="family"]').first()).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await expect(page.locator('[data-chat-text="mine"]').first()).toHaveCSS("background-color", "rgb(216, 237, 179)");
@@ -27,7 +27,8 @@ test("floating chat controls keep the draft, recipient guard and all five destin
   const field = page.getByRole("textbox");
   const family = page.getByRole("button", { name: /家庭菜单/ });
   const header = page.locator("header");
-  const search = header.getByRole("button", { name: "查找聊天记录" });
+  await expect(family).toBeVisible();
+  await expect(header.getByRole("button", { name: "查找聊天记录" })).toHaveCount(0);
   const dock = page.getByRole("navigation", { name: "家庭导航" });
   await expect(dock.getByRole("button", { name: "聊天", exact: true })).toHaveAttribute("aria-current", "page");
   expect(await dock.locator("a").evaluateAll(links => links.map(link => link.getAttribute("href"))))
@@ -66,9 +67,15 @@ test("floating chat controls keep the draft, recipient guard and all five destin
   await expect(menu).not.toContainText(/聊天背景|设为背景/);
   await page.keyboard.press("Escape");
   await expect(family).toBeFocused();
-  await search.press("Enter");
-  await page.getByRole("searchbox").press("Escape");
+  await family.press("Enter");
+  await page.keyboard.press("Tab");
+  const search = menu.getByRole("button", { name: "查找聊天记录" });
   await expect(search).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeHidden();
+  await expect(page.getByRole("searchbox")).toBeFocused();
+  await page.getByRole("searchbox").press("Escape");
+  await expect(family).toBeFocused();
   await plus.click();
   await page.getByRole("menuitem", { name: "悄悄话" }).click();
   await page.getByRole("button", { name: "回归家人" }).click();
@@ -167,6 +174,7 @@ test("a member gets settings without invitation, hidden refresh or admin actions
   await family.click();
   const menu = page.getByRole("dialog");
   await expect(menu.getByRole("link", { name: "家庭设置", exact: true })).toBeVisible();
+  await expect(menu.getByRole("button", { name: "查找聊天记录" })).toBeVisible();
   await expect(menu).not.toContainText("邀请家人");
   expect(app.count("list_family_members_for_member")).toBe(initial);
   await menu.getByRole("button", { name: /刷新/ }).click();
@@ -411,7 +419,7 @@ test("Xiaoya enters, greets without sending, and keeps assistant and family draf
   await expect(page).not.toHaveURL(/keeper/);
   await expect(hello).toHaveText("小芽");
   expect(await hello.boundingBox()).toEqual(before);
-  await page.getByRole("button", { name: "查找聊天记录" }).click();
+  await openChatSearch(page);
   await expect(hello).toHaveCount(0);
   await page.getByRole("searchbox").press("Escape");
   await expect(hello).toBeVisible();
@@ -750,9 +758,9 @@ test("Xiaoya respects reduced motion, keyboard activation and composition", asyn
   await expect(page.getByRole("button", { name: "退出家庭助理" })).toBeVisible();
   await expect(page).not.toHaveURL(/keeper=1/);
   await expect(input).toHaveValue("明天八点");
-  await page.getByRole("button", { name: "查找聊天记录" }).click();
+  await openChatSearch(page);
   await page.getByRole("searchbox").press("Escape");
-  await expect(page.getByRole("button", { name: "查找聊天记录" })).toBeFocused();
+  await expect(page.getByRole("button", { name: /家庭菜单/ })).toBeFocused();
   await expect(input).toHaveValue("明天八点");
   await page.getByRole("button", { name: "退出家庭助理" }).press("Enter");
   await expect(input).toBeFocused();
@@ -793,7 +801,7 @@ test("messages scroll through the transparent header while keyboard targets and 
   await log.evaluate(el => { el.scrollTop = 0; });
   await expect(rows.first()).toBeInViewport({ ratio: 1 });
   await expect.poll(() => belowHeader(0)).toBe(true);
-  await page.getByRole("button", { name: "查找聊天记录" }).click();
+  await openChatSearch(page);
   const search = page.getByRole("searchbox");
   await search.fill("回归消息 16");
   await search.press("Enter");
@@ -846,12 +854,10 @@ for (const [width, language] of [[360, "ja"], [390, "en"], [430, "zh"]] as const
         const header = document.querySelector("header")!.getBoundingClientRect();
         const controls = document.querySelectorAll("header button, .native-input-bar button, textarea, .chat-dock > *");
         const family = document.querySelector(".chat-family-trigger")!.getBoundingClientRect();
-        const search = document.querySelector(".chat-search-trigger")!;
         const dock = document.querySelector(".chat-dock")!.getBoundingClientRect();
         const pill = document.querySelector(".chat-compose-pill")!.getBoundingClientRect();
         return Math.abs(stage.x + stage.width / 2 - innerWidth / 2) < 2 &&
-          family.right <= stage.left && stage.right <= search.getBoundingClientRect().left &&
-          search.scrollWidth <= search.clientWidth + 1 &&
+          family.right <= stage.left && document.querySelectorAll("header button").length === 2 &&
           pill.bottom <= dock.top && log.bottom <= pill.top &&
           document.documentElement.scrollWidth <= innerWidth && Math.abs(log.top - header.top) < 1 &&
           log.top + parseFloat(getComputedStyle(scroller).scrollPaddingTop) >= stage.bottom &&

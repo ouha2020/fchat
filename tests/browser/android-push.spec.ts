@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { summarizePushEndpoint } from "../../lib/pushEndpointServer";
 import { expect, session, test } from "./fixtures";
 
@@ -192,135 +193,229 @@ test("Android settings distinguish a blocked permission from a stopped subscript
   expect(lookups - before).toBe(1);
 });
 
-for (const [width, language, label] of [
-  [360, "ja", "通知を有効にする"],
-  [390, "zh", "开启通知"],
-  [430, "en", "Enable notifications"],
+async function chatDevice(page: Page, language = "zh", permission: NotificationPermission = "default") {
+  const endpoint = "https://push.example.test/chat-device";
+  await page.addInitScript(({ endpoint, language, permission }) => {
+    localStorage.setItem("family-chat:language", language);
+    // A real device retains permission and its browser subscription across navigations.
+    const device = "fixture-chat-push";
+    const saved = sessionStorage.getItem(device);
+    if (saved) permission = "granted";
+    let active = saved ? saved === "on" : permission === "granted";
+    const subscription = {
+      endpoint, expirationTime: null,
+      toJSON: () => ({ endpoint, keys: { p256dh: "B".repeat(64), auth: "A".repeat(22) } }),
+      unsubscribe: async () => { active = false; sessionStorage.setItem(device, "off"); return true; },
+    };
+    Object.defineProperty(window, "Notification", { value: {
+      get permission() { return permission; },
+      requestPermission: async () => {
+        performance.mark("ask-permission");
+        permission = "granted";
+        return permission;
+      },
+    } });
+    const pushManager = {
+      getSubscription: async () => active ? subscription : null,
+      subscribe: async () => { active = true; sessionStorage.setItem(device, "on"); return subscription; },
+    };
+    const reg = { active: {}, pushManager };
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: Object.assign(new EventTarget(), {
+        getRegistration: async () => reg, register: async () => reg, ready: Promise.resolve(reg),
+      }),
+    });
+  }, { endpoint, language, permission });
+
+  const saves: string[] = [];
+  const stops: string[] = [];
+  let active = permission === "granted";
+  await page.route("**/api/push/subscribe", async route => {
+    const { subscription, preferences } = route.request().postDataJSON();
+    expect(preferences.messagesEnabled).toBe(true);
+    saves.push(subscription.endpoint);
+    active = true;
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.route("**/api/push/unsubscribe", async route => {
+    stops.push(route.request().postDataJSON().endpoint);
+    active = false;
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.route("**/api/push/diagnostics", async route => {
+    const enabled = { enabled: true, messages_enabled: true, disabled_at: null, disabled_reason: null };
+    const subscriptions = [
+      { ...enabled, ...summarizePushEndpoint("https://push.example.test/other-device") },
+      ...(active ? [{ ...enabled, ...summarizePushEndpoint(endpoint) }] : []),
+    ];
+    await route.fulfill({ json: { ok: true, subscriptions, presence: null } });
+  });
+  return { endpoint, saves, stops };
+}
+
+for (const [width, language, label, enable, stop] of [
+  [360, "ja", "メッセージと予定の通知", "通知を有効にする", "通知を停止する"],
+  [390, "zh", "消息与日程通知", "开启通知", "停止通知"],
+  [430, "en", "Message and schedule notifications", "Enable notifications", "Stop notifications"],
 ] as const) {
-  test(`chat bell enables notifications without crowding Xiaoya at ${width}px (${language})`, async ({ page, app }) => {
+  test(`chat bell manages this device without crowding Xiaoya at ${width}px (${language})`, async ({ page, app }) => {
     await page.setViewportSize({ width, height: 740 });
     app.makeMessages(2);
-    const fresh = "https://push.example.test/chat-bell-" + width;
-    await page.addInitScript(({ fresh, language }) => {
-      localStorage.setItem("family-chat:language", language);
-      let permission: NotificationPermission = "default";
-      let subscription: { endpoint: string; expirationTime: null; toJSON: () => { endpoint: string; keys: { p256dh: string; auth: string } } } | null = null;
-      const makeSub = (endpoint: string) => ({
-        endpoint,
-        expirationTime: null,
-        toJSON: () => ({ endpoint, keys: { p256dh: "B".repeat(64), auth: "A".repeat(22) } }),
-      });
-      Object.defineProperty(window, "Notification", {
-        configurable: true,
-        value: {
-          get permission() { return permission; },
-          requestPermission: async () => { permission = "granted"; return permission; },
-        },
-      });
-      const pushManager = {
-        getSubscription: async () => subscription,
-        subscribe: async () => { subscription = makeSub(fresh); return subscription; },
-      };
-      const reg = { active: {}, installing: null, waiting: null, pushManager };
-      Object.defineProperty(navigator, "serviceWorker", {
-        configurable: true,
-        value: Object.assign(new EventTarget(), {
-          getRegistration: async () => reg,
-          register: async () => reg,
-          ready: Promise.resolve(reg),
-        }),
-      });
-    }, { fresh, language });
-
-    const saves: string[] = [];
-    await page.route("**/api/push/subscribe", async route => {
-      saves.push(route.request().postDataJSON().subscription.endpoint);
-      await route.fulfill({ json: { ok: true } });
-    });
-    await page.route("**/api/push/diagnostics", async route => {
-      const subscriptions = saves.includes(fresh)
-        ? [{ ...summarizePushEndpoint(fresh), enabled: true, messages_enabled: true, disabled_at: null, disabled_reason: null }]
-        : [];
-      await route.fulfill({ json: { ok: true, subscriptions, presence: null } });
-    });
-
+    const { endpoint, saves, stops } = await chatDevice(page, language);
     await page.goto("/chat");
     const bell = page.getByRole("button", { name: label, exact: true });
     await expect(bell).toBeVisible();
-    expect(await page.evaluate(() => {
-      const bell = document.querySelector(".chat-push-trigger")!.getBoundingClientRect();
+    expect(await bell.evaluate(el => {
+      const bell = el.getBoundingClientRect();
       const mascot = document.querySelector("header [data-hello]")!.getBoundingClientRect();
-      return bell.width >= 44 && bell.height >= 44 &&
-        bell.left >= mascot.right &&
+      return bell.width >= 44 && bell.height >= 44 && bell.left >= mascot.right &&
         Math.abs(mascot.left + mascot.width / 2 - innerWidth / 2) < 2 &&
         document.documentElement.scrollWidth <= innerWidth;
     })).toBe(true);
 
+    const input = page.getByRole("textbox");
+    await input.fill("保留草稿");
+    await bell.press("Enter");
+    const panel = page.getByRole("dialog", { name: label });
+    const turnOn = panel.getByRole("button", { name: enable, exact: true });
+    const turnOff = panel.getByRole("button", { name: stop, exact: true });
+    await expect(turnOn).toBeVisible();
+    expect(await page.evaluate(() => performance.getEntriesByName("ask-permission").length)).toBe(0);
+    expect(saves).toEqual([]);
+    await turnOn.click();
+    await expect(turnOff).toBeEnabled();
+    expect(saves).toEqual([endpoint]);
+    await page.keyboard.press("Escape");
+    await expect(bell).toBeFocused();
     await bell.click();
-    await expect.poll(() => saves).toEqual([fresh]);
-    await expect(bell).toHaveCount(0);
-    await expect(page.locator(".chat-family-trigger")).toBeFocused();
+    await turnOff.click();
+    await expect(turnOn).toBeEnabled();
+    expect(stops).toEqual([endpoint]);
+    await page.keyboard.press("Escape");
+    await expect(input).toHaveValue("保留草稿");
+    expect(app.count("send_message")).toBe(0);
+
+    await page.reload();
+    await bell.click();
+    await expect(turnOn).toBeEnabled();
+    expect(saves).toEqual([endpoint]);
+    await turnOn.click();
+    await expect(turnOff).toBeEnabled();
+    expect(saves).toEqual([endpoint, endpoint]);
+    await page.keyboard.press("Escape");
+    await page.goto("/settings");
+    await expect(page.getByRole("button", { name: stop, exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: enable, exact: true })).toBeDisabled();
   });
 }
 
-test("chat important notice dialog offers inline notification enable and keeps focus inside", async ({ page, app }) => {
-  app.makeMessages(2);
+test("changing device notifications keeps important notices, focus and the draft intact", async ({ page, app }) => {
+  app.makeMessages(3);
   app.notices = [{ id: "50000000-0000-4000-8000-000000000001", messageId: app.messages[0].id }];
-  const fresh = "https://push.example.test/notice-dialog-sub";
-  await page.addInitScript(fresh => {
-    let permission: NotificationPermission = "default";
-    let subscription: { endpoint: string; expirationTime: null; toJSON: () => { endpoint: string; keys: { p256dh: string; auth: string } } } | null = null;
-    const makeSub = (endpoint: string) => ({
-      endpoint,
-      expirationTime: null,
-      toJSON: () => ({ endpoint, keys: { p256dh: "B".repeat(64), auth: "A".repeat(22) } }),
-    });
-    Object.defineProperty(window, "Notification", {
-      configurable: true,
-      value: {
-        get permission() { return permission; },
-        requestPermission: async () => { permission = "granted"; return permission; },
-      },
-    });
-    const pushManager = {
-      getSubscription: async () => subscription,
-      subscribe: async () => { subscription = makeSub(fresh); return subscription; },
-    };
-    const reg = { active: {}, installing: null, waiting: null, pushManager };
-    Object.defineProperty(navigator, "serviceWorker", {
-      configurable: true,
-      value: Object.assign(new EventTarget(), {
-        getRegistration: async () => reg,
-        register: async () => reg,
-        ready: Promise.resolve(reg),
-      }),
-    });
-  }, fresh);
-
-  const saves: string[] = [];
-  await page.route("**/api/push/subscribe", async route => {
-    saves.push(route.request().postDataJSON().subscription.endpoint);
-    await route.fulfill({ json: { ok: true } });
-  });
-  await page.route("**/api/push/diagnostics", async route => {
-    const subscriptions = saves.includes(fresh)
-      ? [{ ...summarizePushEndpoint(fresh), enabled: true, messages_enabled: true, disabled_at: null, disabled_reason: null }]
-      : [];
-    await route.fulfill({ json: { ok: true, subscriptions, presence: null } });
-  });
-
+  const { endpoint, saves, stops } = await chatDevice(page);
   await page.goto("/chat");
   const bell = page.locator(".chat-notice-trigger");
   await expect(bell).toContainText("1");
+  await page.getByRole("textbox").fill("草稿");
   await bell.click();
   const panel = page.getByRole("dialog");
   const enable = panel.getByRole("button", { name: "开启通知", exact: true });
-  await expect(enable).toBeVisible();
-  await expect(panel.getByRole("listitem")).toHaveCount(1);
+  const stop = panel.getByRole("button", { name: "停止通知", exact: true });
+  await expect(panel.getByText("消息与日程通知", { exact: true })).toBeVisible();
   await enable.click();
-  await expect.poll(() => saves).toEqual([fresh]);
-  await expect(enable).toHaveCount(0);
-  await expect(panel).toBeVisible();
+  await expect(stop).toBeFocused();
+  await expect(panel).toContainText("已开启");
+  await stop.click();
+  await expect(enable).toBeFocused();
+  await expect(panel).toContainText("未开启");
+  expect(saves).toEqual([endpoint]);
+  expect(stops).toEqual([endpoint]);
   await expect(panel.getByRole("listitem")).toHaveCount(1);
-  expect(await panel.evaluate(el => el.contains(document.activeElement))).toBe(true);
+  await panel.getByRole("button", { name: /回归消息 1/ }).click();
+  await expect(page.locator("[data-message-id]").first()).toBeFocused();
+  await expect(page.locator(".chat-push-trigger")).toBeVisible();
+  await expect(page.getByRole("textbox")).toHaveValue("草稿");
+  expect(app.count("remove_important_notification")).toBe(0);
+});
+
+test("a blocked chat bell explains how to restore permission without requesting it", async ({ page }) => {
+  const { saves, stops } = await chatDevice(page, "zh", "denied");
+  await page.goto("/chat");
+  await page.locator(".chat-push-trigger").click();
+  const panel = page.getByRole("dialog");
+  await expect(panel).toContainText("通知权限已被拒绝");
+  await expect(panel.getByRole("button", { name: /开启通知|停止通知/ })).toHaveCount(0);
+  expect(await page.evaluate(() => performance.getEntriesByName("ask-permission").length)).toBe(0);
+  expect([...saves, ...stops]).toEqual([]);
+});
+
+test("a failed stop keeps the current subscription and a retry stops only this device", async ({ page }) => {
+  const { endpoint, saves, stops } = await chatDevice(page, "zh", "granted");
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  let attempts = 0;
+  await page.route("**/api/push/unsubscribe", async route => {
+    attempts++;
+    await wait;
+    await route.fulfill({ status: 503, json: { ok: false } });
+  }, { times: 1 });
+  await page.goto("/chat");
+  const bell = page.locator(".chat-push-trigger");
+  await bell.click();
+  const panel = page.getByRole("dialog");
+  const stop = panel.getByRole("button", { name: "停止通知", exact: true });
+  try {
+    await stop.click();
+    await expect(stop).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await bell.click();
+    await expect(stop).toBeDisabled();
+    await stop.dispatchEvent("click");
+    await expect.poll(() => attempts).toBe(1);
+  } finally {
+    release();
+  }
+  await expect(panel.getByRole("alert")).toContainText("无法停止推送通知");
+  await expect(stop).toBeEnabled();
+  expect(stops).toEqual([]);
+  await stop.click();
+  await expect(panel).toContainText("未开启");
+  expect(stops).toEqual([endpoint]);
+  expect(saves).toEqual([]);
+});
+
+test("checking an unknown chat push state never re-subscribes an active device", async ({ page }) => {
+  const { saves, stops } = await chatDevice(page, "zh", "granted");
+  let fail = true;
+  await page.route("**/api/push/diagnostics", async route => {
+    if (fail) await route.fulfill({ status: 503, json: { ok: false } });
+    else await route.fallback();
+  });
+  await page.goto("/chat");
+  await page.locator(".chat-push-trigger").click();
+  const panel = page.getByRole("dialog");
+  await expect(panel).toContainText("状态待确认");
+  await expect(panel.getByRole("button", { name: "开启通知" })).toHaveCount(0);
+  fail = false;
+  await panel.getByRole("button", { name: "重新检查" }).click();
+  await expect(panel).toContainText("已开启");
+  await expect(panel.getByRole("button", { name: "停止通知" })).toBeEnabled();
+  expect([...saves, ...stops]).toEqual([]);
+});
+
+test("chat bell offers home screen instructions on iOS Safari without losing important notices", async ({ page, app }) => {
+  app.makeMessages(1);
+  app.notices = [{ id: "50000000-0000-4000-8000-000000000001", messageId: app.messages[0].id }];
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 Mobile Safari/604.1" });
+  });
+  await page.setViewportSize({ width: 360, height: 420 });
+  await page.goto("/chat");
+  await page.locator(".chat-notice-trigger").click();
+  const panel = page.getByRole("dialog");
+  await expect(panel).toContainText("添加到主屏幕");
+  await expect(panel.getByRole("button", { name: "开启通知" })).toHaveCount(0);
+  await expect(panel.getByRole("listitem")).toBeInViewport();
+  await panel.getByRole("button", { name: /回归消息 1/ }).click();
+  await expect(page.locator("[data-message-id]").first()).toBeFocused();
 });

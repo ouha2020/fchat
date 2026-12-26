@@ -16,8 +16,11 @@ export default function ServiceWorkerRegister() {
       const session = loadSession();
       if (!session) return;
       const context = captureMessageCacheContext(session);
-      void import("@/lib/pushNotificationService").then(({ checkPushSubscriptionHealth }) => {
-        if (isMessageContextCurrent(context)) return checkPushSubscriptionHealth(session, { force: true });
+      void import("@/lib/pushNotificationService").then(({ checkPushSubscriptionHealth, PUSH_STATE_CHANGED_EVENT }) => {
+        if (!isMessageContextCurrent(context)) return;
+        return checkPushSubscriptionHealth(session, { force: true }).finally(() => {
+          window.dispatchEvent(new Event(PUSH_STATE_CHANGED_EVENT));
+        });
       }).catch(() => undefined);
     };
     navigator.serviceWorker.addEventListener("message", onRotation);

@@ -154,6 +154,8 @@ export async function subscribeToPush(
   await savePushSubscription(session, subscription, nextPreferences);
   assertMessageContext(context);
   savePushPreferences(session, nextPreferences);
+  clearMemberHealthCache(session);
+  notifyPushStateChanged();
 }
 
 export async function savePushSubscription(
@@ -187,6 +189,8 @@ export async function unsubscribePush(session: LocalSession): Promise<void> {
   // An omitted endpoint would opt out every device belonging to this member.
   if (!subscription?.endpoint) {
     savePushPreferences(session, { ...getPushPreferences(session), messagesEnabled: false });
+    clearMemberHealthCache(session);
+    notifyPushStateChanged();
     return;
   }
   const response = await fetch("/api/push/unsubscribe", {
@@ -201,6 +205,8 @@ export async function unsubscribePush(session: LocalSession): Promise<void> {
   assertMessageContext(context);
   if (!response.ok) throw new Error("push_unsubscribe_failed");
   savePushPreferences(session, { ...getPushPreferences(session), messagesEnabled: false });
+  clearMemberHealthCache(session);
+  notifyPushStateChanged();
   await subscription.unsubscribe().catch(() => undefined);
 }
 
@@ -369,17 +375,80 @@ export function isStandalonePwa(): boolean {
   );
 }
 
+export const PUSH_STATE_CHANGED_EVENT = "family-chat:push-state-changed";
+
+function notifyPushStateChanged(): void {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new Event(PUSH_STATE_CHANGED_EVENT));
+  }
+}
+
 async function ensureServiceWorker(): Promise<ServiceWorkerRegistration> {
   const existing = await navigator.serviceWorker.getRegistration("/");
-  if (existing) return existing;
-  await registerAppWorker();
-  return navigator.serviceWorker.ready;
+  if (existing) {
+    if (existing.active || (!existing.installing && !existing.waiting)) return existing;
+    return (await navigator.serviceWorker.ready) ?? existing;
+  }
+  const registered = await registerAppWorker();
+  return (await navigator.serviceWorker.ready) ?? registered;
 }
 
 const HEALTH_CHECK_DEBOUNCE_MS = 300_000;
 const lastHealthCheckAt = new Map<string, number>();
+const disabledActionableByHealthKey = new Map<string, boolean>();
 type PushHealth = "ok" | "resubscribed" | "expired" | "no_subscription" | "disabled";
 const pendingHealthChecks = new Map<string, Promise<PushHealth>>();
+
+function clearMemberHealthCache(session: LocalSession): void {
+  const prefix = `${session.family_id}:${session.member_id}:`;
+  for (const key of lastHealthCheckAt.keys()) {
+    if (key.startsWith(prefix)) lastHealthCheckAt.delete(key);
+  }
+  for (const key of disabledActionableByHealthKey.keys()) {
+    if (key.startsWith(prefix)) disabledActionableByHealthKey.delete(key);
+  }
+}
+
+function setDisabledActionable(healthKey: string, actionable: boolean): void {
+  disabledActionableByHealthKey.set(healthKey, actionable);
+  if (disabledActionableByHealthKey.size > 256) {
+    disabledActionableByHealthKey.delete(disabledActionableByHealthKey.keys().next().value!);
+  }
+}
+
+export async function resolveChatPushState(
+  session: LocalSession,
+): Promise<{ enabled: boolean; canEnable: boolean }> {
+  const support = getPushSupportState();
+  if (!support.supported || support.permission === "denied") {
+    return { enabled: false, canEnable: false };
+  }
+  if (storedPushPreferences(session)?.messagesEnabled === false) {
+    return { enabled: false, canEnable: false };
+  }
+  if (support.permission === "default") {
+    return { enabled: false, canEnable: true };
+  }
+
+  const status = await checkPushSubscriptionHealth(session);
+  if (status === "ok" || status === "resubscribed") {
+    return { enabled: true, canEnable: false };
+  }
+  if (status === "no_subscription" || status === "expired") {
+    return { enabled: false, canEnable: storedPushPreferences(session)?.messagesEnabled !== false };
+  }
+  const subscription = await getCurrentPushSubscription();
+  const context = captureMessageCacheContext(session);
+  const healthKey = subscription
+    ? `${session.family_id}:${session.member_id}:${context.generation}:${context.version}:${subscription.endpoint}`
+    : null;
+  const canEnable = Boolean(
+    healthKey &&
+    storedPushPreferences(session)?.messagesEnabled !== false &&
+    disabledActionableByHealthKey.get(healthKey) === true,
+  );
+  return { enabled: false, canEnable };
+}
 
 export async function checkPushSubscriptionHealth(
   session: LocalSession,
@@ -426,6 +495,7 @@ async function reconcileSubscription(
   const context = captureMessageCacheContext(session);
   if (isPushSubscriptionExpired(subscription.expirationTime)) {
     lastHealthCheckAt.delete(healthKey);
+    disabledActionableByHealthKey.delete(healthKey);
     await savePushSubscriptionStatus(session, subscription.endpoint, false);
     return "expired";
   }
@@ -438,15 +508,25 @@ async function reconcileSubscription(
   if (prefs?.messagesEnabled === false || Notification.permission !== "granted" ||
       (current && !messagesEnabled(current))) {
     lastHealthCheckAt.delete(healthKey);
+    const actionable =
+      prefs?.messagesEnabled !== false &&
+      Notification.permission === "granted" &&
+      Boolean(current && (current.disabled_reason === "gone" || current.disabled_reason === "endpoint_reassigned"));
+    setDisabledActionable(healthKey, actionable);
     return "disabled";
   }
   if (!current || force) {
     // A browser subscription is shared by the origin, not by a member.
     // Only sync a rotated endpoint for a member who previously opted in here.
-    if (!prefs?.messagesEnabled) return "disabled";
+    if (!prefs?.messagesEnabled) {
+      const actionable = Notification.permission === "granted" && !current;
+      setDisabledActionable(healthKey, actionable);
+      return "disabled";
+    }
     await savePushSubscription(session, subscription, prefs);
     assertMessageContext(context);
   }
+  disabledActionableByHealthKey.delete(healthKey);
   lastHealthCheckAt.set(healthKey, Date.now());
   if (lastHealthCheckAt.size > 256) lastHealthCheckAt.delete(lastHealthCheckAt.keys().next().value!);
   return force ? "resubscribed" : "ok";

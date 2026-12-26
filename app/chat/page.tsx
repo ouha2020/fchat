@@ -9,7 +9,7 @@ import ChatLoading from "./loading";
 import { ChatBubbleOvalLeftIcon } from "@heroicons/react/24/solid";
 import {
   ArrowDownIcon, ArrowPathIcon,
-  Bars2Icon, CalendarDaysIcon, CheckCircleIcon, Cog6ToothIcon, UserCircleIcon, UsersIcon,
+  Bars2Icon, BellSlashIcon, CalendarDaysIcon, CheckCircleIcon, Cog6ToothIcon, UserCircleIcon, UsersIcon,
   LockClosedIcon, MagnifyingGlassIcon, PhotoIcon, XMarkIcon,
 } from "@heroicons/react/24/outline";
 import dynamic from "next/dynamic";
@@ -877,6 +877,9 @@ function ChatContent() {
   // The OS handles notification sounds. A hidden tab only updates its badge and requests vibration.
   const [unreadCount, setUnreadCount] = useState(0);
   const pushEnabledRef = useRef(false);
+  const [canEnablePush, setCanEnablePush] = useState(false);
+  const [enablingPush, setEnablingPush] = useState(false);
+  const enablingPushRef = useRef(false);
   const notifiedIdsRef = useRef<Set<string>>(new Set());
   const resetTimeline = useCallback(() => {
     if (deliveredReportTimerRef.current) window.clearTimeout(deliveredReportTimerRef.current);
@@ -993,9 +996,49 @@ function ChatContent() {
   }, [session]);
   useEffect(() => {
     pushEnabledRef.current = false;
+    setCanEnablePush(false);
     if (!session) return;
-    return watchMessagePush(session, enabled => { pushEnabledRef.current = enabled; });
+    return watchMessagePush(session, ({ enabled, canEnable }) => {
+      pushEnabledRef.current = enabled;
+      setCanEnablePush(canEnable);
+    });
   }, [session]);
+
+  const handleEnablePushFromChat = useCallback(async (fromStandaloneBell: boolean) => {
+    if (!session || enablingPushRef.current) return;
+    const context = captureMessageCacheContext(session);
+    enablingPushRef.current = true;
+    setEnablingPush(true);
+    try {
+      const { getPushPreferences, pushNotificationErrorMessage, subscribeToPush } =
+        await import("@/lib/pushNotificationService");
+      if (!isMessageContextCurrent(context)) return;
+      try {
+        await subscribeToPush(session, getPushPreferences(session));
+        if (!isMessageContextCurrent(context)) return;
+        pushEnabledRef.current = true;
+        setCanEnablePush(false);
+        toast.success(t("settingsPushEnabledAlert"));
+        if (fromStandaloneBell) {
+          requestAnimationFrame(() => familyButtonRef.current?.focus({ preventScroll: true }));
+        }
+      } catch (err) {
+        if (!isMessageContextCurrent(context)) return;
+        if (typeof Notification !== "undefined" && Notification.permission === "denied") {
+          setCanEnablePush(false);
+          if (fromStandaloneBell) {
+            requestAnimationFrame(() => familyButtonRef.current?.focus({ preventScroll: true }));
+          }
+        }
+        toast.error(pushNotificationErrorMessage(err, t));
+      }
+    } catch {
+      if (isMessageContextCurrent(context)) toast.error(t("settingsPushEnableFailed"));
+    } finally {
+      enablingPushRef.current = false;
+      setEnablingPush(false);
+    }
+  }, [session, t, toast]);
 
   const markScheduleAttention = useCallback((activeSession?: LocalSession | null) => {
     const targetSession = activeSession ?? sessionRef.current;
@@ -3703,14 +3746,36 @@ function ChatContent() {
               <span className="max-w-full truncate text-xs font-semibold">{t("inputWhisper")}</span>
             </div>
           )}
-          {!finding && visibleImportantNotifications.length > 0 && (
-            <ImportantNoticeBar
-              session={session}
-              notifications={visibleImportantNotifications}
-              members={memberMap}
-              onSelect={handleSelectImportant}
-              onRemove={(notification) => handleRemoveImportant(notification.id)}
-            />
+          {!finding && (
+            visibleImportantNotifications.length > 0 ? (
+              <ImportantNoticeBar
+                session={session}
+                notifications={visibleImportantNotifications}
+                members={memberMap}
+                onSelect={handleSelectImportant}
+                onRemove={(notification) => handleRemoveImportant(notification.id)}
+                canEnablePush={canEnablePush}
+                enablingPush={enablingPush}
+                onEnablePush={() => { void handleEnablePushFromChat(false); }}
+              />
+            ) : canEnablePush ? (
+              <button
+                type="button"
+                className="chat-push-trigger native-press"
+                aria-label={t("settingsPushEnable")}
+                title={t("settingsPushEnable")}
+                disabled={enablingPush}
+                aria-busy={enablingPush || undefined}
+                onClick={() => { void handleEnablePushFromChat(true); }}
+              >
+                {enablingPush ? (
+                  <ArrowPathIcon className="h-5 w-5 motion-safe:animate-spin" aria-hidden />
+                ) : (
+                  <BellSlashIcon className="h-5 w-5" aria-hidden />
+                )}
+                <span className="max-w-full truncate px-0.5">{t("importantShort")}</span>
+              </button>
+            ) : null
           )}
         </header>
 

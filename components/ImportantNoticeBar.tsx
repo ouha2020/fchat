@@ -26,6 +26,9 @@ interface Props {
   members: Map<string, FamilyMember>;
   onSelect: (notification: ImportantNotification) => void;
   onRemove: (notification: ImportantNotification) => void;
+  canEnablePush?: boolean;
+  enablingPush?: boolean;
+  onEnablePush?: () => void;
 }
 
 export default function ImportantNoticeBar({
@@ -34,13 +37,28 @@ export default function ImportantNoticeBar({
   members,
   onSelect,
   onRemove,
+  canEnablePush = false,
+  enablingPush = false,
+  onEnablePush,
 }: Props) {
   const { language, t } = useLanguage();
   const [expanded, setExpanded] = useState(false);
   const panelId = useId();
   const panel = useRef<HTMLDialogElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [seen, setSeen] = useState<Set<string>>(() => new Set());
+  const wasOfferingPushRef = useRef(false);
+
+  useEffect(() => {
+    const offeringPush = expanded && canEnablePush && Boolean(onEnablePush);
+    if (wasOfferingPushRef.current && !offeringPush && expanded && panel.current?.open) {
+      if (!panel.current.contains(document.activeElement)) {
+        closeButtonRef.current?.focus({ preventScroll: true });
+      }
+    }
+    wasOfferingPushRef.current = offeringPush;
+  }, [canEnablePush, expanded, onEnablePush]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -109,6 +127,7 @@ export default function ImportantNoticeBar({
             {label}
           </h2>
           <button
+            ref={closeButtonRef}
             type="button"
             aria-label={t("importantCollapse") + " " + t("importantTitle")}
             className="tool-icon-button native-press !bg-transparent"
@@ -117,6 +136,25 @@ export default function ImportantNoticeBar({
             <XMarkIcon className="tool-icon" aria-hidden />
           </button>
         </div>
+        {canEnablePush && onEnablePush && (
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-stone-100 bg-brand-50/60 px-4 py-2">
+            <span className="flex min-w-0 flex-1 items-center gap-2 text-sm text-slate-700">
+              <BellSlashIcon className="h-5 w-5 shrink-0 text-slate-600" aria-hidden />
+              <span className="min-w-0 break-words">
+                {t("settingsPushNewMessages")} · {t("settingsPushOff")}
+              </span>
+            </span>
+            <button
+              type="button"
+              className="btn-primary min-h-11 shrink-0 px-3 text-sm"
+              disabled={enablingPush}
+              aria-busy={enablingPush || undefined}
+              onClick={onEnablePush}
+            >
+              {enablingPush ? t("commonLoading") : t("settingsPushEnable")}
+            </button>
+          </div>
+        )}
         {expanded && (
           <ul ref={list} className="native-scroll min-h-0 divide-y divide-stone-100 overflow-y-auto px-2" role="list">
             {notifications.map((notification, index) => {

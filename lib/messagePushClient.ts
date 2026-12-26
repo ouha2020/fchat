@@ -4,9 +4,48 @@ import type { LocalSession } from "./authLocal";
 import { captureMessageCacheContext, isMessageContextCurrent, watchMessageContext,
   type MessageCacheContext } from "./messageCacheLifecycle";
 
-// Chat uses subscription status for the unread badge and vibration.
-// Only load the subscription code on a device with permission.
-export function watchMessagePush(session: LocalSession, publish: (enabled: boolean) => void) {
+const PREF_PREFIX = "family-chat:push-preferences:";
+const PUSH_STATE_CHANGED_EVENT = "family-chat:push-state-changed";
+
+export interface ChatPushState {
+  enabled: boolean;
+  canEnable: boolean;
+}
+
+function isManuallyStopped(session: LocalSession): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const raw = window.localStorage.getItem(`${PREF_PREFIX}${session.family_id}:${session.member_id}`);
+    if (!raw) return false;
+    const stored = JSON.parse(raw) as { messagesEnabled?: unknown };
+    return stored?.messagesEnabled === false;
+  } catch {
+    return false;
+  }
+}
+
+function isBrowserPushCapable(): boolean {
+  if (
+    typeof window === "undefined" ||
+    !process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window) ||
+    typeof Notification === "undefined"
+  ) {
+    return false;
+  }
+  const ua = navigator.userAgent.toLowerCase();
+  const isIos = /iphone|ipad|ipod/.test(ua) || (/macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  if (!isIos) return true;
+  return Boolean(
+    window.matchMedia?.("(display-mode: standalone)").matches ||
+    (navigator as { standalone?: boolean }).standalone === true,
+  );
+}
+
+// Chat uses subscription status for the unread badge, vibration, and the header
+// enable prompt. Only load the subscription code once permission is granted.
+export function watchMessagePush(session: LocalSession, publish: (state: ChatPushState) => void) {
   const context = captureMessageCacheContext(session);
   let retired = false;
   let revision = 0;
@@ -15,17 +54,21 @@ export function watchMessagePush(session: LocalSession, publish: (enabled: boole
     const current = ++revision;
     const wanted = () => !retired && current === revision && isMessageContextCurrent(context);
     if (!wanted()) return;
-    if (typeof Notification === "undefined" || Notification.permission !== "granted") {
-      publish(false);
+    if (!isBrowserPushCapable() || Notification.permission === "denied" || isManuallyStopped(session)) {
+      publish({ enabled: false, canEnable: false });
+      return;
+    }
+    if (Notification.permission === "default") {
+      publish({ enabled: false, canEnable: true });
       return;
     }
     try {
-      const { checkPushSubscriptionHealth } = await import("./pushNotificationService");
+      const { resolveChatPushState } = await import("./pushNotificationService");
       if (!wanted()) return;
-      const status = await checkPushSubscriptionHealth(session);
-      if (wanted()) publish(status === "ok" || status === "resubscribed");
+      const state = await resolveChatPushState(session);
+      if (wanted()) publish(state);
     } catch {
-      if (wanted()) publish(false);
+      if (wanted()) publish({ enabled: false, canEnable: false });
     }
   };
   const resume = () => {
@@ -41,14 +84,16 @@ export function watchMessagePush(session: LocalSession, publish: (enabled: boole
     window.removeEventListener("focus", resume);
     window.removeEventListener("online", resume);
     window.removeEventListener("pageshow", onShow);
+    window.removeEventListener(PUSH_STATE_CHANGED_EVENT, resume);
     document.removeEventListener("visibilitychange", resume);
-    publish(false);
+    publish({ enabled: false, canEnable: false });
     unwatch();
   };
   const unwatch = watchMessageContext(context, stop);
   window.addEventListener("focus", resume);
   window.addEventListener("online", resume);
   window.addEventListener("pageshow", onShow);
+  window.addEventListener(PUSH_STATE_CHANGED_EVENT, resume);
   document.addEventListener("visibilitychange", resume);
   void refresh();
   return stop;

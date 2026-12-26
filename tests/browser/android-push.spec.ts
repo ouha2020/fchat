@@ -191,3 +191,136 @@ test("Android settings distinguish a blocked permission from a stopped subscript
   await expect(localTest).toBeEnabled();
   expect(lookups - before).toBe(1);
 });
+
+for (const [width, language, label] of [
+  [360, "ja", "通知を有効にする"],
+  [390, "zh", "开启通知"],
+  [430, "en", "Enable notifications"],
+] as const) {
+  test(`chat bell enables notifications without crowding Xiaoya at ${width}px (${language})`, async ({ page, app }) => {
+    await page.setViewportSize({ width, height: 740 });
+    app.makeMessages(2);
+    const fresh = "https://push.example.test/chat-bell-" + width;
+    await page.addInitScript(({ fresh, language }) => {
+      localStorage.setItem("family-chat:language", language);
+      let permission: NotificationPermission = "default";
+      let subscription: { endpoint: string; expirationTime: null; toJSON: () => { endpoint: string; keys: { p256dh: string; auth: string } } } | null = null;
+      const makeSub = (endpoint: string) => ({
+        endpoint,
+        expirationTime: null,
+        toJSON: () => ({ endpoint, keys: { p256dh: "B".repeat(64), auth: "A".repeat(22) } }),
+      });
+      Object.defineProperty(window, "Notification", {
+        configurable: true,
+        value: {
+          get permission() { return permission; },
+          requestPermission: async () => { permission = "granted"; return permission; },
+        },
+      });
+      const pushManager = {
+        getSubscription: async () => subscription,
+        subscribe: async () => { subscription = makeSub(fresh); return subscription; },
+      };
+      const reg = { active: {}, installing: null, waiting: null, pushManager };
+      Object.defineProperty(navigator, "serviceWorker", {
+        configurable: true,
+        value: Object.assign(new EventTarget(), {
+          getRegistration: async () => reg,
+          register: async () => reg,
+          ready: Promise.resolve(reg),
+        }),
+      });
+    }, { fresh, language });
+
+    const saves: string[] = [];
+    await page.route("**/api/push/subscribe", async route => {
+      saves.push(route.request().postDataJSON().subscription.endpoint);
+      await route.fulfill({ json: { ok: true } });
+    });
+    await page.route("**/api/push/diagnostics", async route => {
+      const subscriptions = saves.includes(fresh)
+        ? [{ ...summarizePushEndpoint(fresh), enabled: true, messages_enabled: true, disabled_at: null, disabled_reason: null }]
+        : [];
+      await route.fulfill({ json: { ok: true, subscriptions, presence: null } });
+    });
+
+    await page.goto("/chat");
+    const bell = page.getByRole("button", { name: label, exact: true });
+    await expect(bell).toBeVisible();
+    expect(await page.evaluate(() => {
+      const bell = document.querySelector(".chat-push-trigger")!.getBoundingClientRect();
+      const mascot = document.querySelector("header [data-hello]")!.getBoundingClientRect();
+      return bell.width >= 44 && bell.height >= 44 &&
+        bell.left >= mascot.right &&
+        Math.abs(mascot.left + mascot.width / 2 - innerWidth / 2) < 2 &&
+        document.documentElement.scrollWidth <= innerWidth;
+    })).toBe(true);
+
+    await bell.click();
+    await expect.poll(() => saves).toEqual([fresh]);
+    await expect(bell).toHaveCount(0);
+    await expect(page.locator(".chat-family-trigger")).toBeFocused();
+  });
+}
+
+test("chat important notice dialog offers inline notification enable and keeps focus inside", async ({ page, app }) => {
+  app.makeMessages(2);
+  app.notices = [{ id: "50000000-0000-4000-8000-000000000001", messageId: app.messages[0].id }];
+  const fresh = "https://push.example.test/notice-dialog-sub";
+  await page.addInitScript(fresh => {
+    let permission: NotificationPermission = "default";
+    let subscription: { endpoint: string; expirationTime: null; toJSON: () => { endpoint: string; keys: { p256dh: string; auth: string } } } | null = null;
+    const makeSub = (endpoint: string) => ({
+      endpoint,
+      expirationTime: null,
+      toJSON: () => ({ endpoint, keys: { p256dh: "B".repeat(64), auth: "A".repeat(22) } }),
+    });
+    Object.defineProperty(window, "Notification", {
+      configurable: true,
+      value: {
+        get permission() { return permission; },
+        requestPermission: async () => { permission = "granted"; return permission; },
+      },
+    });
+    const pushManager = {
+      getSubscription: async () => subscription,
+      subscribe: async () => { subscription = makeSub(fresh); return subscription; },
+    };
+    const reg = { active: {}, installing: null, waiting: null, pushManager };
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: Object.assign(new EventTarget(), {
+        getRegistration: async () => reg,
+        register: async () => reg,
+        ready: Promise.resolve(reg),
+      }),
+    });
+  }, fresh);
+
+  const saves: string[] = [];
+  await page.route("**/api/push/subscribe", async route => {
+    saves.push(route.request().postDataJSON().subscription.endpoint);
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.route("**/api/push/diagnostics", async route => {
+    const subscriptions = saves.includes(fresh)
+      ? [{ ...summarizePushEndpoint(fresh), enabled: true, messages_enabled: true, disabled_at: null, disabled_reason: null }]
+      : [];
+    await route.fulfill({ json: { ok: true, subscriptions, presence: null } });
+  });
+
+  await page.goto("/chat");
+  const bell = page.locator(".chat-notice-trigger");
+  await expect(bell).toContainText("1");
+  await bell.click();
+  const panel = page.getByRole("dialog");
+  const enable = panel.getByRole("button", { name: "开启通知", exact: true });
+  await expect(enable).toBeVisible();
+  await expect(panel.getByRole("listitem")).toHaveCount(1);
+  await enable.click();
+  await expect.poll(() => saves).toEqual([fresh]);
+  await expect(enable).toHaveCount(0);
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole("listitem")).toHaveCount(1);
+  expect(await panel.evaluate(el => el.contains(document.activeElement))).toBe(true);
+});

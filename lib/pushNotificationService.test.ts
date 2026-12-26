@@ -4,7 +4,7 @@ import type { LocalSession } from "@/lib/authLocal";
 import { summarizePushEndpoint } from "@/lib/pushEndpointServer";
 import {
   checkPushSubscriptionHealth, currentPushEndpoint, DEFAULT_PUSH_PREFERENCES,
-  fetchPushDiagnostics, isPushReady, requestMessagePush, savePushPreferences, subscribeToPush, unsubscribePush,
+  fetchPushDiagnostics, isPushReady, requestMessagePush, resolveChatPushState, savePushPreferences, subscribeToPush, unsubscribePush,
 } from "@/lib/pushNotificationService";
 import { installLocalSession } from "@/tests/helpers/localSession";
 
@@ -289,5 +289,81 @@ describe("push subscription health", () => {
     }) } });
     await expect(unsubscribePush(session)).rejects.toThrow("push_unsubscribe_failed");
     expect(unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it("waits for an installing Service Worker to become active before subscribing", async () => {
+    const fresh = { endpoint: "https://push.example.test/fresh", expirationTime: null, toJSON: () => ({ endpoint: "https://push.example.test/fresh" }) };
+    const installingManager = { getSubscription: vi.fn().mockResolvedValue(null), subscribe: vi.fn() };
+    const activeManager = { getSubscription: vi.fn().mockResolvedValue(null), subscribe: vi.fn().mockResolvedValue(fresh) };
+    let markReady!: (reg: { active: object; pushManager: typeof activeManager }) => void;
+    const ready = new Promise<{ active: object; pushManager: typeof activeManager }>((resolve) => {
+      markReady = resolve;
+    });
+    vi.stubEnv("NEXT_PUBLIC_VAPID_PUBLIC_KEY", "AQID");
+    vi.stubGlobal("Notification", { permission: "granted", requestPermission: async () => "granted" });
+    Object.assign(window, { matchMedia: () => ({ matches: false }), PushManager: class {}, atob });
+    vi.stubGlobal("navigator", {
+      userAgent: "Mozilla/5.0 (Linux; Android 15)",
+      serviceWorker: {
+        getRegistration: async () => ({ installing: {}, active: null, waiting: null, pushManager: installingManager }),
+        ready,
+      },
+    });
+    const fetcher = vi.fn().mockResolvedValue(Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetcher);
+
+    const pending = subscribeToPush(session, DEFAULT_PUSH_PREFERENCES);
+    await Promise.resolve();
+    expect(installingManager.subscribe).not.toHaveBeenCalled();
+    markReady({ active: {}, pushManager: activeManager });
+    await pending;
+    expect(activeManager.subscribe).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledWith("/api/push/subscribe", expect.objectContaining({ method: "POST" }));
+  });
+
+  it("resolves chat push state across default, denied, stopped, gone, reassigned, unsaved, and active states", async () => {
+    const { fetcher, disabled, pushManager } = androidPush();
+    // default permission: actionable without any network request
+    vi.stubGlobal("Notification", { permission: "default", requestPermission: async () => "default" });
+    await expect(resolveChatPushState(session)).resolves.toEqual({ enabled: false, canEnable: true });
+    expect(fetcher).not.toHaveBeenCalled();
+
+    // denied permission: hidden without network request
+    vi.stubGlobal("Notification", { permission: "denied", requestPermission: async () => "denied" });
+    await expect(resolveChatPushState(session)).resolves.toEqual({ enabled: false, canEnable: false });
+    expect(fetcher).not.toHaveBeenCalled();
+
+    // granted + gone subscription: actionable
+    vi.stubGlobal("Notification", { permission: "granted", requestPermission: async () => "granted" });
+    await expect(resolveChatPushState(session)).resolves.toEqual({ enabled: false, canEnable: true });
+
+    // granted + endpoint_reassigned subscription: actionable
+    fetcher.mockResolvedValueOnce(Response.json({
+      ok: true,
+      subscriptions: [{ ...disabled, disabled_reason: "endpoint_reassigned" }],
+    }));
+    await expect(resolveChatPushState(session)).resolves.toEqual({ enabled: false, canEnable: true });
+
+    // granted + unsaved endpoint without opt-in prefs: actionable
+    fetcher.mockResolvedValueOnce(Response.json({ ok: true, subscriptions: [] }));
+    await expect(resolveChatPushState(session)).resolves.toEqual({ enabled: false, canEnable: true });
+
+    // granted + active subscription: enabled and hidden
+    savePushPreferences(session, DEFAULT_PUSH_PREFERENCES);
+    fetcher.mockResolvedValueOnce(Response.json({
+      ok: true,
+      subscriptions: [{ ...disabled, enabled: true, disabled_at: null, disabled_reason: null }],
+    }));
+    await expect(resolveChatPushState(session)).resolves.toEqual({ enabled: true, canEnable: false });
+
+    // granted + no local subscription: actionable
+    pushManager.getSubscription.mockResolvedValueOnce(null);
+    await expect(resolveChatPushState(session)).resolves.toEqual({ enabled: false, canEnable: true });
+
+    // after manual unsubscribe: hidden
+    await unsubscribePush(session);
+    const beforeCalls = fetcher.mock.calls.length;
+    await expect(resolveChatPushState(session)).resolves.toEqual({ enabled: false, canEnable: false });
+    expect(fetcher.mock.calls.length).toBe(beforeCalls);
   });
 });

@@ -99,6 +99,19 @@ export async function POST(request: Request) {
     );
     if (error) throw error;
 
+    const { error: retireError } = await sb
+      .from("push_subscriptions")
+      .update({
+        enabled: false,
+        disabled_at: now,
+        disabled_reason: "endpoint_reassigned",
+        updated_at: now,
+      })
+      .eq("endpoint", endpoint)
+      .neq("member_id", member.member_id)
+      .eq("enabled", true);
+    if (retireError) throw retireError;
+
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (error instanceof ApiRequestError) {

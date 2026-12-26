@@ -1,5 +1,12 @@
 # UI Iteration Latest
 
+## 2026-12-26 · R38b 聊天页铃铛一键开启通知与 Android 推送自愈
+
+- **audit / select**　排查 Android 收不到系统通知但聊天框正常收消息的问题。主要原因包括系统推送需用户手势授权且原入口藏在 `/settings`、`ensureServiceWorker()` 未等待处于 `installing`/`waiting` 的注册完成，以及同浏览器切换成员时共享 `endpoint` 未将旧成员行停用。结合 R38a 已腾出聊天页头右侧空间，按三态复用铃铛入口。
+- **implement**　`lib/pushNotificationService.ts` 新增 `PUSH_STATE_CHANGED_EVENT` 与 `resolveChatPushState`，修复 `ensureServiceWorker()` 在未激活时等待 `navigator.serviceWorker.ready`，记录可恢复的 `gone`/`endpoint_reassigned` 状态，并在订阅/退订时清理成员健康缓存与广播状态变更。`lib/messagePushClient.ts` 增加 `ChatPushState` 与轻量本地能力/关闭偏好门控并监听状态变更事件。`components/ServiceWorkerRegister.tsx` 在订阅轮换核验后广播变更。`app/api/push/subscribe/route.ts` 在 upsert 当前成员订阅后，将同 `endpoint` 其他成员的启用行标记为 `enabled: false` 与 `disabled_reason: "endpoint_reassigned"`。`app/chat/page.tsx` 与 `app/globals.css` 新增独立样式类 `.chat-push-trigger`（与 `.chat-notice-trigger` 共享尺寸和布局，保持深灰与琥珀色语义分离）：无重要通知且待开启/可恢复时显示一键开启铃铛，开启后隐藏并将焦点移回左上角家庭菜单。`components/ImportantNoticeBar.tsx` 在有重要通知且可开启时于弹窗标题下提供快捷「开启通知」行，完成后保持焦点在弹窗内。同步更新 `DESIGN_SYSTEM.md`、`TASKS_UI.md` 与测试。
+- **validate / review**　`npm run lint` 零警告、`npm run typecheck`、`npm run test`（51 个文件、464 项，含新增 `tests/pushSubscribeRoute.test.ts` 与 `lib/pushNotificationService.test.ts` 两项用例）及 `npm run build` 全部通过。串行运行 6 组 Playwright 浏览器回归（`android-push` 11、`chat-receipts` 3、`chat-refresh` 16、`important-notices` 14、`mobile-acceptance` 9、`xiaoya` 28），共 81/81 通过，覆盖 360/390/430px 三宽、日中英三语、页头防重叠、横屏及弹窗焦点保持。首次浏览器回归中 6 项失败源于复用 `.chat-notice-trigger` 与固定页头按钮数量假设；拆出 `.chat-push-trigger` 并更新 `xiaoya.spec.ts` 页头不变量后全部通过。未改数据库、migration、`supabase/schema.sql`、RPC 签名/权限、Push payload 或 Service Worker 通知行为。
+- **风险与回滚**　本次验证使用本地合成环境与模拟 Push API，尚未在真实 Android/iOS PWA 上核验 FCM/GMS 可用性、系统通知权限弹窗、换号后旧成员停发及锁屏到达效果。`endpoint_reassigned` 逻辑依赖 `app/api/push/subscribe/route.ts` 的服务端写入；回滚时成组还原上述前端、接口、样式、测试及文档变更，并移除新增的 `tests/pushSubscribeRoute.test.ts`。
+
 ## 2026-12-26 · R38a 聊天搜索移入家庭菜单
 
 - **audit / select**　按用户要求，将聊天页右上角的搜索入口移入左上角家庭菜单。保留原有搜索范围、私聊收件人、草稿、历史补载、重要通知与小芽的位置。

@@ -362,26 +362,30 @@ body {
 
 .chat-family-trigger,
 .chat-notice-trigger,
+.chat-push-trigger,
 .chat-compose-pill {
   @apply rounded-full bg-white text-ink ring-1 ring-stone-200/70;
 }
 
 .chat-family-trigger,
 .chat-notice-trigger,
+.chat-push-trigger,
 .chat-compose-tool,
 .chat-dock > :is(a, button) {
   @apply inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 disabled:opacity-50;
 }
 
 .chat-family-trigger,
-.chat-notice-trigger {
+.chat-notice-trigger,
+.chat-push-trigger {
   @apply mt-1;
   width: clamp(44px, 2.75rem, 14cqw);
   height: clamp(44px, 2.75rem, 14cqw);
 }
 
-.chat-notice-trigger {
-  @apply relative justify-self-end text-amber-800;
+.chat-notice-trigger,
+.chat-push-trigger {
+  @apply relative justify-self-end;
   width: clamp(44px, 14cqw, 3.5rem);
   flex-direction: column;
   gap: 1px;
@@ -389,6 +393,9 @@ body {
   line-height: 1.2;
   font-weight: 500;
 }
+
+.chat-notice-trigger { @apply text-amber-800; }
+.chat-push-trigger { @apply text-slate-700; }
 
 .chat-notice-count {
   @apply absolute -right-0.5 -top-1 inline-flex min-w-[18px] items-center justify-center rounded-full bg-amber-700 px-1 text-[11px] font-semibold leading-[18px] tabular-nums text-white ring-2 ring-white;
@@ -490,7 +497,7 @@ body {
 
 @container chat (max-height: 560px) {
   .chat-topbar { padding-top: max(env(safe-area-inset-top), 2px); }
-  .chat-family-trigger, .chat-notice-trigger { margin-top: 0; }
+  .chat-family-trigger, .chat-notice-trigger, .chat-push-trigger { margin-top: 0; }
   .chat-notice-count { top: 0; }
   .chat-dock { padding-top: 2px; }
   .chat-compose-pill { margin-top: 2px; }

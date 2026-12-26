@@ -854,12 +854,12 @@ for (const [width, language] of [[360, "ja"], [390, "en"], [430, "zh"]] as const
         const header = document.querySelector("header")!.getBoundingClientRect();
         const controls = document.querySelectorAll("header button, .native-input-bar button, textarea, .chat-dock > *");
         const family = document.querySelector(".chat-family-trigger")!.getBoundingClientRect();
-        const push = document.querySelector(".chat-push-trigger")?.getBoundingClientRect() ?? null;
+        const push = document.querySelector(".chat-push-trigger")!.getBoundingClientRect();
         const dock = document.querySelector(".chat-dock")!.getBoundingClientRect();
         const pill = document.querySelector(".chat-compose-pill")!.getBoundingClientRect();
         return Math.abs(stage.x + stage.width / 2 - innerWidth / 2) < 2 &&
-          family.right <= stage.left && (!push || stage.right <= push.left) &&
-          document.querySelectorAll("header button").length === (push ? 3 : 2) &&
+          family.right <= stage.left && stage.right <= push.left &&
+          document.querySelectorAll("header button").length === 3 &&
           pill.bottom <= dock.top && log.bottom <= pill.top &&
           document.documentElement.scrollWidth <= innerWidth && Math.abs(log.top - header.top) < 1 &&
           log.top + parseFloat(getComputedStyle(scroller).scrollPaddingTop) >= stage.bottom &&

@@ -10,6 +10,7 @@ const PUSH_STATE_CHANGED_EVENT = "family-chat:push-state-changed";
 export interface ChatPushState {
   enabled: boolean;
   canEnable: boolean;
+  failed?: boolean;
 }
 
 function isManuallyStopped(session: LocalSession): boolean {
@@ -44,7 +45,7 @@ function isBrowserPushCapable(): boolean {
 }
 
 // Chat uses subscription status for the unread badge, vibration, and the header
-// enable prompt. Only load the subscription code once permission is granted.
+// bell. A passive check never needs to request notification permission.
 export function watchMessagePush(session: LocalSession, publish: (state: ChatPushState) => void) {
   const context = captureMessageCacheContext(session);
   let retired = false;
@@ -54,11 +55,12 @@ export function watchMessagePush(session: LocalSession, publish: (state: ChatPus
     const current = ++revision;
     const wanted = () => !retired && current === revision && isMessageContextCurrent(context);
     if (!wanted()) return;
-    if (!isBrowserPushCapable() || Notification.permission === "denied" || isManuallyStopped(session)) {
+    if (!isBrowserPushCapable() || Notification.permission === "denied") {
       publish({ enabled: false, canEnable: false });
       return;
     }
-    if (Notification.permission === "default") {
+    // A deliberate stop allows manual re-enabling, never a background subscription.
+    if (Notification.permission === "default" || isManuallyStopped(session)) {
       publish({ enabled: false, canEnable: true });
       return;
     }
@@ -68,7 +70,7 @@ export function watchMessagePush(session: LocalSession, publish: (state: ChatPus
       const state = await resolveChatPushState(session);
       if (wanted()) publish(state);
     } catch {
-      if (wanted()) publish({ enabled: false, canEnable: false });
+      if (wanted()) publish({ enabled: false, canEnable: false, failed: true });
     }
   };
   const resume = () => {

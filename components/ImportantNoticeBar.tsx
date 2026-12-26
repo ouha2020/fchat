@@ -1,14 +1,16 @@
 "use client";
 
-import { BellAlertIcon, BellSlashIcon, XMarkIcon } from "@heroicons/react/24/outline";
+import { BellAlertIcon, BellIcon, BellSlashIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import Image from "next/image";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useLanguage } from "@/components/LanguageProvider";
 import type { LocalSession } from "@/lib/authLocal";
 import { formatTime } from "@/lib/format";
 import type { TranslationKey } from "@/lib/i18n";
 import { getImportantNotificationReadState } from "@/lib/importantNotificationService";
+import type { ChatPushState } from "@/lib/messagePushClient";
+import { getPushSupportState, PUSH_STATE_CHANGED_EVENT } from "@/lib/pushNotificationService";
 import { useResolvedMedia } from "@/lib/mediaClient";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
 import { formatDuration } from "@/lib/formatDuration";
@@ -26,46 +28,35 @@ interface Props {
   members: Map<string, FamilyMember>;
   onSelect: (notification: ImportantNotification) => void;
   onRemove: (notification: ImportantNotification) => void;
-  canEnablePush?: boolean;
-  enablingPush?: boolean;
-  onEnablePush?: () => void;
+  onClose: () => void;
+  pushState: ChatPushState | null;
+  changingPush: boolean;
+  pushError: string | null;
+  onChangePush: (enabled: boolean) => void;
 }
 
 export default function ImportantNoticeBar({
-  session,
-  notifications,
-  members,
-  onSelect,
-  onRemove,
-  canEnablePush = false,
-  enablingPush = false,
-  onEnablePush,
+  session, notifications, members, onSelect, onRemove, onClose,
+  pushState, changingPush, pushError, onChangePush,
 }: Props) {
   const { language, t } = useLanguage();
-  const [expanded, setExpanded] = useState(false);
-  const panelId = useId();
   const panel = useRef<HTMLDialogElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [seen, setSeen] = useState<Set<string>>(() => new Set());
-  const wasOfferingPushRef = useRef(false);
+
+  useLayoutEffect(() => {
+    panel.current?.showModal();
+  }, []);
+
+  // A denied permission can remove the focused action while the dialog is open.
+  useEffect(() => {
+    if (panel.current?.open && !panel.current.contains(document.activeElement)) {
+      closeButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [pushState, changingPush]);
 
   useEffect(() => {
-    const offeringPush = expanded && canEnablePush && Boolean(onEnablePush);
-    if (wasOfferingPushRef.current && !offeringPush && expanded && panel.current?.open) {
-      if (!panel.current.contains(document.activeElement)) {
-        closeButtonRef.current?.focus({ preventScroll: true });
-      }
-    }
-    wasOfferingPushRef.current = offeringPush;
-  }, [canEnablePush, expanded, onEnablePush]);
-
-  useEffect(() => {
-    if (!expanded) return;
-    if (!notifications.length) {
-      panel.current?.close();
-      return;
-    }
     const root = list.current;
     if (!root || typeof IntersectionObserver === "undefined") return;
     // Fetch receipts and private media only once a row enters this open list.
@@ -82,130 +73,125 @@ export default function ImportantNoticeBar({
     }, { root });
     for (const row of root.children) observer.observe(row);
     return () => observer.disconnect();
-  }, [expanded, notifications]);
+  }, [notifications]);
 
   const count = notifications.length;
-  if (!count && !expanded) return null;
-  const label = t("importantTitle") + " " + t("importantCount", { count });
+  const title = count ? t("importantTitle") + " " + t("importantCount", { count }) : t("settingsPushTitle");
+  const support = getPushSupportState();
+  const hint = support.isIos && !support.isStandalone
+    ? [t("settingsPushIosGuide1"), t("settingsPushIosGuide2"), t("settingsPushIosGuide3"), t("settingsPushIosGuide4")].join(" → ")
+    : !support.supported ? t(support.reason === "missing_vapid_key" ? "settingsPushMissingConfig" : "settingsPushUnsupported")
+    : support.permission === "denied" ? t("settingsPushDenied") : null;
+  const enabled = pushState?.enabled === true;
+  const status = changingPush || !pushState ? t("commonLoading")
+    : pushState.failed ? t("settingsUnknownPush")
+    : t(enabled ? "settingsPushOn" : "settingsPushOff");
 
   return (
-    <>
-      <button
-        type="button"
-        className="chat-notice-trigger native-press"
-        aria-haspopup="dialog"
-        aria-expanded={expanded}
-        aria-controls={panelId}
-        aria-label={`${t("importantExpand")} ${label}`}
-        title={label}
-        onClick={() => {
-          panel.current?.showModal();
-          setExpanded(true);
-        }}
-      >
-        <BellAlertIcon className="h-5 w-5" aria-hidden />
-        <span>{t("importantShort")}</span>
-        <span className="chat-notice-count" aria-hidden>{count > 99 ? "99+" : count}</span>
-      </button>
-
-      <dialog
-        ref={panel}
-        id={panelId}
-        aria-labelledby={panelId + "-title"}
-        className="chat-notice-panel"
-        onClick={event => {
-          if (event.target === event.currentTarget) event.currentTarget.close();
-        }}
-        onClose={() => {
-          setSeen(new Set());
-          setExpanded(false);
-        }}
-      >
-        <div className="flex items-center gap-2 border-b border-stone-100 py-1 pl-4 pr-2">
-          <BellAlertIcon className="h-5 w-5 shrink-0 text-amber-700" aria-hidden />
-          <h2 id={panelId + "-title"} className="min-w-0 flex-1 text-base font-semibold text-ink [overflow-wrap:anywhere]">
-            {label}
-          </h2>
-          <button
-            ref={closeButtonRef}
-            type="button"
-            aria-label={t("importantCollapse") + " " + t("importantTitle")}
-            className="tool-icon-button native-press !bg-transparent"
-            onClick={() => panel.current?.close()}
-          >
-            <XMarkIcon className="tool-icon" aria-hidden />
-          </button>
-        </div>
-        {canEnablePush && onEnablePush && (
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-stone-100 bg-brand-50/60 px-4 py-2">
-            <span className="flex min-w-0 flex-1 items-center gap-2 text-sm text-slate-700">
-              <BellSlashIcon className="h-5 w-5 shrink-0 text-slate-600" aria-hidden />
-              <span className="min-w-0 break-words">
-                {t("settingsPushNewMessages")} · {t("settingsPushOff")}
-              </span>
-            </span>
-            <button
-              type="button"
-              className="btn-primary min-h-11 shrink-0 px-3 text-sm"
-              disabled={enablingPush}
-              aria-busy={enablingPush || undefined}
-              onClick={onEnablePush}
-            >
-              {enablingPush ? t("commonLoading") : t("settingsPushEnable")}
-            </button>
+    <dialog
+      ref={panel}
+      id="chat-notification-panel"
+      aria-labelledby="chat-notification-title"
+      className="chat-notice-panel"
+      onClick={event => {
+        if (event.target === event.currentTarget) event.currentTarget.close();
+      }}
+      onClose={onClose}
+    >
+      <div className="flex shrink-0 items-center gap-2 border-b border-stone-100 py-1 pl-4 pr-2">
+        {count ? <BellAlertIcon className="h-5 w-5 shrink-0 text-amber-700" aria-hidden />
+          : <BellIcon className="h-5 w-5 shrink-0 text-brand-800" aria-hidden />}
+        <h2 id="chat-notification-title" className="min-w-0 flex-1 text-base font-semibold text-ink [overflow-wrap:anywhere]">
+          {title}
+        </h2>
+        <button
+          ref={closeButtonRef}
+          type="button"
+          aria-label={t("importantCollapse") + " " + t(count ? "importantTitle" : "settingsPushTitle")}
+          className="tool-icon-button native-press !bg-transparent"
+          onClick={() => panel.current?.close()}
+        >
+          <XMarkIcon className="tool-icon" aria-hidden />
+        </button>
+      </div>
+      <div className="chat-notice-controls native-scroll shrink-0 overflow-y-auto border-b border-stone-100 bg-brand-50/60 px-4 py-2 text-sm [overflow-wrap:anywhere]">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-medium text-ink">{t(count ? "settingsPushTitle" : "settingsPushNewMessages")}</p>
+            {!hint && <p role="status" className="mt-0.5 text-slate-600">
+              {count > 0 && t("settingsPushNewMessages") + " · "}{status}
+            </p>}
           </div>
-        )}
-        {expanded && (
-          <ul ref={list} className="native-scroll min-h-0 divide-y divide-stone-100 overflow-y-auto px-2" role="list">
-            {notifications.map((notification, index) => {
-              const message = notification.message;
-              const sender = message?.sender_member_id ? members.get(message.sender_member_id) : null;
-              const name = sender?.nickname ?? t("importantSystemSender");
-              const preview = buildPreview(message, t);
-              const text = index === 0 && count > 1 ? t("importantLatest", { preview: preview.text }) : preview.text;
-              const active = typeof IntersectionObserver === "undefined" || seen.has(notification.id);
-              return (
-                <li key={notification.id} data-notice-id={notification.id} className="flex items-center gap-1 py-1">
-                  <button
-                    type="button"
-                    className="native-press flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl px-2 py-2 text-left hover:bg-stone-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600"
-                    title={name + " · " + text}
-                    onClick={() => {
-                      panel.current?.close();
-                      onSelect(notification);
-                    }}
-                  >
-                    <PreviewIcon session={session} message={message} text={preview.iconText} active={active} />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex min-w-0 flex-wrap items-baseline gap-x-1">
-                        <span className="min-w-0 max-w-full flex-[1_1_4em] truncate text-sm font-semibold text-ink" title={name} dir="auto">{name}</span>
-                        <time className="max-w-full text-xs tabular-nums text-slate-600 [overflow-wrap:anywhere]" dateTime={notification.created_at}>
-                          {formatTime(notification.created_at, language)}
-                        </time>
-                      </span>
-                      <span className="block truncate text-sm text-slate-700" title={text}>{text}</span>
-                      <ReadStateLine active={active} session={session} notificationId={notification.id} />
+          {!hint && pushState && (pushState.failed ? (
+            <button type="button" className="btn-secondary shrink-0" onClick={() => {
+              window.dispatchEvent(new Event(PUSH_STATE_CHANGED_EVENT));
+            }}>
+              {t("settingsPushRecheck")}
+            </button>
+          ) : (
+            <button type="button"
+              className={`${enabled ? "btn-secondary" : "btn-primary"} max-w-[56%] shrink-0 px-3 aria-disabled:opacity-60`}
+              aria-disabled={changingPush}
+              aria-busy={changingPush || undefined}
+              onClick={() => { if (!changingPush) onChangePush(!enabled); }}
+            >
+              {t(enabled ? "settingsPushDisable" : "settingsPushEnable")}
+            </button>
+          ))}
+        </div>
+        {hint && <p role="status" className="mt-1 text-slate-600">{hint}</p>}
+        {pushError && !hint && <p role="alert" className="mt-1 text-rose-800">{pushError}</p>}
+      </div>
+      {count > 0 && (
+        <ul ref={list} className="native-scroll min-h-0 divide-y divide-stone-100 overflow-y-auto px-2" role="list">
+          {notifications.map((notification, index) => {
+            const message = notification.message;
+            const sender = message?.sender_member_id ? members.get(message.sender_member_id) : null;
+            const name = sender?.nickname ?? t("importantSystemSender");
+            const preview = buildPreview(message, t);
+            const text = index === 0 && count > 1 ? t("importantLatest", { preview: preview.text }) : preview.text;
+            const active = typeof IntersectionObserver === "undefined" || seen.has(notification.id);
+            return (
+              <li key={notification.id} data-notice-id={notification.id} className="flex items-center gap-1 py-1">
+                <button
+                  type="button"
+                  className="native-press flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl px-2 py-2 text-left hover:bg-stone-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600"
+                  title={name + " · " + text}
+                  onClick={() => {
+                    panel.current?.close();
+                    onSelect(notification);
+                  }}
+                >
+                  <PreviewIcon session={session} message={message} text={preview.iconText} active={active} />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex min-w-0 flex-wrap items-baseline gap-x-1">
+                      <span className="min-w-0 max-w-full flex-[1_1_4em] truncate text-sm font-semibold text-ink" title={name} dir="auto">{name}</span>
+                      <time className="max-w-full text-xs tabular-nums text-slate-600 [overflow-wrap:anywhere]" dateTime={notification.created_at}>
+                        {formatTime(notification.created_at, language)}
+                      </time>
                     </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="tool-icon-button native-press !bg-transparent !text-slate-600 hover:!bg-rose-50 hover:!text-rose-700"
-                    aria-label={t("importantRemove") + " · " + name}
-                    title={t("importantRemove")}
-                    onClick={() => {
-                      panel.current?.close();
-                      onRemove(notification);
-                    }}
-                  >
-                    <BellSlashIcon className="h-5 w-5" aria-hidden />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </dialog>
-    </>
+                    <span className="block truncate text-sm text-slate-700" title={text}>{text}</span>
+                    <ReadStateLine active={active} session={session} notificationId={notification.id} />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="tool-icon-button native-press !bg-transparent !text-slate-600 hover:!bg-rose-50 hover:!text-rose-700"
+                  aria-label={t("importantRemove") + " · " + name}
+                  title={t("importantRemove")}
+                  onClick={() => {
+                    panel.current?.close();
+                    onRemove(notification);
+                  }}
+                >
+                  <BellSlashIcon className="h-5 w-5" aria-hidden />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </dialog>
   );
 }
 

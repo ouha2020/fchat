@@ -409,6 +409,11 @@ body {
 }
 
 .chat-notice-panel[open] { display: flex; flex-direction: column; }
+/* Leave room for the notice list when permission help wraps in landscape. */
+.chat-notice-controls {
+  max-height: clamp(76px, calc(var(--chat-viewport-height, 100dvh) * 0.28), 12rem);
+}
+
 .chat-notice-panel::backdrop { @apply bg-stone-950/20; }
 
 .chat-family-menu {

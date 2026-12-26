@@ -1,5 +1,12 @@
 # UI Iteration Latest
 
+## 2026-12-26 · R38c 聊天铃铛管理消息与日程通知
+
+- **audit / select**　按用户要求补齐 R38b 的通知入口。原铃铛在本机已开启或手动停止后可能消失，用户需要到家庭设置才能再次调整。消息和日程提醒共用本机订阅，重要通知的查看、定位和取消仍各自独立。
+- **implement**　`app/chat/page.tsx` 在常规聊天页头保留一枚铃铛，按需打开 `components/ImportantNoticeBar.tsx`。面板展示本机状态与重要通知，只有主动点击「开启通知」或「停止通知」才操作订阅。复用家庭设置的订阅服务和身份校验，停止时仅针对当前设备。程序通过 `lib/messagePushClient.ts` 区分手动停止、权限受限与暂时无法确认，允许手动重开或重新检查。`app/globals.css` 为横屏、权限说明及长列表保留滚动空间。同步更新 `tests/browser/android-push.spec.ts`、`tests/browser/xiaoya.spec.ts`、`DESIGN_SYSTEM.md` 和 `TASKS_UI.md`。
+- **validate / review**　隔离环境中 `npm run lint`、`npm run typecheck`、`npm run test`（51 个文件、464 项单测）、`npm run build` 和 `git diff --check` 通过。首轮三语跨页用例发现模拟设备在页面跳转时丢失订阅，改用测试专用的 `sessionStorage` 保留模拟设备状态。修正后 6 组 Playwright 回归 85/85 通过，含 Android 推送 15、聊天回执 3、聊天刷新 16、重要通知 14、移动端验收 9、小芽 28。另用合成数据检查中日英三语、360/390/430px 宽度和横屏的触控区域、文字换行及焦点恢复。
+- **风险与回滚**　浏览器回归使用模拟推送，未验证真机权限弹窗与锁屏送达。真机复核时在 Android 和 iOS 主屏应用分别从铃铛开启、停止和重开，确认消息及日程提醒随本机设置变化，另一台设备仍能接收。回滚时一并还原页头、面板、样式、状态监听与相关测试和文档。未改数据库、API、RPC、推送载荷或 Service Worker。
+
 ## 2026-12-26 · R38b 聊天页铃铛一键开启通知与 Android 推送自愈
 
 - **audit / select**　排查 Android 收不到系统通知但聊天框正常收消息的问题。主要原因包括系统推送需用户手势授权且原入口藏在 `/settings`、`ensureServiceWorker()` 未等待处于 `installing`/`waiting` 的注册完成，以及同浏览器切换成员时共享 `endpoint` 未将旧成员行停用。结合 R38a 已腾出聊天页头右侧空间，按三态复用铃铛入口。

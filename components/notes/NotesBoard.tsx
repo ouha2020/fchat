@@ -1,8 +1,8 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefreshNotes } from "@/lib/notes/useNoteBoard";
 import { useNoteOpen } from "@/lib/notes/useNoteOpen";
-import { useNoteTicks } from "@/lib/notes/useNoteTicks";
+import { useNoteTicks, type TickCompletion } from "@/lib/notes/useNoteTicks";
 import { useNoteItem } from "@/lib/notes/useNotePages";
 import NoteHistory from "./NoteHistory";
 import {
@@ -49,12 +49,16 @@ export default function NotesBoard({ session, members, board, refresh, offline }
   const [error, setError] = useState("");
   const [notice, say] = useState<{ text: string; undo?: NoteChange }>();
   const { notes } = board;
-  const detail = useNoteItem(session, board, offline ? null : selected);
+  const [receipt, acknowledge] = useState<{ id: string; nonce: string }>();
+  const detail = useNoteItem(session, board, offline ? null : selected,
+    receipt?.nonce === board.nonce ? receipt?.id : undefined);
   const current = detail.note;
   const unread = noteUnreadCount(board);
-  const { pending: pendingTicks, tick } = useNoteTicks(session, refresh, ({ total, notify, undo }) => {
+  const tickDone = useCallback(({ total, notify, undo }: TickCompletion) => {
     say({ text: (notify ? l.notified : label.completed) + " · " + total + "/" + total, undo });
-  }, conflict => setError(conflict ? l.changedItem : l.error));
+  }, [l.notified, label.completed]);
+  const conflict = useCallback(() => setError(l.changedItem), [l.changedItem]);
+  const { pending: pendingTicks, tick, retry, failed } = useNoteTicks(session, notes, refresh, tickDone, conflict);
   const allTemplates = useMemo(() => templates(language), [language]);
   const mine = notes.filter(n => n.kind === "template");
   const labels = new Set<string>([...categories,...(board.history_categories ?? []),...notes.map(n => n.category).filter(Boolean)]);
@@ -69,7 +73,12 @@ export default function NotesBoard({ session, members, board, refresh, offline }
   const historyCount = pendingOnly || completedOnly ? 0 : board.history_count ?? history.length;
   const readId = panel === "view" && detail.unread ? current?.id : undefined;
   useEffect(() => {
-    if (readId) void changeNote(session, { action:"read", data:{ id:readId } }).then(refresh).catch(() => undefined);
+    if (!readId) return;
+    let active = true;
+    void changeNote(session, { action:"read", data:{ id:readId } }).then(refresh).then(fresh => {
+      if (active && fresh?.nonce) acknowledge({ id: readId, nonce: fresh.nonce });
+    }).catch(() => undefined);
+    return () => { active = false; };
   }, [session, readId, refresh]);
 
   useEffect(() => {
@@ -91,18 +100,13 @@ export default function NotesBoard({ session, members, board, refresh, offline }
   }, [refresh, destination, editor, busy, offline, confirmOpen]);
 
   useEffect(() => {
-    if (editor?.id && !notes.some(n => n.id === editor.id && n.author_id === me)) {
-      edit(undefined);
-      setError(l.denied);
-    }
-  }, [editor, notes, me, l.denied]);
-  useEffect(() => {
     if (!notice) return;
     const id = setTimeout(() => say(undefined), 4800);
     return () => clearTimeout(id);
   }, [notice]);
 
   function open(next: Panel | null, target?: string) {
+    acknowledge(undefined);
     setError("");
     show(next);
     select(target ?? null);
@@ -140,7 +144,13 @@ export default function NotesBoard({ session, members, board, refresh, offline }
       open={() => open("view",n.id)} more={!detail && !pendingTicks.has(n.id) && n.author_id===me ? () => open("more",n.id) : undefined}
       tick={n.archived ? undefined : row => { say(undefined); setError(""); tick(n,row); }} />;
   }
-  const errorView = error && <p role="alert" className="nt-error">{error}</p>;
+  const errorView = <>
+    {error && <p role="alert" className="nt-error">{error}</p>}
+    {!!failed && <div role="alert" className="nt-error flex flex-wrap items-center justify-between gap-2">
+      {l.retryTicks.replace("{count}", String(failed))}
+      <button className="btn-secondary" onClick={retry}>{l.retry}</button>
+    </div>}
+  </>;
   function group(title: string, list: Note[]) {
     return !!list.length && <section className="nt-section">
       <h2 className="text-ink">{title} <small className="meta-chip">{list.length}</small></h2>
@@ -173,7 +183,7 @@ export default function NotesBoard({ session, members, board, refresh, offline }
   return <main className={empty ? "app-page nt-board" : "app-page nt-board !pb-0"}>
     {offline ? <section className="section-card text-center">
       <p role="alert">{l.error}</p>
-      <button className="btn-secondary mt-3" onClick={() => { void refresh(); }}>{l.retry}</button>
+      <button className="btn-secondary mt-3" onClick={() => { void refresh().then(fresh => { if (fresh) retry(); }); }}>{l.retry}</button>
     </section> : <>
     <PageHeader title={label.name} backLabel={t("commonBackToChat")} action={
       <div className="flex shrink-0 items-center gap-2">
@@ -297,7 +307,7 @@ export default function NotesBoard({ session, members, board, refresh, offline }
       </>}
     </NoteSheet>}
     </>}
-    {editor && <NoteEditor initial={editor} pendingOpen={!!destination} retrySync={offline ? () => { void refresh(); } : undefined} session={session} members={members} notes={notes} mixed={!!board.mixed_notes} close={() => edit(undefined)}
+    {editor && <NoteEditor initial={editor} pendingOpen={!!destination} retrySync={offline ? () => { void refresh(); } : undefined} session={session} members={members} board={board} close={() => edit(undefined)}
       save={async value => {
         await mutate({action:"save",data:value});
         edit(undefined);

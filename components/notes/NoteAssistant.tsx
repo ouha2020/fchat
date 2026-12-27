@@ -10,7 +10,7 @@ import { useNoteBoard } from "@/lib/notes/useNoteBoard";
 import { changeNote } from "@/lib/notes/service";
 import type { FamilyMember } from "@/types/member";
 import type { LocalSession } from "@/lib/authLocal";
-import type { Note } from "@/lib/notes/model";
+import type { NoteBoard } from "@/lib/notes/model";
 import NoteEditor from "./NoteEditor";
 import NoteSheet from "./NoteSheet";
 
@@ -20,24 +20,31 @@ export default function NoteAssistant({ command, members, session, close }: {
   const { language, t } = useLanguage();
   const l = noteCopy[language];
   const { board, failed, refresh } = useNoteBoard(session);
-  return board ? <Answer command={command} members={members} session={session} close={close} mixed={!!board.mixed_notes}
-    retrySync={failed ? () => { void refresh(); } : undefined} notes={board.notes} /> :
+  return board ? <Answer command={command} members={members} session={session} close={close} board={board}
+    refresh={refresh} retrySync={failed ? () => { void refresh(); } : undefined} /> :
     <NoteSheet title={l.assistant} close={close}>{failed ? l.error : t("commonLoading")}</NoteSheet>;
 }
 
-function Answer({command, members, session, close, notes, mixed, retrySync}: {
-  command: string; members: FamilyMember[]; session: LocalSession; close: () => void; notes: Note[]; mixed:boolean;
+function Answer({command, members, session, close, board, refresh, retrySync}: {
+  command: string; members: FamilyMember[]; session: LocalSession; close: () => void; board: NoteBoard;
+  refresh: () => Promise<NoteBoard | undefined>;
   retrySync?: () => void;
 }) {
   const { language } = useLanguage();
   const l = noteCopy[language], label = noteLabel[language];
   const toast = useToast();
+  const { notes } = board;
   const [initial] = useState(() => noteCommand(command,language,session.member_id,members,notes));
   const accessible = (id: string) => notes.some(n => n.id===id && !n.archived);
-  if (initial.kind==="preview" && (!initial.draft.id || accessible(initial.draft.id))) {
-    return <NoteEditor assistant initial={initial.draft} members={members} session={session} notes={notes} mixed={mixed} close={close} retrySync={retrySync}
+  if (initial.kind==="preview") {
+    return <NoteEditor assistant initial={initial.draft} members={members} session={session} board={board} close={close} retrySync={retrySync}
       save={async draft => {
-        await changeNote(session,{action:"save",data:draft});
+        try {
+          await changeNote(session,{action:"save",data:draft});
+        } catch (error) {
+          if ((error as Error)?.message?.startsWith("note_")) await refresh();
+          throw error;
+        }
         toast.success(label.name+" ✓");
         close();
       }} />;

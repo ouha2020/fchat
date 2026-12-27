@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownIcon, ArrowUpIcon, CheckIcon, ClipboardDocumentCheckIcon, EllipsisHorizontalIcon,
   ArrowPathIcon, ChevronDownIcon, LockClosedIcon, MicrophoneIcon, PhotoIcon, PlusIcon,
@@ -10,21 +10,48 @@ import type { LocalSession } from "@/lib/authLocal";
 import { assertMessageContext, captureMessageCacheContext } from "@/lib/messageCacheLifecycle";
 import { useLanguage } from "../LanguageProvider";
 import { categoryLabel, noteCopy, schedule } from "@/lib/notes/copy";
-import type { NoteDraft } from "@/lib/notes/model";
+import type { NoteBoard, NoteDraft } from "@/lib/notes/model";
+import { useNoteItem } from "@/lib/notes/useNotePages";
+import { useToast } from "../Toast";
 import { templates } from "@/lib/notes/templates";
-import { appendAfter, checklistItem, composeDraft, editorBlocks, paragraph, templateItems, undoInsert, type EditorBlock } from "@/lib/notes/blocks";
+import { appendAfter, checklistItem, composeDraft, editorBlocks, paragraph, privateCopy, templateItems, undoInsert, type EditorBlock } from "@/lib/notes/blocks";
 import { uploadNoteFile } from "@/lib/notes/media";
 import NoteSheet, { Art } from "./NoteSheet";
 import NoteAttachment from "./NoteAttachment";
 import NoteRecorder from "./NoteRecorder";
 import NotePreferences, { type Preference } from "./NotePreferences";
 
-export default function NoteEditor({ initial, members, session, notes, mixed, close, save, assistant = false, retrySync, pendingOpen }: {
-  initial: NoteDraft; members: FamilyMember[]; session: LocalSession; notes: NoteDraft[]; mixed: boolean; close: () => void;
+type EditorProps = {
+  initial: NoteDraft; members: FamilyMember[]; session: LocalSession; board: NoteBoard; close: () => void;
   save: (value: NoteDraft) => Promise<void>; assistant?: boolean;
   retrySync?: () => void; pendingOpen?: boolean;
-}) {
-  const {language}=useLanguage();
+};
+
+export default function NoteEditor(props: EditorProps) {
+  const { initial, session, board, close } = props;
+  const { language } = useLanguage();
+  const toast = useToast();
+  const source = initial.id ?? initial.sourceNoteId;
+  const access = useNoteItem(session, board, source ?? null);
+  const checking = access.loading || !!access.temporary;
+  const denied = !!source && !checking && access.note?.author_id !== session.member_id;
+  useEffect(() => {
+    if (denied) {
+      close();
+      toast.error(noteCopy[language].denied);
+    }
+  }, [denied, close, toast, language]);
+  if (denied) return null;
+  return <DraftEditor {...props} checking={checking} retryAccess={access.temporary ? access.retry : undefined}
+    archived={!!initial.id && !!access.note?.archived} />;
+}
+
+// Keep the draft and pending blobs in this component while the original
+// occurrence moves off the board. Do not show or save them during a lookup.
+function DraftEditor({ initial, members, session, board, close, save, assistant = false, retrySync, pendingOpen,
+  archived, checking, retryAccess }: EditorProps & { archived: boolean; checking: boolean; retryAccess?: () => void }) {
+  const {language,t}=useLanguage();
+  const {notes,mixed_notes:mixed}=board;
   const l=noteCopy[language];
   const [draft,set]=useState(initial);
   const [rows,setRows]=useState(()=>editorBlocks(initial));
@@ -39,6 +66,9 @@ export default function NoteEditor({ initial, members, session, notes, mixed, cl
   const fields=useRef<HTMLDivElement>(null);
   const picker=useRef<HTMLInputElement>(null);
   const saving=useRef(false);
+  const accessVersion=useRef(0);
+  const offline=!!retrySync;
+  useLayoutEffect(() => () => { accessVersion.current++; }, [archived, checking, offline]);
   const uploaded=useRef(new WeakMap<Blob,string>());
   const [context]=useState(()=>captureMessageCacheContext(session));
   const choices=members.filter(m=>m.status==="active"&&m.id!==session.member_id);
@@ -105,7 +135,8 @@ export default function NoteEditor({ initial, members, session, notes, mixed, cl
     finally{setBusy(false)}
   }
   async function submit(){
-    if(saving.current||busy||retrySync)return;
+    if(saving.current||busy||retrySync||checking)return;
+    const version=accessVersion.current;
     const useful=rows.filter(r=>!("text" in r)||r.text.trim());
     if(!mixed&&!template&&(useful.some(r=>r.type==="image"||r.type==="audio"||r.type==="text"&&r.style&&r.style!=="plain")||
         (useful.length>1&&useful.some(r=>r.type==="text"))))return setError("upgrading");
@@ -114,12 +145,13 @@ export default function NoteEditor({ initial, members, session, notes, mixed, cl
     if(!mixed&&draft.id&&!template&&checklist!==(draft.kind==="list"))return setError("upgrading");
     if(body.length>5000||useful.length>180||itemCount>80||mediaCount>20)return setError("capacity");
     if((!useful.length&&!draft.title.trim())||(template&&(!draft.title.trim()||!checklist)))return setError("invalid");
-    if(draft.audience?.some(id=>!choices.some(m=>m.id===id)))return setError("unknown");
+    if(!archived&&draft.audience?.some(id=>!choices.some(m=>m.id===id)))return setError("unknown");
     saving.current=true;setBusy(true);
     try{
       assertMessageContext(context);
       const value=await composeDraft(draft,useful,async file=>{
         assertMessageContext(context);
+        if(version!==accessVersion.current)throw Error("note_changed");
         const known=uploaded.current.get(file);
         if(known)return known;
         const name=await uploadNoteFile(session,file);
@@ -127,11 +159,23 @@ export default function NoteEditor({ initial, members, session, notes, mixed, cl
         return name;
       });
       assertMessageContext(context);
-      await save(value);
+      if(version!==accessVersion.current)return;
+      await save(archived ? privateCopy(value) : value);
     }catch(e){
-      setError((e as Error)?.message?.startsWith("note_")?"denied":"error");
+      if(version===accessVersion.current)setError((e as Error)?.message?.startsWith("note_")?"denied":"error");
     }finally{saving.current=false;setBusy(false)}
   }
+  const confirmDiscard=discard&&<NoteSheet title={l.discard} close={()=>setDiscard(false)}>
+    <div className="flex gap-3"><button className="btn-secondary flex-1" onClick={()=>setDiscard(false)}>{l.cancel}</button>
+      <button className="btn-primary flex-1" onClick={close}>{l.discard}</button></div>
+  </NoteSheet>;
+  if(checking)return <NoteSheet title={l.edit} close={exit}>
+    {retryAccess ? <>
+      <p className="nt-error" role="alert">{l.draftOffline}</p>
+      <button className="btn-secondary mt-3" onClick={retryAccess}>{l.retry}</button>
+    </> : <p role="status">{t("commonLoading")}</p>}
+    {confirmDiscard}
+  </NoteSheet>;
   const footer=!template&&<div className="nt-tools">
     {pendingOpen && <p className="nt-hint" role="status">{l.openAfterEdit}</p>}
     {added&&<div className="nt-inserted" role="status">{l.inserted}
@@ -154,9 +198,10 @@ export default function NoteEditor({ initial, members, session, notes, mixed, cl
   return <NoteSheet title={assistant?l.assistant:template?l.newTemplate:draft.id?l.edit:l.new} close={exit} footer={footer}
     action={retrySync
       ? <button className="btn-primary px-4" onClick={retrySync}>{l.retry}</button>
-      : <button className="btn-primary px-4" disabled={busy} onClick={submit}>{l.save}</button>}>
+      : <button className="btn-primary px-4" disabled={busy} onClick={submit}>{archived?l.saveCopy:l.save}</button>}>
     {retrySync && <p className="nt-error" role="alert">{l.draftOffline}</p>}
     {assistant&&<p className="nt-hint">{l.preview}</p>}
+    {archived&&<p role="status" className="nt-hint">{l.periodEnded}</p>}
     {error&&!(mixed&&error==="upgrading")&&<p role="alert" className="nt-error">{l[error]}</p>}
     <fieldset disabled={busy} className="nt-editor-fields">
       <div className="nt-paper nt-edit" data-color={draft.color}>
@@ -168,7 +213,7 @@ export default function NoteEditor({ initial, members, session, notes, mixed, cl
             onClick={()=>open("category")}>
             <TagIcon aria-hidden/><span>{category}</span><ChevronDownIcon aria-hidden/>
           </button>
-          {!template&&<button aria-haspopup="dialog" aria-label={l.scope+" · "+scope} onClick={()=>open("scope")}>
+          {!template&&!archived&&<button aria-haspopup="dialog" aria-label={l.scope+" · "+scope} onClick={()=>open("scope")}>
             {draft.audience?.length===0?<LockClosedIcon aria-hidden/>:<UsersIcon aria-hidden/>}
             <span>{scope}</span><ChevronDownIcon aria-hidden/>
           </button>}
@@ -185,7 +230,7 @@ export default function NoteEditor({ initial, members, session, notes, mixed, cl
                 placeholder={l.body} maxLength={5000} value={row.text}
                 onChange={e=>replace(rows.map(b=>b===row?{...row,text:e.target.value}:b))}/>:
                row.type==="item"?<>
-                <span aria-hidden className="nt-box">{row.by&&<CheckIcon className="h-5 w-5"/>}</span>
+                <span aria-hidden className="nt-box">{!archived&&row.by&&<CheckIcon className="h-5 w-5"/>}</span>
                 <input value={row.text} aria-label={itemLabel} placeholder={itemLabel} maxLength={240} enterKeyHint="next"
                   onKeyDown={e=>{if(!e.nativeEvent.isComposing&&e.key==="Enter"){
                     e.preventDefault();add([row.text.trim()||template?checklistItem():paragraph()],row.id);
@@ -202,12 +247,12 @@ export default function NoteEditor({ initial, members, session, notes, mixed, cl
             onClick={()=>add([checklistItem()],rows.at(-1)?.id)}><PlusIcon aria-hidden/>{l.add}</button>}
           {draft.sticker&&<Art sticker={draft.sticker}/>}
         </div>}
-        {hasList&&<button className="nt-repeat" aria-haspopup="dialog" onClick={()=>open("repeat")}>
+        {hasList&&!archived&&<button className="nt-repeat" aria-haspopup="dialog" onClick={()=>open("repeat")}>
           <ArrowPathIcon aria-hidden/>{l.repeat}<span>{schedule(draft.weekdays,l)}</span><ChevronDownIcon aria-hidden/>
         </button>}
       </div>
     </fieldset>
-    {(menu==="category"||menu==="appearance"||menu==="scope"||menu==="repeat")&&
+    {(menu==="category"||menu==="appearance"||(!archived&&(menu==="scope"||menu==="repeat")))&&
       <NotePreferences mode={menu} draft={draft} members={choices} notes={notes} hasList={hasList}
         close={()=>open(undefined)} apply={update}/>}
     {menu==="record"&&<NoteRecorder close={()=>open(undefined)}
@@ -236,9 +281,6 @@ export default function NoteEditor({ initial, members, session, notes, mixed, cl
           }}>{l.remove}</button></div>
       </NoteSheet>}
     </NoteSheet>}
-    {discard&&<NoteSheet title={l.discard} close={()=>setDiscard(false)}>
-      <div className="flex gap-3"><button className="btn-secondary flex-1" onClick={()=>setDiscard(false)}>{l.cancel}</button>
-        <button className="btn-primary flex-1" onClick={close}>{l.discard}</button></div>
-    </NoteSheet>}
+    {confirmDiscard}
   </NoteSheet>;
 }

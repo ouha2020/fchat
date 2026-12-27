@@ -66,15 +66,28 @@ export function fetchNoteItem(s: LocalSession, id: string) {
 export function fetchNotePage(s: LocalSession, query: NotePageQuery, before?: NoteCursor) {
   return read<NotePage<NoteSummary | ActivityRow>>(s, false, { ...query, before });
 }
+export class TickTransportError extends Error {}
+
 export async function changeNote(s: LocalSession, change: NoteChange) {
   const context = captureMessageCacheContext(s);
   assertMessageContext(context);
-  const { data, error } = await getSupabase().rpc("change_note", {
+  const request = getSupabase().rpc("change_note", {
     ...credentials(s), // Old servers must reject mixed writes rather than silently discarding paragraphs.
     p_action: change.action==="save" && (change.data.blocks?.length || change.data.writeBlocks) ? "save_blocks" : change.action,
     p_data: change.action === "save" ? savePayload(change.data) : change.data,
   });
+  const isTick = change.action === "tick";
+  const controller = new AbortController();
+  const timer = isTick ? setTimeout(() => controller.abort(), 20_000) : undefined;
+  const { data, error, status } = await Promise.resolve(isTick ? request.abortSignal(controller.signal) : request)
+    .catch(cause => {
+      assertMessageContext(context);
+      if (isTick && (controller.signal.aborted || cause instanceof TypeError)) throw new TickTransportError();
+      throw cause;
+    }).finally(() => clearTimeout(timer));
   assertMessageContext(context);
+  if (isTick && (!data || error) && error?.code !== "P0001" &&
+      (status === 0 || status === 408 || status === 429 || status >= 500)) throw new TickTransportError();
   if (error) throw error;
   const result = data as { id?: string; completed?: boolean; notify?: boolean; message?: string };
   if (result.notify && result.id) {

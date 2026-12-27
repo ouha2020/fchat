@@ -1,114 +1,257 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { LocalSession } from "../authLocal";
-import { captureMessageCacheContext, isMessageContextCurrent } from "../messageCacheLifecycle";
+import { captureMessageCacheContext, isMessageContextCurrent, messageIdentityMatches, watchMessageContext } from "../messageCacheLifecycle";
 import { sameTickTarget, type Note, type NoteChange, type NoteItem } from "./model";
-import { changeNote } from "./service";
+import { BoardReadError, changeNote, fetchNotes, TickTransportError } from "./service";
 import type { RefreshNotes } from "./useNoteBoard";
 
-type Tick = { before: Note; original: NoteItem; checked: boolean };
-type Queue = { note: Note; jobs: Tick[]; pending: Map<string, Tick> };
-type Completed = { total: number; notify: boolean; undo: NoteChange };
+export type PendingTick = { original: NoteItem; checked: boolean; phase: "sending" | "saved" | "retry" };
+type Snapshot = Map<string, ReadonlyMap<string, PendingTick>>;
+type Queue = {
+  source: Pick<Note, "id" | "day" | "author_id">;
+  note: Note;
+  jobs: string[];
+  items: Map<string, PendingTick>;
+  running: boolean;
+  resume?: boolean;
+};
+export type TickCompletion = { total: number; notify: boolean; undo: NoteChange };
+type View = {
+  refresh: RefreshNotes;
+  publish: (state: Snapshot) => void;
+  completed: (event: TickCompletion) => void;
+  conflict: () => void;
+};
 
-export function useNoteTicks(session: LocalSession, refresh: RefreshNotes,
-  completed: (event: Completed) => void, report: (conflict: boolean) => void) {
-  const queues = useRef(new Map<string, Queue>());
-  const [pending, setPending] = useState(new Map<string, ReadonlyMap<string, Tick>>());
-  useEffect(() => {
-    const active = queues.current;
-    return () => { active.clear(); };
-  }, [session]);
+// A route change detaches the UI only. The identity watcher owns the lifetime of
+// the requests, including a response that arrives after the user returned to chat.
+let worker: ReturnType<typeof createWorker> | undefined;
 
-  function publish(id: string, queue: Queue) {
-    const snapshot = new Map(queue.pending);
-    setPending(previous => {
-      const next = new Map(previous);
-      if (snapshot.size) next.set(id, snapshot);
-      else next.delete(id);
-      return next;
-    });
+function createWorker(session: LocalSession) {
+  const context = captureMessageCacheContext(session);
+  const queues = new Map<string, Queue>();
+  let view: View | undefined;
+  let stopped = false;
+  const valid = () => !stopped && isMessageContextCurrent(context);
+  const active = (queue: Queue) => queues.get(queue.source.id) === queue && valid();
+  const unwatch = watchMessageContext(context, dispose);
+
+  function guard(event: BeforeUnloadEvent) {
+    if (!queues.size || !valid()) return;
+    event.preventDefault();
+    event.returnValue = true;
   }
 
-  async function run(queue: Queue) {
-    const { id } = queue.note;
-    const context = captureMessageCacheContext(session);
-    const active = () => queues.current.get(id) === queue && isMessageContextCurrent(context);
+  function dispose() {
+    stopped = true;
+    if (worker?.context === context) worker = undefined;
+    queues.clear();
+    unwatch();
+    window.removeEventListener("online", retry);
+    window.removeEventListener("beforeunload", guard);
+    view?.publish(new Map());
+    view = undefined;
+  }
+
+  function publish() {
+    if (!valid()) return;
+    view?.publish(new Map(Array.from(queues, ([id, queue]) => [id, new Map(queue.items)])));
+    if (!queues.size) {
+      window.removeEventListener("beforeunload", guard);
+      if (!view) dispose();
+    }
+  }
+
+  function occurrence(queue: Queue, notes: Note[]) {
+    const { id, day, author_id } = queue.source;
+    return notes.find(n => n.id === id && !n.archived && n.day === day && n.author_id === author_id && n.kind === "list");
+  }
+
+  function prune(notes: Note[]) {
+    for (const [id, queue] of queues) {
+      if (occurrence(queue, notes)) continue;
+      queues.delete(id);
+      view?.conflict();
+      publish();
+    }
+  }
+
+  async function reconcile(queue: Queue) {
+    // An attached refresh can be cancelled by navigation. A detached worker
+    // still needs an authorized snapshot before it can resolve a lost reply.
+    const attached = view;
+    const local = await attached?.refresh();
+    if (!active(queue)) return false;
+    if (!local && attached && view === attached) throw new BoardReadError(true);
+    const board = local ?? await fetchNotes(session);
+    if (!active(queue)) return false;
+    const fresh = occurrence(queue, board.notes);
+    if (!fresh) {
+      view?.conflict();
+      queues.delete(queue.source.id);
+      return false;
+    }
+    queue.note = fresh;
+    for (const [item, job] of queue.items) {
+      if (job.phase === "saved") queue.items.delete(item);
+    }
+    return true;
+  }
+
+  function canApply(queue: Queue, { original, checked }: PendingTick) {
+    if (sameTickTarget(queue.source, queue.note, original)) return true;
+    const actual = queue.note.items.find(row => row.id === original.id);
+    // A lost response may already have applied this exact desired state.
+    if (!actual || actual.text !== original.text ||
+        (checked ? actual.by !== session.member_id : !!actual.by)) view?.conflict();
+    queue.items.delete(original.id);
+    return false;
+  }
+
+  async function drain(queue: Queue, checkFirst = false) {
+    if (queue.running || !active(queue)) return;
+    queue.running = true;
+    const id = queue.note.id;
+    let completion: (TickCompletion & { revision: number }) | undefined;
     try {
-      while (active() && queue.jobs.length) {
-        const settled: string[] = [];
-        let completion: Completed | undefined;
-        while (active() && queue.jobs.length) {
-          const { before, original, checked } = queue.jobs.shift()!;
-          settled.push(original.id);
-          // The RPC locks the occurrence and still checks its revision. Only an unrelated
-          // edit is safe to rebase, and only once. Never replay an ambiguous network failure.
-          for (let attempt = 0; attempt < 2; attempt++) {
-            if (!sameTickTarget(before, queue.note, original)) {
-              report(true);
-              break;
+      if (checkFirst && !await reconcile(queue)) return;
+      while (queue.jobs.length && active(queue)) {
+        const item = queue.jobs[0];
+        const job = queue.items.get(item)!;
+        const { checked } = job;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (!canApply(queue, job)) break;
+          const data = { id, item, checked, revision: queue.note.revision };
+          try {
+            const result = await changeNote(session, { action: "tick", data });
+            if (!active(queue)) return;
+            queue.note = { ...queue.note, revision: data.revision + 1,
+              items: queue.note.items.map(i => i.id !== item ? i :
+                { ...i, by: checked ? session.member_id : undefined, at: undefined }) };
+            queue.items.set(item, { ...job, phase: "saved" });
+            completion = result.completed ? {
+              total: queue.note.items.length, notify: !!result.notify, revision: queue.note.revision,
+              undo: { action: "tick", data: { ...data, checked: false, revision: queue.note.revision } },
+            } : undefined;
+            break;
+          } catch (error) {
+            if (!active(queue) || !await reconcile(queue)) return;
+            const transient = error instanceof TickTransportError;
+            const stale = (error as Error)?.message === "note_changed";
+            // Never replay without a fresh revision and an unchanged target.
+            if ((transient || stale) && attempt === 0) continue;
+            if (!canApply(queue, job)) break;
+            if (transient) {
+              queue.items.set(item, { ...job, phase: "retry" });
+            } else {
+              queue.items.delete(item);
+              view?.conflict();
             }
-            const data = { id, item: original.id, checked, revision: queue.note.revision };
-            try {
-              const result = await changeNote(session, { action: "tick", data });
-              if (!active()) return;
-              queue.note = { ...queue.note, revision: data.revision + 1,
-                items: queue.note.items.map(i => i.id !== original.id ? i :
-                  { ...i, by: checked ? session.member_id : undefined, at: undefined }) };
-              completion = result.completed ? {
-                total: queue.note.items.length, notify: !!result.notify,
-                undo: { action: "tick", data: { ...data, checked: false, revision: queue.note.revision } },
-              } : undefined;
-              break;
-            } catch (error) {
-              if (!active()) return;
-              const reason = (error as Error)?.message;
-              if (reason !== "note_changed" || attempt !== 0) throw error;
-              const fresh = (await refresh())?.notes.find(n => n.id === id);
-              if (!active()) return;
-              if (!fresh || fresh.archived || fresh.day !== before.day) throw error;
-              queue.note = fresh;
-            }
+            break;
           }
         }
-        if (!active()) return;
-        // Refetch once for a burst, including any changes from other members.
-        const fresh = (await refresh())?.notes.find(n => n.id === id);
-        if (!active() || !fresh || fresh.archived || fresh.day !== queue.note.day) return;
-        if (completion && fresh.completed_at && fresh.revision === queue.note.revision) completed(completion);
-        queue.note = fresh;
-        for (const item of settled) queue.pending.delete(item);
-        publish(id, queue);
+        queue.jobs.shift();
+        publish();
+        if (queue.jobs.length || !view) continue;
+        if (!await reconcile(queue)) return;
+        if (completion && queue.note.completed_at && queue.note.revision === completion.revision) {
+          view?.completed(completion);
+        }
+        completion = undefined;
       }
     } catch (error) {
-      if (active()) {
-        report((error as Error)?.message?.startsWith("note_") ?? false);
-        await refresh();
+      if (!active(queue)) return;
+      if (!(error instanceof BoardReadError && error.temporary)) {
+        queues.delete(id);
+        view?.conflict();
+        return;
+      }
+      // No authoritative read is possible yet. Keep every unsent intent in order.
+      for (const item of queue.jobs) {
+        const job = queue.items.get(item)!;
+        queue.items.set(item, { ...job, phase: "retry" });
       }
     } finally {
-      if (queues.current.get(id) === queue) {
-        queues.current.delete(id);
-        queue.pending.clear();
-        publish(id, queue);
+      queue.running = false;
+      for (const [item, job] of queue.items) {
+        if (job.phase === "saved") queue.items.delete(item);
       }
+      if (active(queue)) {
+        if (!queue.items.size) queues.delete(id);
+        else if (queue.resume) resume(queue);
+      }
+      publish();
     }
   }
 
-  function tick(note: Note, original: NoteItem) {
-    if (note.archived || (original.by && original.by !== session.member_id)) return;
-    let queue = queues.current.get(note.id);
-    const start = !queue;
+  function resume(queue: Queue) {
+    if (queue.running) { queue.resume = true; return; }
+    queue.resume = false;
+    queue.jobs = Array.from(queue.items.keys());
+    for (const [id, job] of queue.items) queue.items.set(id, { ...job, phase: "sending" });
+    void drain(queue, true);
+  }
+
+  function retry() {
+    if (!valid()) return;
+    for (const queue of queues.values()) {
+      if (Array.from(queue.items.values()).some(job => job.phase === "retry")) resume(queue);
+    }
+    publish();
+  }
+
+  function tick(note: Note, row: NoteItem) {
+    if (!valid() || note.archived || (row.by && row.by !== session.member_id)) return;
+    let queue = queues.get(note.id);
     if (!queue) {
-      queue = { note, jobs: [], pending: new Map() };
-      queues.current.set(note.id, queue);
+      const { id, day, author_id } = note;
+      queue = { source: { id, day, author_id }, note, jobs: [], items: new Map(), running: false };
+      queues.set(note.id, queue);
     }
-    if (queue.pending.has(original.id)) return;
-    const job = { before: note, original, checked: !original.by };
-    queue.pending.set(original.id, job);
-    queue.jobs.push(job);
-    publish(note.id, queue);
-    if (start) void run(queue);
+    const prior = queue.items.get(row.id);
+    if (prior && prior.phase !== "saved") return;
+    const original = prior ? queue.note.items.find(i => i.id === row.id) : row;
+    if (!original || original.text !== row.text || (original.by && original.by !== session.member_id)) return;
+    queue.items.set(row.id, { original, checked: !original.by, phase: "sending" });
+    queue.jobs.push(row.id);
+    window.addEventListener("beforeunload", guard);
+    publish();
+    if (!queue.running && queue.jobs.length > 1) resume(queue);
+    else void drain(queue);
   }
 
-  return { pending, tick };
+  window.addEventListener("online", retry);
+  return {
+    context, valid, dispose, tick, retry, prune,
+    attach(next: View) {
+      view = next;
+      publish();
+      return () => {
+        if (view !== next) return;
+        view = undefined;
+        if (!queues.size) dispose();
+      };
+    },
+  };
+}
+
+export function useNoteTicks(session: LocalSession, notes: Note[], refresh: RefreshNotes,
+  completed: View["completed"], conflict: View["conflict"]) {
+  const [pending, setPending] = useState<Snapshot>(new Map());
+  useEffect(() => {
+    if (!worker?.valid() || !messageIdentityMatches(worker.context.identity, session)) {
+      worker?.dispose();
+      worker = createWorker(session);
+    }
+    return worker.attach({ refresh, completed, conflict, publish: setPending });
+  }, [session, refresh, completed, conflict]);
+  useEffect(() => {
+    if (worker && messageIdentityMatches(worker.context.identity, session)) worker.prune(notes);
+  }, [session, notes]);
+  const current = () => worker && messageIdentityMatches(worker.context.identity, session) ? worker : undefined;
+  const failed = Array.from(pending.values()).reduce((count, items) =>
+    count + Array.from(items.values()).filter(item => item.phase === "retry").length, 0);
+  return { pending, failed, retry: () => current()?.retry(), tick: (note: Note, item: NoteItem) => current()?.tick(note, item) };
 }

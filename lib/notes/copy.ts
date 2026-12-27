@@ -66,6 +66,8 @@ const strings = {
   add: ["添加一项", "項目を追加", "Add item"],
   remove: ["移除", "削除", "Remove"],
   save: ["保存", "保存", "Save"],
+  saveCopy: ["另存", "別名保存", "Save copy"],
+  periodEnded: ["这期已结束。可将修改另存为仅自己可见的便签，不重复，勾选状态会重置。", "この回は終了しました。変更は自分だけのメモに保存できます。繰り返しとチェックは引き継ぎません。", "This period ended. Save your edits as a private, one-time note with all items unchecked."],
   discard: ["放弃未保存的修改？", "変更を破棄しますか？", "Discard unsaved changes?"],
   cancel: ["取消", "キャンセル", "Cancel"],
   invalid: ["请填写内容和有效的清单项", "内容と項目を確認してください", "Check your note and list items"],
@@ -124,6 +126,8 @@ const strings = {
   changedItem: ["清单项已变化，请确认最新内容后再勾选", "項目が更新されました。内容を確認してください。", "This item changed. Check the latest list before trying again."],
   missedDays: ["未打卡日期", "記録のない日", "Missed dates"],
   syncing: ["正在同步", "同期中", "Syncing"],
+  syncFailed: ["未同步", "未同期", "Not synced"],
+  retryTicks: ["还有 {count} 项未同步", "未同期の項目が {count} 件あります", "Unsynced items · {count}"],
   detail: ["查看全部", "すべて表示", "Show all"],
   less: ["收起", "閉じる", "Show less"],
 } satisfies Record<string, [string, string, string]>;

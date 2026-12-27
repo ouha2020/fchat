@@ -468,7 +468,7 @@ for (const rename of [true, false]) {
     await page.goto("/notes");
     await page.getByRole("checkbox", { name: "把作业放进书包" }).click();
     if (rename) {
-      await expect(page.getByRole("alert")).toContainText("清单项已变化");
+      await expect(page.getByRole("main").getByRole("alert")).toContainText("清单项已变化");
       await expect(page.getByRole("checkbox", { name: "已修改的任务" })).not.toBeChecked();
       expect(writes).toEqual([]);
       expect(deliveries).toEqual([]);
@@ -559,7 +559,7 @@ test("a denied board read clears an active editor and cannot use the legacy rout
   });
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
   expect(requests).toEqual([{ view: "board" }]);
   expect(writes).toHaveLength(0);
 });
@@ -579,4 +579,249 @@ test("a missing database overload falls back to legacy notes and keeps folded hi
   await expect(page.locator("details .nt-summary")).toHaveCount(30);
   await summary.click();
   await expect(page.locator("details button")).toHaveCount(0);
+});
+
+test("offline confirmation pauses unsent ticks and reconnects without repeating a recorded item", async ({page}) => {
+  const note = sample();
+  for (const row of note.items) delete row.by;
+  const {writes, deliveries} = await mock(page, [note]);
+  const gate = pauseRequest();
+  let offline = false;
+  await page.route("**/rest/v1/rpc/list_note_board", route => offline ?
+    route.fulfill({status:503, json:{message:"temporary"}}) : route.fallback());
+  let attempts = 0;
+  await page.route("**/rest/v1/rpc/change_note", async route => {
+    if (attempts++) return route.fallback();
+    await gate.held;
+    note.items[0].by = session.member_id;
+    note.revision++;
+    offline = true;
+    return route.fulfill({status:503,json:{message:"lost response"}});
+  });
+  await page.goto("/notes");
+  try {
+    for (const item of note.items) await page.getByRole("checkbox",{name:item.text}).click();
+  } finally { gate.release(); }
+  await expect(btn(page, "重试")).toBeVisible();
+  expect(attempts).toBe(1);
+  offline = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => deliveries).toEqual([note.id]);
+  expect(writes.map(w => w.item)).toEqual(["item-1","item-2","item-3","item-4"]);
+  await expect(page.locator(".nt-summary")).toContainText("5/5");
+});
+
+function pauseRequest() {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  return { held, release };
+}
+
+for (const scenario of ["temporary", "reply lost", "retry", "leave for chat", "switch identity"]) {
+  test("five quick ticks with " + scenario, async ({ page, app, request }) => {
+    const note = sample();
+    for (const row of note.items) delete row.by;
+    const { board, deliveries } = await mock(page, [note]);
+    const leave = scenario === "leave for chat";
+    if (leave) {
+      app.makeMessages(1);
+      await request.get("/chat");
+    }
+    if (leave) await page.route("**/rest/v1/rpc/list_note_board", route => route.request().postDataJSON().p_page ?
+      route.fulfill({ status: 404, json: { code: "PGRST202", message: "legacy" } }) : route.fallback());
+    else board.nonce = "board-1";
+    const sent: string[] = [];
+    const first = pauseRequest(), second = pauseRequest();
+    await page.route("**/rest/v1/rpc/change_note", async route => {
+      const { item, revision } = route.request().postDataJSON().p_data;
+      sent.push(item);
+      expect(revision).toBe(note.revision);
+      if (sent.length === 1) await first.held;
+      if (sent.length === 2) await second.held;
+      if (item === "item-1") {
+        if (sent.length === 2 && scenario === "reply lost") {
+          note.items[1].by = session.member_id;
+          note.revision++;
+        }
+        if ((sent.length === 2 && !leave) || (sent.length === 3 && scenario === "retry")) {
+          return route.fulfill({ status: 503, json: { message: "temporary" } });
+        }
+      }
+      await route.fallback();
+    });
+    await page.goto("/notes");
+    try {
+      for (const {text} of note.items) await page.getByRole("checkbox", {name:text}).click();
+      await expect(page.locator("input:checked")).toHaveCount(5);
+      await expect.poll(() => sent.length).toBe(1);
+      if (leave) {
+        await page.locator("[data-page-back]").click();
+        await expect(page.locator(".chat-dock")).toBeVisible();
+      } else if (scenario === "switch identity") {
+        await page.evaluate(() => {
+          localStorage.removeItem("family-chat:session");
+          window.dispatchEvent(new StorageEvent("storage", { key: "family-chat:session" }));
+        });
+        await expect(page.locator(".nt-board")).toHaveCount(0);
+      }
+      first.release();
+      if (!leave && scenario !== "switch identity") {
+        await expect.poll(() => sent.length).toBe(2);
+        await expect(page.getByRole("checkbox", {name:note.items[0].text})).toBeEnabled();
+      }
+    } finally {
+      first.release();
+      second.release();
+    }
+    if (scenario === "switch identity") {
+      await expect.poll(() => note.revision).toBe(2);
+      expect(sent).toEqual(["item-0"]);
+      return;
+    }
+    if (scenario === "retry") {
+      await expect(page.getByRole("main").getByRole("alert")).toContainText("还有 1 项未同步");
+      await expect.poll(() => note.revision).toBe(5);
+      await expect(page.locator("input[aria-busy=true]")).toHaveCount(0);
+      await btn(page,"重试").click();
+    }
+    await expect.poll(() => deliveries).toEqual([note.id]);
+    expect(note.revision).toBe(6);
+    const expected = note.items.map(i => i.id);
+    if (scenario === "temporary" || scenario === "retry") expected.splice(1, 0, "item-1");
+    if (scenario === "retry") expected.push("item-1");
+    expect(sent).toEqual(expected);
+    if (!leave) await expect(page.locator(".nt-summary")).toContainText("5/5");
+  });
+}
+
+for (const scenario of ["paged", "legacy", "removed"]) {
+  test("rollover retains the draft only for a verified owner · " + scenario, async ({ page }) => {
+    const old = sample();
+    const { board, writes } = await mock(page, [old]);
+    const paged = scenario !== "legacy";
+    if (paged) board.nonce = "first";
+    let reads = 0;
+    await page.route("**/rest/v1/rpc/list_note_board", route => {
+      const query = route.request().postDataJSON().p_page;
+      if (!paged && query) return route.fulfill({status:404, json:{code:"PGRST202", message:"legacy"}});
+      if (query?.view !== "item") return route.fallback();
+      expect(query.id).toBe(old.id);
+      if (scenario === "removed") return route.fulfill({json:{notes:[], inbox:[]}});
+      if (!reads++) return route.fulfill({status:503,json:{message:"temporary"}});
+      return route.fulfill({json:{notes:[old], inbox:[]}});
+    });
+    await page.goto("/notes");
+    await page.getByRole("button", {name:/更多操作 · 写作业打卡/}).click();
+    await btn(page, "编辑").click();
+    const field = page.getByLabel("清单项 1", {exact:true});
+    await field.fill("未保存的原稿");
+    old.archived = true;
+    const next = {...sample(), id:itemB, day:"2026-12-26"};
+    board.notes = paged ? [next] : [next,old];
+    if (paged) Object.assign(board, {nonce:"second",history_count:1});
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    const dialog = page.getByRole("dialog");
+    if (scenario === "removed") {
+      await expect(dialog).toHaveCount(0);
+      await expect(field).toHaveCount(0);
+      expect(writes).toHaveLength(0);
+      return;
+    }
+    if (paged) {
+      await expect(dialog.getByRole("alert")).toContainText("草稿暂留");
+      await expect(field).toHaveCount(0);
+      await btn(page, "重试").click();
+    }
+    await expect(dialog).toContainText("这期已结束");
+    await expect(field).toHaveValue("未保存的原稿");
+    expect(writes).toHaveLength(0);
+    await btn(page, "另存").click();
+    await expect(dialog).toHaveCount(0);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({audience:[], weekdays:[], pinned:false});
+    expect(writes[0]).not.toHaveProperty("id");
+    expect(writes[0]).not.toHaveProperty("revision");
+    const items = writes[0].items as Note["items"];
+    expect(items[0].text).toBe("未保存的原稿");
+    expect(items[0].id).not.toBe(old.items[0].id);
+    expect(items.every(i => !i.by)).toBe(true);
+  });
+}
+
+test("Xiaoya keeps the appended item when its source rolls over during preview", async ({page,app}) => {
+  app.makeMessages(1);
+  const old = sample();
+  const {board,writes} = await mock(page,[old]);
+  await page.goto("/chat");
+  await btn(page,"和小芽说话").click();
+  const input = page.getByRole("textbox");
+  await input.fill("写作业打卡再加读一页书");
+  await input.press("Enter");
+  const added = page.getByLabel("清单项 6", {exact:true});
+  await expect(added).toHaveValue("读一页书");
+  await added.fill("读两页书");
+  board.notes = [{...old, archived:true}, {...sample(),id:itemB,day:"2026-12-26"}];
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(btn(page,"另存")).toBeVisible();
+  await expect(added).toHaveValue("读两页书");
+  expect(writes).toHaveLength(0);
+  await btn(page,"另存").click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({audience:[],weekdays:[]});
+  expect(writes[0]).not.toHaveProperty("id");
+  expect((writes[0].items as Note["items"])[5].text).toBe("读两页书");
+});
+
+test("acknowledging an older completion keeps its media mounted and later revocation hides it", async ({ page }) => {
+  const old = sample();
+  const at = old.updated_at;
+  const archive = { ...old, title:"昨天的作业", archived:true, completed_at:at,
+    items:[{ text:"收好书本", id:"done", at, by:otherMemberId }],
+    blocks:[{ type:"item",id:"done" },{ type:"image",id:"file-1",file:"old.png" }] };
+  const notice = {id:archive.id,title:archive.title,at,read:false,actor:otherMemberId,total:1};
+  const read = pauseRequest(), revalidate = pauseRequest();
+  let details=0, media=0, changes=0, revoked=false;
+  await page.route("**/rest/v1/rpc/list_note_board", async route => {
+    const view = route.request().postDataJSON().p_page.view;
+    if (view==="activity") return route.fulfill({json:{rows:[{note:{...archive,total:1},at,actor:otherMemberId,unread:true}],next:null}});
+    if (view==="item") {
+      if (++details===2) await revalidate.held;
+      return route.fulfill({json:{notes:revoked?[]:[archive],inbox:changes?[]:[notice]}});
+    }
+    return route.fulfill({json:{topic:"",shares:{},notes:[],inbox:[],history_count:revoked?0:1,
+      nonce:revoked?"third":changes?"second":"first",unread_count:changes?0:1}});
+  });
+  await page.route("**/rest/v1/rpc/change_note", async route => {
+    expect(route.request().postDataJSON().p_action).toBe("read");
+    await read.held;
+    changes++;
+    return route.fulfill({json:{}});
+  });
+  await page.route("**/api/notes/media", route => {
+    media++;
+    return route.fulfill({contentType:"image/png",body:testPng});
+  });
+  await page.goto("/notes?inbox=1");
+  await page.locator(".nt-moment").click();
+  const dialog = page.getByRole("dialog");
+  const image = dialog.locator(".nt-attachment img");
+  try {
+    await expect(image).toBeVisible();
+    await image.evaluate(node => node.setAttribute("data-initial","true"));
+    read.release();
+    await expect.poll(() => details).toBe(2);
+    await expect(image).toHaveAttribute("data-initial","true",{timeout:1200});
+    await expect(dialog.getByRole("status")).toHaveCount(0);
+  } finally {
+    read.release();
+    revalidate.release();
+  }
+  await expect(page.getByRole("button", {name:"完成动态", exact:true, includeHidden:true})).toHaveCount(1);
+  await expect(image).toHaveAttribute("data-initial","true");
+  expect([changes,media]).toEqual([1,1]);
+  revoked=true;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(image).toHaveCount(0);
+  await expect(dialog).not.toContainText(archive.title);
+  await expect.poll(() => details).toBe(3);
 });

@@ -1,10 +1,11 @@
 "use client";
 import { Suspense, useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AppLoading from "@/components/AppLoading";
 import { useLanguage } from "@/components/LanguageProvider";
 import NotesBoard from "@/components/notes/NotesBoard";
+import PageHeader from "@/components/ui/PageHeader";
+import { noteLabel } from "@/lib/notes/labels";
 import { clearSession, loadSession, saveSession, type LocalSession } from "@/lib/authLocal";
 import { validateMemberPage } from "@/lib/documentMemberCheck";
 import { captureMessageCacheContext, isMessageContextCurrent, watchMessageContext } from "@/lib/messageCacheLifecycle";
@@ -52,10 +53,12 @@ function Entry() {
     return () => { alive = false; unwatch(); };
   }, [router]);
 
-  if (issue || failed) return <main className="app-page space-y-4">
-    <p className="status-note" role="alert">{noteCopy[language].error}</p>
-    <button className="btn-primary" onClick={() => location.reload()}>{noteCopy[language].retry}</button>
-    <Link className="btn-secondary" href="/chat">{t("commonBackToChat")}</Link>
+  if (issue || failed) return <main className="app-page">
+    <PageHeader title={noteLabel[language].name} backLabel={t("commonBackToChat")} />
+    <div className="section-card text-center">
+      <p className="text-sm leading-relaxed text-slate-600" role="alert">{noteCopy[language].error}</p>
+      <button className="btn-secondary mt-3" onClick={() => location.reload()}>{noteCopy[language].retry}</button>
+    </div>
   </main>;
   if (!identity || !people || !board) return <AppLoading message={t("commonLoading")} />;
   return <NotesBoard session={identity} members={people} board={board} refresh={refresh} />;

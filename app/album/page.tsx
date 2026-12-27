@@ -9,6 +9,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import PageHeader from "@/components/ui/PageHeader";
+import PageEmptyState from "@/components/ui/PageEmptyState";
 import { calendarLabel } from "@/lib/format";
 import AppLoading from "@/components/AppLoading";
 import { useDialog } from "@/components/Dialog";
@@ -403,38 +404,30 @@ function AlbumContent() {
           <button type="button" className="btn-secondary mt-3" onClick={() => setRetry((n) => n + 1)}>{t("chatRetry")}</button>
         </div>
       ) : items.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center py-8">
-          <section className="flex w-full max-w-md flex-col items-center rounded-2xl bg-white px-6 py-10 text-center ring-1 ring-slate-200/70">
-            <div
-              className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-brand-50 text-brand-700"
-              aria-hidden="true"
+        <PageEmptyState
+          title={t("albumEmptyTitle")}
+          description={isOwn ? t("albumEmptyOwn") : t("albumEmptyOther")}
+          icon={
+            <svg
+              className="h-8 w-8"
+              xmlns="http://www.w3.org/2000/svg"
+              fill="none"
+              viewBox="0 0 32 32"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
             >
-              <svg
-                className="h-8 w-8"
-                xmlns="http://www.w3.org/2000/svg"
-                fill="none"
-                viewBox="0 0 32 32"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <rect x="4.5" y="7.5" width="20" height="17" rx="3.5" />
-                <path d="M5 20.5l4.8-4.5a1.5 1.5 0 0 1 2.1.1l3.6 3.7" />
-                <circle cx="10.5" cy="12.5" r="1.4" />
-                <path d="M22.5 14.5c3.5-.4 5.5-2.6 5.5-6-3.4 0-5.6 2-5.5 6Z" fill="#eaf5d5" />
-                <path d="M22.5 14.5v4.5" />
-              </svg>
-            </div>
-            <h2 className="text-base font-bold text-ink">{t("albumEmptyTitle")}</h2>
-            <p className="mt-2 max-w-[260px] text-sm leading-relaxed text-slate-600">
-              {isOwn ? t("albumEmptyOwn") : t("albumEmptyOther")}
-            </p>
-            <Link href="/chat" className="btn-primary mx-auto mt-6 w-full max-w-[220px]">
-              {t("previewBackChat")}
-            </Link>
-          </section>
-        </div>
+              <rect x="4.5" y="7.5" width="20" height="17" rx="3.5" />
+              <path d="M5 20.5l4.8-4.5a1.5 1.5 0 0 1 2.1.1l3.6 3.7" />
+              <circle cx="10.5" cy="12.5" r="1.4" />
+              <path d="M22.5 14.5c3.5-.4 5.5-2.6 5.5-6-3.4 0-5.6 2-5.5 6Z" fill="#eaf5d5" />
+              <path d="M22.5 14.5v4.5" />
+            </svg>
+          }
+        >
+          <Link href="/chat" className="btn-primary">{t("previewBackChat")}</Link>
+        </PageEmptyState>
       ) : (
         <div data-album-grid className="flex flex-col gap-5">
           {/* Two-mode switcher: Timeline vs Calendar */}

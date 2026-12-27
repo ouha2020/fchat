@@ -14,7 +14,8 @@ import { templates } from "@/lib/notes/templates";
 import { categories, categoryLabel, noteCopy } from "@/lib/notes/copy";
 import { noteLabel } from "@/lib/notes/labels";
 import { useLanguage } from "../LanguageProvider";
-import { PageBackLink } from "../ui/PageHeader";
+import PageHeader from "../ui/PageHeader";
+import PageEmptyState from "../ui/PageEmptyState";
 import NoteSheet, { Art } from "./NoteSheet";
 import NoteEditor from "./NoteEditor";
 import NoteCard from "./NoteCard";
@@ -114,7 +115,7 @@ export default function NotesBoard({ session, members, board, refresh }: {
   const errorView = error && <p role="alert" className="nt-error">{error}</p>;
   function group(title: string, list: Note[]) {
     return !!list.length && <section className="nt-section">
-      <h2>{title} <small>{list.length}</small></h2>
+      <h2 className="text-ink">{title} <small className="meta-chip">{list.length}</small></h2>
       {list.map(n => card(n))}
     </section>;
   }
@@ -129,43 +130,73 @@ export default function NotesBoard({ session, members, board, refresh }: {
   const targets = current ? readers(current,members,current.author_id) : [];
   const owner = current && current.author_id===me && !current.archived;
   const close = () => { if (!busy) open(null); };
-  return <main className="nt-board">
-    <header className="nt-row">
-      <PageBackLink href="/chat" label={t("commonBackToChat")} />
-      <h1 className="page-title min-w-0 flex-1">{label.name}
-        <svg aria-hidden="true" className="ml-1 inline h-6 w-6"><use href="/ui-icons/notes.svg#sprig" /></svg>
-      </h1>
-      <button aria-label={l.search} aria-expanded={search} className="nt-tool"
-        onClick={() => { toggleSearch(!search); setQuery(""); }}><MagnifyingGlassIcon /></button>
-      <button className="nt-tool relative" aria-label={label.inbox+(unread ? " "+unread : "")}
-        onClick={() => open("inbox")}><BellIcon />{!!unread && <b className="nt-count">{unread}</b>}</button>
-    </header>
-    {search && <input type="search" autoFocus className="field mt-2" aria-label={l.search}
+  const empty = !notes.some(n => n.kind !== "template") && !pendingOnly && !filter && !query.trim();
+  const newButton = (
+    <button className="btn-primary native-press" onClick={() => begin(newDraft("text"))}>
+      <PlusIcon className="h-5 w-5 shrink-0" aria-hidden />{l.new}
+    </button>
+  );
+  const templatesButton = (
+    <button className="btn-secondary native-press" onClick={() => open("templates")}>
+      <RectangleStackIcon className="h-5 w-5 shrink-0" aria-hidden />{l.templates}
+    </button>
+  );
+  return <main className={empty ? "app-page nt-board" : "app-page nt-board !pb-0"}>
+    <PageHeader title={label.name} backLabel={t("commonBackToChat")} action={
+      <div className="flex shrink-0 items-center gap-2">
+        <button aria-label={l.search} aria-expanded={search} className="tool-icon-button native-press"
+          onClick={() => { toggleSearch(!search); setQuery(""); }}>
+          <MagnifyingGlassIcon className="tool-icon" aria-hidden />
+        </button>
+        <button className="tool-icon-button native-press relative" aria-label={label.inbox+(unread ? " "+unread : "")}
+          onClick={() => open("inbox")}>
+          <BellIcon className="tool-icon" aria-hidden />
+          {!!unread && <b className="nt-count">{unread}</b>}
+        </button>
+      </div>
+    } />
+    {search && <input type="search" autoFocus className="field mb-3" aria-label={l.search}
       placeholder={l.search} value={query} onChange={e => setQuery(e.target.value)} />}
-    <div className="nt-tabs" role="group" aria-label={l.category}>
-      {["",...labels].map(c => <button key={c} aria-pressed={!pendingOnly && filter===c}
+    {!empty && <div className="nt-tabs flex flex-wrap gap-1.5" role="group" aria-label={l.category}>
+      {["",...labels].map(c => <button className="choice-button" key={c} aria-pressed={!pendingOnly && filter===c}
         onClick={() => { setPending(false); setFilter(c); }}>{categoryLabel(c,l) || l.all}</button>)}
-      <button aria-pressed={pendingOnly} onClick={() => setPending(!pendingOnly)}>{l.pending}</button>
-    </div>
+      <button className="choice-button" aria-pressed={pendingOnly} onClick={() => setPending(!pendingOnly)}>{l.pending}</button>
+    </div>}
     {!panel && !editor && errorView}
     {group(l.pending,pending)}
     {group(l.text,text)}
-    {!!completed.length && <section className="nt-section"><h2>{label.completed} <small>{completed.length}</small></h2>
+    {!!completed.length && <section className="nt-section"><h2 className="text-ink">{label.completed} <small className="meta-chip">{completed.length}</small></h2>
       <div className="nt-summaries">{completed.map(summary)}</div>
     </section>}
     {!!history.length && <details className="nt-section">
       <summary className="cursor-pointer py-3 font-semibold">{l.past} ({history.length})</summary>
       <div className="nt-summaries">{history.map(summary)}</div>
     </details>}
-    {!pending.length && !text.length && !completed.length && <div className="nt-empty">
-      <Art sticker="book" /><p>{query || filter || pendingOnly ? l.missing : l.empty}</p>
-    </div>}
+    {empty ? (
+      <PageEmptyState title={l.emptyTitle} description={l.empty} icon={
+        <span className="relative">
+          <ClipboardDocumentListIcon className="h-8 w-8" />
+          <svg className="absolute -right-1.5 -top-1 h-4 w-4 rounded-full bg-brand-50">
+            <use href="/ui-icons/notes.svg#sprig" />
+          </svg>
+        </span>
+      }>
+        {newButton}
+        {templatesButton}
+      </PageEmptyState>
+    ) : !pending.length && !text.length && !completed.length && !history.length && (
+      <PageEmptyState title={l.missing} icon={<MagnifyingGlassIcon className="h-8 w-8" />}>
+        <button className="btn-secondary" onClick={() => { setPending(false); setFilter(""); setQuery(""); }}>
+          {t("scheduleClearFilters")}
+        </button>
+      </PageEmptyState>
+    )}
     {notice && <div className="nt-toast" role="status">{notice.text}
       {notice.undo && <button onClick={() => { act(notice.undo!); say(undefined); }}>{l.undo}</button>}</div>}
-    <footer className="nt-footer">
-      <button className="btn-secondary" onClick={() => open("templates")}><RectangleStackIcon />{l.templates}</button>
-      <button className="btn-primary" onClick={() => begin(newDraft("text"))}><PlusIcon />{l.new}</button>
-    </footer>
+    {!empty && <footer className="nt-footer sticky bottom-0 mt-auto grid grid-cols-2 gap-2 bg-canvas">
+      {templatesButton}
+      {newButton}
+    </footer>}
     {panel==="templates" && <NoteSheet title={l.templates} close={close}>
       <button className="btn-secondary w-full" onClick={() => begin(newDraft("template"))}><PlusIcon className="h-5 w-5" />{l.newTemplate}</button>
       {[...mine,...allTemplates].map(n => <div key={n.id || n.title} className="nt-row nt-template">

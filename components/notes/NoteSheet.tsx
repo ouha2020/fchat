@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useId, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useId, type ReactNode } from "react";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 import { useLanguage } from "../LanguageProvider";
 import Xiaoya from "../ui/Xiaoya";
@@ -18,7 +18,8 @@ export default function NoteSheet({ title, close, action, children }: {
   const { t } = useLanguage();
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useId();
-  useEffect(() => {
+  // Close the dialog while it is still mounted so the browser can restore focus.
+  useLayoutEffect(() => {
     const node = ref.current!;
     const viewport = window.visualViewport;
     const fit = () => {

@@ -17,6 +17,7 @@ import { NoteShares } from "@/components/notes/NoteShare";
 import { noteLabel } from "@/lib/notes/labels";
 import { isNoteRequest } from "@/lib/notes/intent";
 import { useNoteBoard } from "@/lib/notes/useNoteBoard";
+import { noteUnreadCount } from "@/lib/notes/model";
 import { foregroundInterval, inForeground } from "@/lib/foreground";
 import Xiaoya, { XiaoyaGreeting } from "@/components/ui/Xiaoya";
 import ChatInput, { type ChatComposerHandle } from "@/components/ChatInput";
@@ -2385,7 +2386,7 @@ function ChatContent() {
     [dismissedImportantIds, importantByMessageId],
   );
 
-  const noteUnread = noteBoard?.inbox.filter(n => !n.read).length ?? 0;
+  const noteUnread = noteBoard ? noteUnreadCount(noteBoard) : 0;
   const noticeCount = visibleImportantNotifications.length + noteUnread;
   const bellLabel = noteUnread ? noteLabel[language].inbox + " " + noteUnread + " · " + t("settingsPushTitle") : noticeCount
     ? t("importantExpand") + " " + t("importantTitle") + " " + t("importantCount", { count: noticeCount }) + " · " + t("settingsPushTitle")

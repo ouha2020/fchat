@@ -53,7 +53,7 @@ function Entry() {
     return () => { alive = false; unwatch(); };
   }, [router]);
 
-  if (issue || failed) return <main className="app-page">
+  if (issue || (failed && !board)) return <main className="app-page">
     <PageHeader title={noteLabel[language].name} backLabel={t("commonBackToChat")} />
     <div className="section-card text-center">
       <p className="text-sm leading-relaxed text-slate-600" role="alert">{noteCopy[language].error}</p>
@@ -61,5 +61,5 @@ function Entry() {
     </div>
   </main>;
   if (!identity || !people || !board) return <AppLoading message={t("commonLoading")} />;
-  return <NotesBoard session={identity} members={people} board={board} refresh={refresh} />;
+  return <NotesBoard session={identity} members={people} board={board} refresh={refresh} offline={!!failed} />;
 }

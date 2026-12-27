@@ -36,7 +36,7 @@ async function mock(page: Page, notes: Note[]) {
       notify=!!row.completed_at && row.notify && row.audience?.length!==0;
       row.revision++;
     }
-    return route.fulfill({json:{id:d.id ?? itemB,notify}});
+    return route.fulfill({json:{id:d.id ?? itemB,notify,completed:action==="tick" && !!row?.completed_at}});
   });
   await page.route("**/api/notes/notify", route => {
     deliveries.push(route.request().postDataJSON().noteId);
@@ -399,11 +399,184 @@ test("photos and recorded audio can be previewed and inserted without uploading 
   await btn(page,"插入便签").click();
   await expect(page.locator(".nt-attachment audio")).toBeVisible();
   expect(uploads).toHaveLength(0);
+  // Neither a failed sync nor the retry should remount the editor or upload pending blobs.
+  let offline=true;
+  await page.route("**/rest/v1/rpc/list_note_board",route=>offline ?
+    route.fulfill({status:503,json:{message:"temporary"}}) : route.fallback());
+  await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+  const draft=page.getByRole("dialog",{name:"新建便签"});
+  await expect(draft.getByRole("alert")).toContainText("草稿暂留");
+  await expect(photo).toBeVisible();
+  await expect(draft.locator("audio")).toBeVisible();
+  const paragraph="今天去公园".repeat(39);
+  await page.getByLabel("写点什么…").fill(paragraph);
+  offline=false;
+  await draft.getByRole("button",{name:"重试"}).click();
+  await expect(draft.getByRole("button",{name:"保存"})).toBeVisible();
+  await expect(page.getByLabel("写点什么…")).toHaveValue(paragraph);
+  expect(uploads).toHaveLength(0);
   await btn(page,"保存").click();
   await expect.poll(()=>writes.length).toBe(1);
   expect(uploads).toHaveLength(2);
   expect(writes[0]).toMatchObject({action:"save_blocks",blocks:[
-    {type:"text",text:"听听看"},{type:"image",file:expect.stringMatching(/\.png$/)},
+    {type:"text",text:paragraph},{type:"image",file:expect.stringMatching(/\.png$/)},
     {type:"audio",file:expect.stringMatching(/\.webm$/)},
   ]});
+});
+
+test("two items can be checked while the first request is pending, with one confirmed completion", async ({ page }) => {
+  const note = sample();
+  delete note.items[3].by;
+  const { writes, deliveries } = await mock(page, [note]);
+  let unblock!: () => void;
+  const first = new Promise<void>(resolve => { unblock = resolve; });
+  await page.route("**/rest/v1/rpc/change_note", async route => {
+    if (route.request().postDataJSON().p_data.item === "item-3") await first;
+    await route.fallback();
+  });
+  await page.goto("/notes");
+  const a = page.getByRole("checkbox", { name: note.items[3].text });
+  const b = page.getByRole("checkbox", { name: note.items[4].text });
+  try {
+    await a.click();
+    await expect(a).toBeChecked();
+    await expect(a).toBeDisabled();
+    await expect(b).toBeEnabled();
+    await b.click();
+    await expect(b).toBeChecked();
+    await expect(page.locator(".nt-toast")).toHaveCount(0);
+    expect(deliveries).toHaveLength(0);
+  } finally { unblock(); }
+  await expect(btn(page, "撤销")).toBeVisible();
+  expect(writes.map(w => w.revision)).toEqual([1, 2]);
+  await expect.poll(() => deliveries).toEqual([note.id]);
+});
+
+for (const rename of [true, false]) {
+  test("an overlapping family edit " + (rename ? "protects the renamed item" : "retries only the unrelated change"), async ({ page }) => {
+    const note = sample();
+    delete note.items[3].by;
+    const { writes, deliveries } = await mock(page, [note]);
+    let attempts = 0;
+    await page.route("**/rest/v1/rpc/change_note", async route => {
+      if (attempts++) return route.fallback();
+      note.revision++;
+      if (rename) note.items[4].text = "已修改的任务";
+      else note.items[3].by = otherMemberId;
+      return route.fulfill({ status: 400, json: { code: "P0001", message: "note_changed" } });
+    });
+    await page.goto("/notes");
+    await page.getByRole("checkbox", { name: "把作业放进书包" }).click();
+    if (rename) {
+      await expect(page.getByRole("alert")).toContainText("清单项已变化");
+      await expect(page.getByRole("checkbox", { name: "已修改的任务" })).not.toBeChecked();
+      expect(writes).toEqual([]);
+      expect(deliveries).toEqual([]);
+      expect(attempts).toBe(1);
+    } else {
+      await expect(btn(page, "撤销")).toBeVisible();
+      expect(writes).toEqual([expect.objectContaining({ action: "tick", revision: 2, item: "item-4" })]);
+      expect(attempts).toBe(2);
+      await expect.poll(() => deliveries).toEqual([note.id]);
+    }
+  });
+}
+
+test("a resident editor defers the latest notification and a revoked deep link never displays stale details", async ({ page }) => {
+  const a = sample();
+  const b = { ...sample(), id: itemB, title: "准备午餐" };
+  const { board } = await mock(page, [a, b]);
+  await page.goto("/notes");
+  await btn(page, "新建便签").click();
+  const body = page.getByLabel("写点什么…");
+  await body.fill("保留这段文字");
+  await page.evaluate(({ familyId, ids }) => {
+    for (const noteId of ids) navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: {
+      familyId, noteId, type: "family-chat:notes-changed", openedFromNotification: true,
+    } }));
+  }, { familyId: session.family_id, ids: [itemA, itemB] });
+  await expect(body).toHaveValue("保留这段文字");
+  await expect(page.getByText("编辑结束后将打开新的便签动态")).toBeVisible();
+  await btn(page, "保存").click();
+  await expect(page.getByRole("dialog")).toContainText(b.title);
+  await expect(page).toHaveURL(/notes\?item=.*002$/);
+  board.notes = board.notes.filter(n => n.id !== a.id);
+  await page.evaluate(id => window.history.pushState({}, "", "/notes?item=" + id), a.id);
+  await expect(page.getByRole("dialog")).toContainText("便签已不可用");
+  await expect(page.getByRole("dialog")).not.toContainText(a.title);
+});
+
+test("paging is lazy, opens older occurrences directly and shares downloads only between visible copies", async ({ page }) => {
+  const file = crypto.randomUUID() + ".png";
+  const current = { ...sample(), blocks: [{ type: "image" as const, id: "img", file }] };
+  const older = { ...sample(), id: itemB, title: "昨天打卡", archived: true };
+  const { board } = await mock(page, [current]);
+  Object.assign(board, { nonce: "v1", history_count: 31, unread_count: 38 });
+  let historyReads = 0;
+  let downloads = 0;
+  await page.route("**/api/notes/media", route => {
+    downloads++;
+    return route.fulfill({ contentType: "image/png", body: testPng });
+  });
+  await page.route("**/rest/v1/rpc/list_note_board", route => {
+    const { p_page: query } = route.request().postDataJSON();
+    if (query.view === "item") return route.fulfill({ json: { notes: query.id === older.id ? [older] : [], inbox: [] } });
+    if (query.view !== "history") return route.fallback();
+    historyReads++;
+    const summary = { id: itemB, title: older.title, sticker: "book", day: older.day, total: 5, checked: 4 };
+    return route.fulfill({ json: query.before ? { rows: [summary], next: null } : {
+      rows: Array.from({ length: 30 }, (_, i) => ({ ...summary, title: "历史 " + i, id: crypto.randomUUID() })),
+      next: { date: older.day, id: itemA },
+    } });
+  });
+  await page.goto("/notes");
+  await expect(btn(page, "完成动态 38")).toBeVisible();
+  await expect(page.locator(".nt-attachment img")).toBeVisible();
+  await btn(page, current.title).click();
+  await expect(page.getByRole("dialog").locator(".nt-attachment img")).toBeVisible();
+  expect(downloads).toBe(1);
+  await btn(page, "取消").click();
+  expect(historyReads).toBe(0);
+  await expect(page.locator("details .nt-summary")).toHaveCount(0);
+  await page.locator("details summary").click();
+  await expect(page.locator("details .nt-summary")).toHaveCount(30);
+  await btn(page, "查看更多").click();
+  await expect(page.locator("details .nt-summary")).toHaveCount(31);
+  await page.getByRole("button", { name: /昨天打卡/ }).click();
+  await expect(page.getByRole("dialog")).toContainText(older.title);
+  expect(historyReads).toBe(2);
+});
+
+test("a denied board read clears an active editor and cannot use the legacy route", async ({ page }) => {
+  const { writes } = await mock(page, []);
+  await page.goto("/notes");
+  await btn(page, "新建便签").click();
+  await page.getByLabel("写点什么…").fill("仅限当前身份的草稿");
+  const requests: unknown[] = [];
+  await page.route("**/rest/v1/rpc/list_note_board", route => {
+    requests.push(route.request().postDataJSON().p_page);
+    return route.fulfill({ status: 403, json: { code: "P0001", message: "unauthorized" } });
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(requests).toEqual([{ view: "board" }]);
+  expect(writes).toHaveLength(0);
+});
+
+test("a missing database overload falls back to legacy notes and keeps folded history out of the DOM", async ({ page }) => {
+  const rows = Array.from({ length: 1095 }, (_, i) => ({
+    ...sample(), id: crypto.randomUUID(), archived: true, title: "过往" + i,
+  }));
+  await mock(page, [sample(), ...rows]);
+  await page.route("**/rest/v1/rpc/list_note_board", route => route.request().postDataJSON().p_page ?
+    route.fulfill({ status: 404, json: { code: "PGRST202", message: "missing overload" } }) : route.fallback());
+  await page.goto("/notes");
+  const summary = page.locator("details summary");
+  await expect(summary).toContainText("1095");
+  await expect(page.locator("details button")).toHaveCount(0);
+  await summary.click();
+  await expect(page.locator("details .nt-summary")).toHaveCount(30);
+  await summary.click();
+  await expect(page.locator("details button")).toHaveCount(0);
 });

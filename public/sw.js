@@ -146,6 +146,11 @@ self.addEventListener("notificationclick", (event) => {
     : baseUrl;
   const absoluteUrl = new URL(targetUrl, self.location.origin).href;
   const targetPath = new URL(targetUrl, self.location.origin).pathname;
+  const noteTarget = data.type === "note-complete" ? new URL(absoluteUrl) : null;
+  const noteId = noteTarget?.origin === self.location.origin && targetPath === "/notes"
+    ? noteTarget.searchParams.get("item") : null;
+  if (noteTarget && (!familyId || !noteId ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(noteId))) return;
 
   event.waitUntil(
     clients
@@ -159,6 +164,13 @@ self.addEventListener("notificationclick", (event) => {
               clientUrl.pathname === targetPath &&
               "focus" in client
             ) {
+              if (noteId) {
+                // Never navigate an existing editor away from its unsaved draft.
+                const target = (await client.focus()) || client;
+                const accepted = await postNoteClick(target, familyId, noteId);
+                if (accepted) return target;
+                continue;
+              }
               let targetClient = client;
               if ("navigate" in client && client.url !== absoluteUrl) {
                 targetClient =
@@ -189,6 +201,26 @@ self.addEventListener("notificationclick", (event) => {
       }),
   );
 });
+
+function postNoteClick(client, familyId, noteId) {
+  const message = { type: "family-chat:notes-changed", familyId, noteId, openedFromNotification: true };
+  if (typeof MessageChannel === "undefined") {
+    client.postMessage(message);
+    return Promise.resolve(true);
+  }
+  // An old or still loading page may not handle clicks. Let openWindow use the deep link.
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const finish = accepted => {
+      clearTimeout(timer);
+      channel.port1.close();
+      resolve(accepted);
+    };
+    const timer = setTimeout(() => finish(false), 1100);
+    channel.port1.onmessage = event => finish(event.data === true);
+    client.postMessage(message, [channel.port2]);
+  });
+}
 
 function readPushData(event) {
   try {
@@ -362,7 +394,7 @@ function shouldCloseChatNotification(
   const isScheduleReminder =
     data.type === "schedule-reminder" || Boolean(data.scheduleItemId);
 
-  if (isScheduleReminder) return false;
+  if (isScheduleReminder || data.type === "note-complete") return false;
   if (familyId && notificationFamilyId !== familyId) return false;
 
   if (closeAllForFamily) return true;

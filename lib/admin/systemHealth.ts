@@ -183,6 +183,7 @@ const REQUIRED_COLUMNS: ExpectedColumn[] = [
   column("families", "join_enabled"),
   column("families", "is_disabled", "admin_console_mvp"),
   column("family_notes", "blocks", "mixed_notes"),
+  column("family_notes", "missed_days", "notes_paging"),
   column("family_members", "user_id", "auth_family_code_flow"),
   column("family_members", "member_token_hash"),
   column("family_members", "access_token_hash", "family_code_token_security"),
@@ -227,7 +228,7 @@ const REQUIRED_COLUMNS: ExpectedColumn[] = [
 const REQUIRED_FUNCTIONS: ExpectedFunction[] = [
   fn("resolve_note_media", ["p_member_id uuid", "p_member_token text", "p_note_id uuid", "p_file text"], "mixed_notes", false),
   fn("claim_note_push", ["p_note_id uuid", "p_actor_id uuid"], "family_notes", false),
-  fn("list_note_board", ["p_member_id uuid", "p_member_token text", "p_chat boolean"], "family_notes"),
+  fn("list_note_board", ["p_member_id uuid", "p_member_token text", "p_chat boolean", "p_page jsonb"], "notes_paging"),
   fn("change_note", ["p_member_id uuid", "p_member_token text", "p_action text", "p_data jsonb"], "family_notes"),
   fn("validate_member", ["p_member_id uuid", "p_member_token text"]),
   fn("send_message", ["p_member_id uuid", "p_member_token text"]),
@@ -392,6 +393,7 @@ const MESSAGE_PRIVACY_ROLES = ["anon", "authenticated"] as const;
 const REQUIRED_MIGRATIONS = [
   "family_notes",
   "mixed_notes",
+  "notes_paging",
   "message_delta_sync",
   "private_whisper_messages",
   "message_recipients_inbox",

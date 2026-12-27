@@ -6,6 +6,8 @@ declare
   ids uuid[]:=array[gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid()];
   tokens text[]:='{}'; note uuid; msg uuid; new_id uuid;
   row_id uuid:=gen_random_uuid(); item_id uuid:=gen_random_uuid(); data jsonb; response jsonb;
+  folder text:=f::text||'/'||ids[1]::text||'/';
+  photo text:=gen_random_uuid()::text||'.jpg'; voice text:=gen_random_uuid()::text||'.webm';
 begin
   insert into families(id,name,family_code,admin_password_hash)
     values(f,'Test notes',upper(left(gen_random_uuid()::text,8)),hash_secret('test password')),
@@ -15,6 +17,8 @@ begin
     insert into family_members(id,family_id,nickname,role,member_token_hash,access_token_hash,is_admin)
       values(ids[i],case when i=4 then outsider else f end,'Reader '||i,'child',hash_secret(tokens[i]),hash_secret(tokens[i]),i=3);
   end loop;
+  insert into storage.objects(id,bucket_id,name) values
+    (gen_random_uuid(),'note-media',folder||photo),(gen_random_uuid(),'note-media',folder||voice);
   set local role anon;
   begin perform 1 from family_notes; raise exception 'direct table access'; exception when insufficient_privilege then null; end;
   begin perform claim_note_push(); raise exception 'public push claim'; exception when insufficient_privilege then null; end;
@@ -23,9 +27,20 @@ begin
   data:=jsonb_build_object('kind','list','title','mixed','color',0,'audience',array[ids[2]],
     'items',jsonb_build_array(jsonb_build_object('id',item_id,'text','last')),
     'blocks',jsonb_build_array(jsonb_build_object('id',row_id,'type','text','text','keep me'),
-                              jsonb_build_object('id',item_id,'type','item')));
+                              jsonb_build_object('id',item_id,'type','item'),
+                              jsonb_build_object('id',gen_random_uuid(),'type','image','file',photo),
+                              jsonb_build_object('id',gen_random_uuid(),'type','audio','file',voice,'seconds',60)));
+  begin
+    perform change_note(ids[1],tokens[1],'save_blocks',jsonb_set(data,'{blocks,3,seconds}','61'));
+    raise exception 'accepted recording longer than 60 seconds';
+  exception when raise_exception then if sqlerrm<>'invalid_note_audio' then raise; end if; end;
+  begin
+    perform change_note(ids[2],tokens[2],'save_blocks',data||jsonb_build_object('audience','[]'::jsonb));
+    raise exception 'accepted files owned by another member';
+  exception when raise_exception then if sqlerrm<>'invalid_note_file' then raise; end if; end;
   note:=(change_note(ids[1],tokens[1],'save_blocks',data)->>'id')::uuid;
   response:=list_note_board(ids[2],tokens[2]);
+  if response->'mixed_notes' is distinct from 'true'::jsonb then raise exception 'missing editor capability'; end if;
   if response#>>'{notes,0,body}' is distinct from 'keep me' or response#>>'{notes,0,blocks,1,id}' is distinct from item_id::text
     then raise exception 'ordered content lost'; end if;
   begin
@@ -37,7 +52,25 @@ begin
       (data->'blocks')||jsonb_build_object('type','image','id',gen_random_uuid(),'file','../other.jpg')));
     raise exception 'untrusted media accepted';
   exception when raise_exception then if sqlerrm<>'invalid_note_file' then raise; end if; end;
-  perform change_note(ids[1],tokens[1],'delete',jsonb_build_object('id',note,'revision',1));
+  reset role;
+  set local role service_role;
+  if resolve_note_media(ids[2],tokens[2],note,photo) is distinct from folder||photo
+     or resolve_note_media(ids[2],tokens[2],note,voice) is distinct from folder||voice
+     or resolve_note_media(ids[3],tokens[3],note,photo) is not null
+     or resolve_note_media(ids[4],tokens[4],note,voice) is not null
+     or resolve_note_media(ids[2],tokens[2],gen_random_uuid(),voice) is not null
+    then raise exception 'incorrect attachment access'; end if;
+  reset role;
+  set local role anon;
+  perform change_note(ids[1],tokens[1],'save_blocks',data||jsonb_build_object('id',note,'revision',1,'audience','[]'::jsonb));
+  reset role;
+  set local role service_role;
+  if resolve_note_media(ids[2],tokens[2],note,voice) is not null
+     or resolve_note_media(ids[1],tokens[1],note,voice) is distinct from folder||voice
+    then raise exception 'attachment access not updated'; end if;
+  reset role;
+  set local role anon;
+  perform change_note(ids[1],tokens[1],'delete',jsonb_build_object('id',note,'revision',2));
   data:=jsonb_build_object('kind','list','title','test checklist','items',jsonb_build_array(
     jsonb_build_object('id',row_id,'text','first','by',ids[2]),jsonb_build_object('id',item_id,'text','last')),
     'color',0,'weekdays',array[1,2,3,4,5,6,7],'audience',array[ids[2]]);

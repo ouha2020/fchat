@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test, session, itemA, otherMemberId, itemB } from "./fixtures";
+import { expect, test, session, itemA, otherMemberId, itemB, testPng } from "./fixtures";
 import type { Note, NoteBoard } from "@/lib/notes/model";
 
 const sample = (): Note => ({
@@ -74,16 +74,20 @@ test("notes are third, text and items coexist, templates and selected sharing su
   await expect(page.getByLabel("清单项 2")).toHaveValue("证件和车票");
   await btn(page,"撤销").click();
   await expect(page.getByLabel("清单项 2")).toHaveCount(0);
-  await expect(btn(page,"仅自己")).toHaveAttribute("aria-pressed","true");
+  await expect(btn(page,"可见范围 · 仅自己")).toBeVisible();
   await btn(page,"保存").click();
   await expect(page.getByText("我的文字")).toBeVisible();
   expect(writes[0]).toMatchObject({action:"save_blocks",audience:[],body:"我的文字",kind:"list",
     blocks:[{type:"text",text:"我的文字"},{type:"item"}]});
   await btn(page,"清单模板").click();
   await page.getByRole("button",{name:/写作业打卡/}).click();
+  await btn(page,"可见范围 · 仅自己").click();
   await btn(page,"指定家人").click();
   await page.getByLabel("回归家人").check();
+  await btn(page,"确认").click();
+  await btn(page,"重复打卡 不重复").click();
   await btn(page,"每天").click();
+  await btn(page,"确认").click();
   await btn(page,"保存").click();
   await expect(btn(page,"写作业打卡")).toBeVisible();
   expect(writes[1]).toMatchObject({audience:[otherMemberId],weekdays:[1,2,3,4,5,6,7]});
@@ -164,12 +168,31 @@ for (const [language,width] of [["zh",360],["ja",390],["en",430]] as const) {
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     if (process.env.NOTES_SHOTS) await page.screenshot({path:"/tmp/nt-"+width+".png"});
     await page.locator(".nt-footer button").last().click();
-    await expect(page.getByRole("dialog")).toBeVisible();
-    await page.setViewportSize({width,height:390});
     const dialog=page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect.poll(()=>dialog.evaluate(node=>{
+      const sheet=node.getBoundingClientRect();
+      const title=node.querySelector("h2")!.getBoundingClientRect();
+      const paper=node.querySelector(".nt-edit")!.getBoundingClientRect();
+      const body=node.querySelector("textarea")!.getBoundingClientRect();
+      return Math.abs(title.left+title.width/2-sheet.left-sheet.width/2)<1
+        && paper.height>=sheet.height*.7 && body.height>=sheet.height*.5;
+    })).toBe(true);
+    await page.setViewportSize({width,height:390});
     await dialog.locator("textarea").focus();
     await expect.poll(()=>dialog.evaluate(node=>node.getBoundingClientRect().bottom<=innerHeight+1 && node.scrollWidth<=innerWidth)).toBe(true);
     await expect(dialog.locator(".btn-primary")).toBeInViewport();
+    await page.setViewportSize({width:360,height:640});
+    await page.evaluate(()=>{ document.documentElement.style.fontSize="22px"; });
+    await expect.poll(()=>dialog.evaluate(node=>{
+      const labels=node.querySelectorAll<HTMLElement>(".nt-options span");
+      const tools=node.querySelectorAll<HTMLButtonElement>(".nt-toolbar button");
+      return labels.length===2 && [...labels].every(label=>label.scrollWidth<=label.clientWidth+1)
+        && tools.length===5 && [...tools].every(tool=>{
+          const r=tool.getBoundingClientRect();
+          return r.width>=44 && r.height>=44 && r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight+1;
+        });
+    })).toBe(true);
   });
 }
 
@@ -223,4 +246,121 @@ test("an empty search can be cleared without losing the notes or the bottom acti
   await expect(page.locator(".nt-footer")).toBeInViewport({ ratio: 1 });
   await expect(btn(page, "清单模板")).toBeVisible();
   await expect(btn(page, "新建便签")).toBeVisible();
+});
+
+test("note preferences stay off the paper and cancelling never broadens the audience", async ({page}) => {
+  const {writes}=await mock(page,[]);
+  await page.goto("/notes");
+  await btn(page,"新建便签").click();
+  const body=page.getByLabel("写点什么…");
+  await body.fill("明天带上野餐垫");
+  expect((await body.boundingBox())!.height).toBeGreaterThan(160);
+  await expect(page.getByLabel("自定义",{exact:true})).toHaveCount(0);
+  await btn(page,"可见范围 · 仅自己").click();
+  await btn(page,"全家可见").click();
+  await page.keyboard.press("Escape");
+  await expect(btn(page,"可见范围 · 仅自己")).toBeFocused();
+  await btn(page,"分类").click();
+  await page.getByLabel("自定义",{exact:true}).fill("公园");
+  await btn(page,"确认").click();
+  await expect(btn(page,"分类 · 公园")).toBeVisible();
+  await btn(page,"纸张与贴纸").click();
+  await btn(page,"薄荷绿").click();
+  await btn(page,"露营").click();
+  await btn(page,"确认").click();
+  await expect(body).toHaveValue("明天带上野餐垫");
+  await btn(page,"保存").click();
+  await expect.poll(()=>writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({body:"明天带上野餐垫",audience:[],category:"公园",sticker:"trip",color:1});
+});
+
+test("legacy board upgrades in place without losing the draft or prematurely enabling media", async ({page}) => {
+  const {board,writes}=await mock(page,[]);
+  delete board.mixed_notes;
+  await page.goto("/notes");
+  await btn(page,"新建便签").click();
+  const body=page.getByLabel("写点什么…");
+  await body.fill("今天笔记");
+  await expect(btn(page,"图片")).toBeDisabled();
+  await expect(btn(page,"录音")).toBeDisabled();
+  await expect(page.getByText(/图片和录音暂不可用/)).toBeVisible();
+  await btn(page,"清单").click();
+  await page.getByLabel("清单项 1").fill("带上水杯");
+  await btn(page,"保存").click();
+  const warning=page.getByRole("dialog",{name:"新建便签"}).getByRole("alert");
+  await expect(warning).toContainText("便签升级中");
+  expect(writes).toHaveLength(0);
+  board.mixed_notes=true;
+  await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+  await expect(btn(page,"录音")).toBeEnabled();
+  await expect(btn(page,"图片")).toBeEnabled();
+  await expect(page.getByText(/图片和录音暂不可用/)).toHaveCount(0);
+  await expect(warning).toHaveCount(0);
+  await expect(body).toHaveValue("今天笔记");
+  await btn(page,"保存").click();
+  await expect.poll(()=>writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({action:"save_blocks",body:"今天笔记",items:[{text:"带上水杯"}]});
+});
+
+test("photos and recorded audio can be previewed and inserted without uploading before save", async ({page}) => {
+  const {writes}=await mock(page,[]);
+  await page.addInitScript(()=>{
+    navigator.mediaDevices.getUserMedia=async()=>{
+      const ctx=new AudioContext();
+      const stream=ctx.createMediaStreamDestination();
+      const oscillator=ctx.createOscillator();
+      oscillator.connect(stream);
+      oscillator.start();
+      return stream.stream;
+    };
+  });
+  const uploads:string[]=[];
+  await page.route("**/api/notes/media",async route=>{
+    const request=route.request();
+    if(request.headers()["content-type"].includes("multipart/form-data")){
+      const audio=request.postDataBuffer()!.includes("audio/webm");
+      const file=crypto.randomUUID()+(audio?".webm":".png");
+      uploads.push(file);
+      return route.fulfill({json:{file}});
+    }
+    return route.fulfill({contentType:"image/png",body:testPng});
+  });
+  await page.goto("/notes");
+  await btn(page,"新建便签").click();
+  await page.getByLabel("写点什么…").fill("听听看");
+  const [chooser]=await Promise.all([page.waitForEvent("filechooser"),btn(page,"图片").click()]);
+  await chooser.setFiles({name:"test.png",mimeType:"image/png",buffer:testPng});
+  const photo=page.locator(".nt-attachment img");
+  await expect(photo).toBeVisible();
+  await expect.poll(()=>photo.evaluate(img=>{
+    const row=img.closest(".nt-block")!;
+    const picture=img.getBoundingClientRect();
+    const menu=row.querySelector(".nt-tool")!.getBoundingClientRect();
+    return picture.width>=row.clientWidth-1 && menu.width>=44 && menu.height>=44
+      && menu.right<=picture.right && menu.bottom<=picture.bottom;
+  })).toBe(true);
+  await btn(page,"更多操作 2").click();
+  await expect(page.getByRole("dialog",{name:"更多操作"})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await photo.click();
+  await expect(page.getByRole("dialog",{name:"图片"})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await btn(page,"录音").click();
+  await btn(page,"开始录音").click();
+  await expect(page.locator(".nt-clock")).toContainText("00:01");
+  await btn(page,"暂停").click();
+  await btn(page,"继续").click();
+  await btn(page,"停止").click();
+  await expect(page.getByRole("dialog",{name:"录音试听"})).toBeVisible();
+  await expect.poll(()=>page.locator(".nt-recorder audio").evaluate(el=>(el as HTMLAudioElement).readyState)).toBeGreaterThan(0);
+  await btn(page,"插入便签").click();
+  await expect(page.locator(".nt-attachment audio")).toBeVisible();
+  expect(uploads).toHaveLength(0);
+  await btn(page,"保存").click();
+  await expect.poll(()=>writes.length).toBe(1);
+  expect(uploads).toHaveLength(2);
+  expect(writes[0]).toMatchObject({action:"save_blocks",blocks:[
+    {type:"text",text:"听听看"},{type:"image",file:expect.stringMatching(/\.png$/)},
+    {type:"audio",file:expect.stringMatching(/\.webm$/)},
+  ]});
 });

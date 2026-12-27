@@ -7,13 +7,6 @@
   overflow-wrap: anywhere;
   accent-color: #477933;
 }
-.nt-board {
-  margin: auto;
-  max-width: 34rem;
-  padding: max(env(safe-area-inset-top), 14px) max(env(safe-area-inset-right), 16px)
-    calc(env(safe-area-inset-bottom) + 7.5rem) max(env(safe-area-inset-left), 16px);
-  min-height: 100dvh;
-}
 .nt-row, .nt-bar, .nt-foot, .nt-field, .nt-action, .nt-inline, .nt-meta, .nt-picker, .nt-members {
   display: flex;
   align-items: center;
@@ -31,8 +24,7 @@
   border-radius: 999px;
 }
 .nt-tool:hover, .nt-action:hover { background: #ffffff88; }
-.nt-board header .nt-tool { background: white; border: 1px solid var(--line); }
-.nt-tool svg, .nt-action svg, .nt-inline svg, .nt-footer svg, .nt-picker button > svg:not(.nt-art) {
+.nt-tool svg, .nt-action svg, .nt-inline svg, .nt-picker button > svg:not(.nt-art) {
   width: 1.35rem;
   height: 1.35rem;
   flex: none;
@@ -50,28 +42,13 @@
   font-size: .75rem;
   line-height: 1.25rem;
 }
-.nt-tabs {
-  display: flex;
-  gap: 6px;
-  padding: 16px 2px 4px;
-  flex-wrap: wrap;
-}
-.nt-tabs button {
-  flex: none;
-  padding-inline: .625rem;
-  max-width: 100%;
-  min-height: 44px;
-  background: #eff0e8;
-  color: #475343;
-  border-radius: 999px;
-  font-weight: 600;
-}
-.nt-tabs [aria-pressed=true] { background: #365833; color: white; }
-.nt-section { margin-top: 1.2rem; }
+.nt-tabs .choice-button { flex: auto; padding-inline: .5rem; }
+.nt-section { margin-top: 1rem; }
 .nt-section h2, .nt-sheet h3 { font-weight: 700; margin-bottom: .5rem; }
-.nt-section h2 { display: flex; align-items: center; gap: .5rem; color: #415740; }
-.nt-section h2::after { content: ""; height: 1px; flex: 1; background: var(--line); }
-.nt-section h2 small { background: #e4edd8; border-radius: 12px; font-size: .75rem; padding: 1px 7px; }
+.nt-section h2 { display: flex; align-items: center; gap: .5rem; }
+.nt-section :is(button, input, summary) {
+  scroll-margin-bottom: calc(env(safe-area-inset-bottom) + 5.5rem);
+}
 .nt-board [data-color="0"], .nt-sheet [data-color="0"] { --tint: #fff3c6; --edge: #ead18a; }
 .nt-board [data-color="1"], .nt-sheet [data-color="1"] { --tint: #e2f2df; --edge: #b7d9a6; }
 .nt-board [data-color="2"], .nt-sheet [data-color="2"] { --tint: #e1f0fa; --edge: #a3cae3; }
@@ -169,22 +146,13 @@
 .nt-summary small, .nt-hint { color: #596555; font-size: .875rem; margin-top: .25rem; }
 .nt-summary .nt-art { width: 48px; height: 48px; }
 .nt-event[data-unread=true] { background: #eff6e6; border-radius: 16px; }
-.nt-empty { display: grid; justify-items: center; gap: 1rem; margin-top: 14svh; color: #556551; }
-.nt-empty .nt-art { width: 100px; height: 100px; }
 .nt-footer {
-  position: fixed;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(100%,34rem);
-  padding: 12px max(16px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
-  display: grid;
-  grid-template-columns: minmax(0,1fr) minmax(0,1.15fr);
-  gap: .625rem;
-  background: var(--paper);
-  border-top: 1px solid var(--line);
+  padding-block: .75rem max(.75rem, env(safe-area-inset-bottom));
 }
-.nt-footer button { min-height: 52px; padding-inline: .5rem; white-space: normal; }
+.nt-footer button { padding-inline: .5rem; }
+@media (max-height: 430px) {
+  .nt-footer { position: static; }
+}
 .nt-sheet {
   position: fixed;
   inset: auto 0 0;
@@ -222,12 +190,11 @@
 .nt-picker .nt-art { width: 36px; height: 36px; }
 .nt-members label { display: flex; align-items: center; gap: 6px; min-height: 44px; }
 .nt-error { position: sticky; top: 0; background: var(--paper); padding: 6px; color: #9f231b; z-index: 1; }
-.nt-toast { position: fixed; bottom: calc(env(safe-area-inset-bottom) + 6.25rem); left: 50%; transform: translateX(-50%); width: max-content; max-width: 90%; border-radius: 18px; background: #253224; color: white; padding: .6rem 1rem; }
+.nt-toast { position: fixed; z-index: 1; bottom: calc(env(safe-area-inset-bottom) + 6.25rem); left: 50%; transform: translateX(-50%); width: max-content; max-width: 90%; border-radius: 18px; background: #253224; color: white; padding: .6rem 1rem; }
 .nt-toast button { margin-left: 12px; min-height: 44px; color: #d2ff9f; }
 @media (max-width: 370px) {
   .nt-contents .nt-art { width: 40px; height: 40px; }
   .nt-picker button { width: 40px; }
   .nt-picker { gap: 3px; }
   .nt-paper { padding-inline: 12px; }
-  .nt-footer svg { display: none; }
 }

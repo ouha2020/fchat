@@ -169,3 +169,54 @@ for (const [language,width] of [["zh",360],["ja",390],["en",430]] as const) {
     await expect(dialog.locator(".btn-primary")).toBeInViewport();
   });
 }
+
+test("empty notes and album use the same mobile margins, header and empty card", async ({ page }) => {
+  async function measure(path: "album" | "notes") {
+    await page.goto("/" + path);
+    const card = page.locator(".app-page section").first();
+    await expect(card.getByRole("heading", { level: 2 })).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const frames = [];
+    for (const [width, height] of [[360, 640], [390, 844], [430, 932], [448, 996]]) {
+      await page.setViewportSize({ width, height });
+      const box = await card.boundingBox();
+      expect(box!.y + box!.height).toBeLessThanOrEqual(height);
+      const back = page.locator("[data-page-back]");
+      await expect(back).toHaveAttribute("href", "/chat");
+      frames.push({ back: await back.boundingBox(), left: box!.x, width: box!.width });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      if (process.env.NOTES_SHOTS) await page.screenshot({ path: "/tmp/fchat-" + path + "-empty-" + width + ".png" });
+    }
+    return frames;
+  }
+  const album = await measure("album");
+  expect(await measure("notes")).toEqual(album);
+  await expect(page.getByRole("heading", { name: "还没有便签" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "分类" })).toHaveCount(0);
+  await expect(btn(page, "新建便签")).toBeInViewport();
+  await btn(page, "清单模板").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(btn(page, "清单模板")).toBeFocused();
+});
+
+test("an empty search can be cleared without losing the notes or the bottom actions", async ({ page }) => {
+  const other = { ...sample(), id: itemB, title: "阅读打卡", color: 1, sticker: "sprout" as const,
+    items: [{ id: "read", text: "安静读 15 分钟" }], audience: [] };
+  await mock(page, [sample(), other]);
+  await page.goto("/notes");
+  await expect(page.locator(".nt-paper")).toHaveCount(2);
+  if (process.env.NOTES_SHOTS) await page.screenshot({ path: "/tmp/fchat-notes-list-390.png" });
+  await btn(page, "购物").click();
+  await expect(page.getByText("没有找到便签")).toBeVisible();
+  await btn(page, "搜索便签").click();
+  const input = page.getByRole("searchbox");
+  await input.fill("找不到");
+  await btn(page, "清除筛选").click();
+  await expect(input).toHaveValue("");
+  await expect(btn(page, "全部")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".nt-paper")).toHaveCount(2);
+  await expect(page.locator(".nt-footer")).toBeInViewport({ ratio: 1 });
+  await expect(btn(page, "清单模板")).toBeVisible();
+  await expect(btn(page, "新建便签")).toBeVisible();
+});

@@ -1,4 +1,7 @@
 "use client";
+import type { LocalSession } from "@/lib/authLocal";
+import { orderedBlocks, type EditorBlock } from "@/lib/notes/blocks";
+import NoteAttachment from "./NoteAttachment";
 import { useState } from "react";
 import { ArrowPathIcon, BellIcon, BookmarkIcon, EllipsisHorizontalIcon, LockClosedIcon, UsersIcon } from "@heroicons/react/24/outline";
 import type { FamilyMember } from "@/types/member";
@@ -7,10 +10,11 @@ import { categoryLabel, noteCopy, schedule } from "@/lib/notes/copy";
 import { useLanguage } from "../LanguageProvider";
 import { Art } from "./NoteSheet";
 
-export default function NoteCard({ note, me, members, open, more, tick, busy, detail = false }: {
-  note: Note; me: string; members: FamilyMember[]; open?: () => void; more?: () => void;
+export default function NoteCard({ note, session, members, open, more, tick, busy, detail = false }: {
+  note: Note; session: LocalSession; members: FamilyMember[]; open?: () => void; more?: () => void;
   tick?: (row: NoteItem) => void; busy: boolean; detail?: boolean;
 }) {
+  const me = session.member_id;
   const { language } = useLanguage();
   const l = noteCopy[language];
   const [expanded, expand] = useState(false);
@@ -19,9 +23,11 @@ export default function NoteCard({ note, me, members, open, more, tick, busy, de
   const audience = readers(note, members, note.author_id);
   const recipients = [note.author_id, ...audience.map(m => m.id)].filter(id => id !== me).map(who);
   const scope = note.audience === null ? l.everyone : !note.audience.length ? l.private : recipients.join("、") || l.selected;
-  const title = note.title || (note.kind === "text" ? l.text : l.list);
+  const title = note.title || (note.kind === "text" ? l.untitled : l.list);
   const sorted = [...note.items].sort((a,b) => Number(!!a.by)-Number(!!b.by));
-  const folded = !detail && sorted.length>5;
+  const mixed = !!note.blocks?.length;
+  const blocks: EditorBlock[] = mixed ? orderedBlocks(note) : sorted.map(r=>({type:"item" as const,...r}));
+  const folded = !detail && blocks.length>5;
   const label = <>{note.pinned && <BookmarkIcon className="mr-1 inline h-4 w-4" />}{title}</>;
   const time = (stamp: string) => new Date(stamp).toLocaleTimeString(language,{ hour:"2-digit",minute:"2-digit",hour12:false });
   return <article className="nt-paper" data-color={note.color} aria-label={title}>
@@ -37,20 +43,22 @@ export default function NoteCard({ note, me, members, open, more, tick, busy, de
       {!note.archived && !done(note) && note.notify && !!recipients.length &&
         <span><BellIcon />{l.notify} {recipients.join("、")}</span>}
     </div>}
-    <div className="nt-contents">
+    <div className="nt-contents" data-mixed={mixed}>
       <div className="min-w-0 flex-1">
-        {note.kind==="text" && (detail ? <p className="whitespace-pre-wrap">{note.body}</p> :
+        {!mixed && note.kind==="text" && (detail ? <p className="whitespace-pre-wrap">{note.body}</p> :
           <button className="nt-body" aria-label={title} onClick={open}>{note.body}</button>)}
-        {sorted.slice(0,folded && !expanded ? 5 : undefined).map(r => (
-          <label className="nt-check" key={r.id}>
+        {blocks.slice(0,folded && !expanded ? 5 : undefined).map(r => {
+          if (r.type==="text") return <p key={r.id} className="nt-paragraph" data-style={r.style}>{r.text}</p>;
+          if (r.type!=="item") return <NoteAttachment key={r.id} session={session} noteId={note.id} media={r}/>;
+          return <label className="nt-check" key={r.id}>
             <input type="checkbox" checked={!!r.by} aria-label={r.text}
               disabled={busy || !tick || (!!r.by && r.by!==me)}
               onChange={() => tick?.(r)} />
             <span>{r.text}{r.by && <small>{who(r.by)} {r.at && time(r.at)}</small>}</span>
-          </label>
-        ))}
+          </label>;
+        })}
         {folded && <button className="nt-inline" aria-expanded={expanded} onClick={() => expand(!expanded)}>
-          {expanded ? l.less : l.detail+" ("+sorted.length+")"}</button>}
+          {expanded ? l.less : l.detail+" ("+blocks.length+")"}</button>}
       </div>
       <Art sticker={note.sticker} />
     </div>

@@ -12,8 +12,8 @@ export function Art({ sticker }: { sticker: Sticker }) {
     : <svg aria-hidden="true" className="nt-art"><use href={`/ui-icons/notes.svg#art-${sticker}`} /></svg>;
 }
 
-export default function NoteSheet({ title, close, action, children }: {
-  title: string; close: () => void; action?: ReactNode; children: ReactNode;
+export default function NoteSheet({ title, close, action, footer, children }: {
+  title: string; close: () => void; action?: ReactNode; footer?: ReactNode; children: ReactNode;
 }) {
   const { t } = useLanguage();
   const ref = useRef<HTMLDialogElement>(null);
@@ -36,8 +36,8 @@ export default function NoteSheet({ title, close, action, children }: {
       node.close();
     };
   }, []);
-  return <dialog ref={ref} className="nt-sheet" aria-labelledby={heading}
-    onCancel={e => { e.preventDefault(); close(); }}
+  return <dialog ref={ref} className={footer ? "nt-sheet nt-compose" : "nt-sheet"} aria-labelledby={heading}
+    onCancel={e => { e.preventDefault(); e.stopPropagation(); close(); }}
     onClick={e => { if (e.target === e.currentTarget) close(); }}>
     <div className="nt-bar">
       <button type="button" className="nt-tool" aria-label={t("commonCancel")} onClick={close}><XMarkIcon /></button>
@@ -45,5 +45,6 @@ export default function NoteSheet({ title, close, action, children }: {
       {action ?? <span className="w-11" />}
     </div>
     <div className="nt-scroll native-scroll">{children}</div>
+    {footer}
   </dialog>;
 }

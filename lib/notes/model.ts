@@ -2,7 +2,14 @@ import type { FamilyMember } from "@/types/member";
 
 export type Sticker = "" | "bag" | "trip" | "sprout" | "berry" | "book" | "cat";
 export interface NoteItem { id: string; text: string; by?: string; at?: string }
+export type NoteMedia = { type: "image" | "audio"; id: string; file: string; seconds?: number };
+export type NoteBlock = { type: "text"; id: string; text: string; style?: "plain" | "heading" | "bold" }
+  | { type: "item"; id: string } | NoteMedia;
 export interface NoteDraft {
+  blocks?: NoteBlock[];
+  // Editor-only source for previewing the author's own copy before its first save.
+  sourceNoteId?: string;
+  writeBlocks?: boolean;
   id?: string;
   revision?: number;
   kind: "text" | "list" | "template";
@@ -37,6 +44,7 @@ export interface Completion {
 }
 export interface Share { id: string; title: string; total: number; done: number }
 export interface NoteBoard {
+  mixed_notes?: boolean;
   topic: string;
   notes: Note[];
   inbox: Completion[];
@@ -67,6 +75,7 @@ export function done(n: NoteDraft) {
 export function savePayload(d: NoteDraft) {
   return {
     id: d.id, revision: d.revision, title: d.title.trim(), kind: d.kind, body: d.body.trim(),
+    ...(d.blocks?.length || d.writeBlocks ? {blocks:d.blocks ?? []} : {}),
     color: d.color, sticker: d.sticker, category: d.category.trim(), pinned: d.pinned, notify: d.notify,
     audience: d.kind === "template" ? [] : d.audience ?? "all",
     weekdays: d.kind === "list" ? d.weekdays : [],

@@ -18,6 +18,26 @@ begin
   set local role anon;
   begin perform 1 from family_notes; raise exception 'direct table access'; exception when insufficient_privilege then null; end;
   begin perform claim_note_push(); raise exception 'public push claim'; exception when insufficient_privilege then null; end;
+  begin perform resolve_note_media(ids[1],tokens[1],gen_random_uuid(),'anything.jpg');
+    raise exception 'browser resolved storage path'; exception when insufficient_privilege then null; end;
+  data:=jsonb_build_object('kind','list','title','mixed','color',0,'audience',array[ids[2]],
+    'items',jsonb_build_array(jsonb_build_object('id',item_id,'text','last')),
+    'blocks',jsonb_build_array(jsonb_build_object('id',row_id,'type','text','text','keep me'),
+                              jsonb_build_object('id',item_id,'type','item')));
+  note:=(change_note(ids[1],tokens[1],'save_blocks',data)->>'id')::uuid;
+  response:=list_note_board(ids[2],tokens[2]);
+  if response#>>'{notes,0,body}' is distinct from 'keep me' or response#>>'{notes,0,blocks,1,id}' is distinct from item_id::text
+    then raise exception 'ordered content lost'; end if;
+  begin
+    perform change_note(ids[1],tokens[1],'save',data||jsonb_build_object('id',note,'revision',1));
+    raise exception 'legacy save removed mixed note';
+  exception when raise_exception then if sqlerrm<>'note_changed' then raise; end if; end;
+  begin
+    perform change_note(ids[1],tokens[1],'save_blocks',data||jsonb_build_object('blocks',
+      (data->'blocks')||jsonb_build_object('type','image','id',gen_random_uuid(),'file','../other.jpg')));
+    raise exception 'untrusted media accepted';
+  exception when raise_exception then if sqlerrm<>'invalid_note_file' then raise; end if; end;
+  perform change_note(ids[1],tokens[1],'delete',jsonb_build_object('id',note,'revision',1));
   data:=jsonb_build_object('kind','list','title','test checklist','items',jsonb_build_array(
     jsonb_build_object('id',row_id,'text','first','by',ids[2]),jsonb_build_object('id',item_id,'text','last')),
     'color',0,'weekdays',array[1,2,3,4,5,6,7],'audience',array[ids[2]]);

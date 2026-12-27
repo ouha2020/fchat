@@ -18,6 +18,8 @@ import PageHeader from "../ui/PageHeader";
 import PageEmptyState from "../ui/PageEmptyState";
 import NoteSheet, { Art } from "./NoteSheet";
 import NoteEditor from "./NoteEditor";
+import { privateCopy } from "@/lib/notes/blocks";
+import NoteTimeline from "./NoteTimeline";
 import NoteCard from "./NoteCard";
 
 type Panel = "templates" | "more" | "share" | "view" | "delete" | "inbox";
@@ -33,7 +35,10 @@ export default function NotesBoard({ session, members, board, refresh }: {
   const [editor, edit] = useState<NoteDraft>();
   const [search, toggleSearch] = useState(false);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useState<string|null>(null);
+  const [categoriesOpen,showCategories] = useState(false);
+  const [completedOnly,setCompleted] = useState(false);
+  const [returnToInbox,backToInbox] = useState(false);
   const [pendingOnly, setPending] = useState(params.has("pending"));
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
@@ -45,13 +50,13 @@ export default function NotesBoard({ session, members, board, refresh }: {
   const allTemplates = useMemo(() => templates(language), [language]);
   const mine = notes.filter(n => n.kind === "template");
   const labels = new Set<string>([...categories,...notes.map(n => n.category).filter(Boolean)]);
-  const rows = notes.filter(n => n.kind !== "template" && (!filter || !labels.has(filter) || n.category===filter)
-    && [n.title,n.body,...n.items.map(r => r.text)].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  const rows = notes.filter(n => n.kind !== "template" && (filter===null || n.category===filter)
+    && [n.title,n.body,categoryLabel(n.category,l),...n.items.map(r => r.text)].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
   const active = rows.filter(n => !n.archived);
-  const pending = active.filter(n => n.kind==="list" && !done(n));
-  const text = pendingOnly ? [] : active.filter(n => n.kind==="text");
+  const pending = completedOnly ? [] : active.filter(n => n.kind==="list" && !done(n));
+  const text = pendingOnly || completedOnly ? [] : active.filter(n => n.kind==="text");
   const completed = pendingOnly ? [] : active.filter(done);
-  const history = pendingOnly ? [] : rows.filter(n => n.archived).sort((a,b) => b.day.localeCompare(a.day));
+  const history = pendingOnly || completedOnly ? [] : rows.filter(n => n.archived).sort((a,b) => b.day.localeCompare(a.day));
   const selectedNotice = inbox.find(n => n.id===selected && !n.read);
   useEffect(() => {
     if (panel==="view" && selectedNotice && current) {
@@ -69,6 +74,7 @@ export default function NotesBoard({ session, members, board, refresh }: {
     show(next);
     select(target ?? null);
     say(undefined);
+    if(next!=="view")backToInbox(false);
     if (!next && (params.has("item") || params.has("inbox"))) historyReset();
   }
   function historyReset() { window.history.replaceState(null, "", "/notes"); }
@@ -108,7 +114,7 @@ export default function NotesBoard({ session, members, board, refresh }: {
     }).catch(() => undefined);
   }
   function card(n: Note, detail = false) {
-    return <NoteCard key={n.id} note={n} members={members} me={me} busy={busy} detail={detail}
+    return <NoteCard key={n.id} note={n} members={members} session={session} busy={busy} detail={detail}
       open={() => open("view",n.id)} more={!detail && n.author_id===me ? () => open("more",n.id) : undefined}
       tick={n.archived ? undefined : row => tick(n,row)} />;
   }
@@ -129,8 +135,9 @@ export default function NotesBoard({ session, members, board, refresh }: {
   }
   const targets = current ? readers(current,members,current.author_id) : [];
   const owner = current && current.author_id===me && !current.archived;
-  const close = () => { if (!busy) open(null); };
-  const empty = !notes.some(n => n.kind !== "template") && !pendingOnly && !filter && !query.trim();
+  const close = () => { if (!busy) open(panel==="view" && returnToInbox?"inbox":null); };
+  function resetFilters(){setPending(false);setCompleted(false);setFilter(null);setQuery("")}
+  const empty = !notes.some(n => n.kind !== "template") && !pendingOnly && !completedOnly && filter===null && !query.trim();
   const newButton = (
     <button className="btn-primary native-press" onClick={() => begin(newDraft("text"))}>
       <PlusIcon className="h-5 w-5 shrink-0" aria-hidden />{l.new}
@@ -157,14 +164,28 @@ export default function NotesBoard({ session, members, board, refresh }: {
     } />
     {search && <input type="search" autoFocus className="field mb-3" aria-label={l.search}
       placeholder={l.search} value={query} onChange={e => setQuery(e.target.value)} />}
-    {!empty && <div className="nt-tabs flex flex-wrap gap-1.5" role="group" aria-label={l.category}>
-      {["",...labels].map(c => <button className="choice-button" key={c} aria-pressed={!pendingOnly && filter===c}
-        onClick={() => { setPending(false); setFilter(c); }}>{categoryLabel(c,l) || l.all}</button>)}
-      <button className="choice-button" aria-pressed={pendingOnly} onClick={() => setPending(!pendingOnly)}>{l.pending}</button>
+    {!empty && <div className="nt-tabs">
+      <div className="nt-segment">
+        <button aria-pressed={!pendingOnly&&!completedOnly} onClick={()=>{setPending(false);setCompleted(false)}}>{l.all}</button>
+        <button aria-pressed={pendingOnly} onClick={()=>{setPending(true);setCompleted(false)}}>{l.pending}</button>
+        <button aria-pressed={completedOnly} onClick={()=>{setPending(false);setCompleted(true)}}>{label.completed}</button>
+      </div>
+      <button className="choice-button" aria-label={l.category} aria-haspopup="dialog" aria-pressed={filter!==null}
+        onClick={()=>showCategories(true)}>{filter===null?l.category:categoryLabel(filter,l)||l.uncategorized}</button>
     </div>}
+    {categoriesOpen&&<NoteSheet title={l.category} close={()=>showCategories(false)}>
+      <div className="nt-segment nt-categories">
+        {Array.from(labels).map(c=><button key={c} aria-pressed={filter===c}
+          onClick={()=>{setFilter(c);showCategories(false)}}>{categoryLabel(c,l)}</button>)}
+      </div>
+      <div className="nt-row mt-3">
+        <button className="choice-button" aria-pressed={filter===""} onClick={()=>{setFilter("");showCategories(false)}}>{l.uncategorized}</button>
+        <button className="nt-inline ml-auto" onClick={()=>{setFilter(null);showCategories(false)}}>{l.all}</button>
+      </div>
+    </NoteSheet>}
     {!panel && !editor && errorView}
     {group(l.pending,pending)}
-    {group(l.text,text)}
+    {group(label.name,text)}
     {!!completed.length && <section className="nt-section"><h2 className="text-ink">{label.completed} <small className="meta-chip">{completed.length}</small></h2>
       <div className="nt-summaries">{completed.map(summary)}</div>
     </section>}
@@ -186,7 +207,7 @@ export default function NotesBoard({ session, members, board, refresh }: {
       </PageEmptyState>
     ) : !pending.length && !text.length && !completed.length && !history.length && (
       <PageEmptyState title={l.missing} icon={<MagnifyingGlassIcon className="h-8 w-8" />}>
-        <button className="btn-secondary" onClick={() => { setPending(false); setFilter(""); setQuery(""); }}>
+        <button className="btn-secondary" onClick={() => { resetFilters(); }}>
           {t("scheduleClearFilters")}
         </button>
       </PageEmptyState>
@@ -212,15 +233,7 @@ export default function NotesBoard({ session, members, board, refresh }: {
     {panel==="inbox" && <NoteSheet title={label.inbox} close={close}>
       {!!unread && <button className="nt-inline" disabled={busy} onClick={() => act({ action:"read",data:{} })}>{l.readAll}</button>}
       {errorView}
-      {!inbox.length && <p className="nt-hint">{l.emptyInbox}</p>}
-      {inbox.map(entry => <button className="nt-summary nt-event" data-unread={!entry.read} key={entry.id}
-        onClick={() => open("view",entry.id)}>
-        <CheckCircleIcon className="h-7 w-7 shrink-0 text-brand-700" />
-        <span className="min-w-0 flex-1"><strong>{entry.title || l.list}</strong>
-          <span>{members.find(m => m.id===entry.actor)?.nickname} {l.last}</span>
-          <small>{new Date(entry.at).toLocaleString(language)}</small></span>
-        <b>{entry.total}/{entry.total}</b><ChevronRightIcon className="h-4 w-4" />
-      </button>)}
+      <NoteTimeline board={board} members={members} open={id=>{backToInbox(true);open("view",id)}}/>
     </NoteSheet>}
     {panel && panel!=="inbox" && panel!=="templates" && <NoteSheet close={close}
       title={panel==="view" ? l.view : panel==="more" ? l.more : panel==="share" ? l.share : l.delete}>
@@ -231,15 +244,13 @@ export default function NotesBoard({ session, members, board, refresh }: {
           {owner && <button className="nt-action" onClick={() => open("more",current.id)}><EllipsisHorizontalIcon />{l.more}</button>}
         </>}
         {owner && panel==="more" && <fieldset className="min-w-0" disabled={busy}>
-          <h3>{current.title || current.body.slice(0,60) || l.list}</h3>
+          <h3>{current.title || current.body.slice(0,60) || (current.kind==="text" ? l.untitled : l.list)}</h3>
           <button className="nt-action" onClick={() => begin(current)}><PencilSquareIcon />{l.edit}</button>
           {current.kind!=="template" && <>
             <button className="nt-action" onClick={() => open("share",current.id)}><PaperAirplaneIcon />{l.share}</button>
             <button className="nt-action" onClick={() => act({ action:"save",data:{...current,pinned:!current.pinned} },close)}>
               <BookmarkIcon />{current.pinned ? l.unpin : l.pin}</button>
-            <button className="nt-action" onClick={() => begin(current.kind==="text"
-              ? {...newDraft("text"),title:current.title,body:current.body,sticker:current.sticker,color:current.color,category:current.category}
-              : fromTemplate(current))}><DocumentDuplicateIcon />{l.duplicate}</button>
+            <button className="nt-action" onClick={() => begin(privateCopy(current))}><DocumentDuplicateIcon />{l.duplicate}</button>
           </>}
           {current.kind==="list" && <button className="nt-action" onClick={() => begin(fromTemplate(current,"template"))}>
             <ClipboardDocumentListIcon />{l.saveTemplate}</button>}
@@ -259,11 +270,11 @@ export default function NotesBoard({ session, members, board, refresh }: {
         </>}
       </>}
     </NoteSheet>}
-    {editor && <NoteEditor initial={editor} author={me} members={members} close={() => edit(undefined)}
+    {editor && <NoteEditor initial={editor} session={session} members={members} notes={notes} mixed={!!board.mixed_notes} close={() => edit(undefined)}
       save={async value => {
         await mutate({action:"save",data:value});
         edit(undefined);
-        setPending(false);setFilter("");setQuery("");
+        resetFilters();
         if (value.kind==="template") open("templates");
         else window.scrollTo(0,0);
       }} />}

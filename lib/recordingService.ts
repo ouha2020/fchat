@@ -19,7 +19,7 @@ const PREFERRED_MIMES = [
   "audio/ogg;codecs=opus",
 ];
 
-function pickMimeType(): string {
+export function pickMimeType(): string {
   if (typeof MediaRecorder === "undefined") return "";
   for (const m of PREFERRED_MIMES) {
     if (MediaRecorder.isTypeSupported(m)) return m;

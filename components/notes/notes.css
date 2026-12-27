@@ -198,3 +198,81 @@
   .nt-picker { gap: 3px; }
   .nt-paper { padding-inline: 12px; }
 }
+
+/* A single writing surface, with insertion tools outside the scroll area. */
+.nt-tabs {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(4.5rem,auto);
+  align-items: stretch;
+  gap: .5rem;
+}
+.nt-tabs .nt-segment { background: white; }
+.nt-tabs .nt-segment button { flex: 1 1 0; min-width: 0; padding: 0 3px; }
+.nt-tabs .nt-segment button[aria-pressed=true] { background: #b5de75; color: #263917; }
+.nt-tabs > .choice-button { max-width: 6.5rem; white-space: normal; overflow-wrap: anywhere; }
+.nt-categories { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); margin-top: .5rem; }
+.nt-categories button { min-width: 0; padding: 6px; overflow-wrap: anywhere; }
+.nt-compose { height: 100dvh; width: min(100%,33rem); }
+.nt-compose > .nt-scroll { flex: 1; padding-bottom: 1rem; }
+.nt-compose .nt-paper { margin-top: 9px; }
+.nt-edit input.nt-title { font-size: 1.25rem; }
+.nt-block { position: relative; align-items: flex-start; min-height: 44px; }
+.nt-block > .nt-tool { margin-right: -9px; color: #556453; }
+.nt-block > .nt-box { margin-top: 11px; }
+.nt-block :is(textarea,input) { flex: 1; min-width: 0; min-height: 44px; padding-block: 10px; }
+.nt-block textarea { line-height: 1.55; field-sizing: content; max-height: 45dvh; }
+.nt-block[data-active=true] { box-shadow: inset 0 -2px #6a975e; }
+.nt-block [data-style=heading], .nt-paragraph[data-style=heading] { font-size: 1.12rem; font-weight: 700; }
+.nt-block [data-style=bold], .nt-paragraph[data-style=bold] { font-weight: 700; }
+.nt-paragraph { white-space: pre-wrap; line-height: 1.65; padding-block: .375rem; }
+.nt-contents[data-mixed=true] { display: block; }
+.nt-contents[data-mixed=true] > .nt-art { margin-left: auto; }
+.nt-attachment { flex: 1; min-width: 0; min-height: 44px; margin-block: 7px; padding: 2px; }
+.nt-attachment img { width: 100%; max-height: 48dvh; object-fit: contain; border-radius: 13px; }
+.nt-attachment audio, .nt-recorder audio { display: block; width: 100%; min-width: 0; }
+.nt-tools { flex: none; padding: .4rem 8px max(env(safe-area-inset-bottom),.5rem); border-top: 1px solid var(--line); }
+.nt-toolbar { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); min-width: 0; }
+.nt-toolbar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 50px; font-size: .8rem; font-weight: 600; color: var(--grass); }
+.nt-toolbar svg,.nt-toolbar b { width: 23px; height: 23px; font-size: 1.125rem; line-height: 23px; }
+.nt-toolbar button:disabled { opacity: .5; }
+.nt-toolbar button:active { background: #e9f3de; border-radius: 14px; }
+.nt-inserted { display: flex; align-items: center; justify-content: space-between; padding: 0 .75rem; font-size: .9rem; }
+.nt-recorder { display: grid; text-align: center; gap: 1rem; padding: 1rem .5rem; }
+.nt-recorder canvas { width: 100%; height: 70px; background: #eaf2e3; border-radius: 14px; padding: 8px; }
+.nt-clock { font-variant-numeric: tabular-nums; font-size: 2rem; }
+.nt-clock small { font-size: 1rem; color: #4f634f; }
+.nt-recorder .nt-inline { justify-self: center; }
+.nt-timeline section + section { border-top: 1px solid var(--line); padding-top: 1rem; }
+.nt-timeline h3 { display: flex; align-items: baseline; gap: .625rem; flex-wrap: wrap; font-size: 1.125rem; margin-bottom: .4rem; }
+.nt-timeline h3 small { color: #526554; font-size: .81rem; font-weight: 500; }
+.nt-timeline li { position: relative; --clock-width: 3rem; --gap: .5rem; --node: 18px; }
+.nt-timeline li:not(:last-child)::before {
+  content: ""; position: absolute; top: calc(14px + .7rem); height: 100%;
+  left: calc(var(--clock-width) + var(--gap) + 8px);
+  border-left: 2px solid #cfddcb; pointer-events: none;
+}
+.nt-moment {
+  position: relative; display: grid; width: 100%; padding: 14px 0;
+  grid-template-columns: var(--clock-width) var(--node) minmax(0,1fr) 40px;
+  gap: var(--gap); align-items: start; text-align: left; font-size: .875rem;
+}
+.nt-moment time { font-variant-numeric: tabular-nums; font-weight: 650; text-align: center; line-height: 1.4rem; }
+.nt-node { display: grid; place-items: center; margin-top: calc(.7rem - 9px); height: var(--node); border-radius: 50%; background: var(--paper); border: 1px solid #799176; color: #446241; box-shadow: 0 0 0 3px var(--paper); }
+.nt-node svg { width: 13px; height: 13px; stroke-width: 2.5; }
+.nt-moment[data-unread=true] .nt-node { background: #42634f; border-color: #42634f; color: white; }
+.nt-actor { line-height: 1.4rem; color: #526554; }
+.nt-actor em { font-size: .75rem; font-weight: 600; padding: 2px 6px; border-radius: 8px; color: #854021; background: #faeadb; margin-left: 6px; font-style: normal; }
+.nt-moment strong { display: block; margin: .125rem 0; font-size: 1.04rem; }
+.nt-moment .nt-art { width: 40px; height: 40px; align-self: center; }
+.nt-brief { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .8125rem; color: #596555; }
+@media(max-width:370px) {
+  .nt-tabs > .choice-button { max-width: 5rem; padding-inline: .375rem; }
+  .nt-tabs .nt-segment button { padding-inline: 0; font-size: .8125rem; }
+  .nt-timeline li { --gap: .375rem; }
+}
+@media(max-height:440px) {
+  .nt-compose .nt-bar { padding-block: 3px; }
+  .nt-toolbar button { flex-direction: row; gap: 2px; min-height: 44px; }
+  .nt-toolbar svg, .nt-toolbar b { display:none; }
+  .nt-compose > .nt-scroll { padding-block: .35rem; }
+}

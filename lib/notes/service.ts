@@ -17,7 +17,8 @@ export async function changeNote(s: LocalSession, change: NoteChange) {
   const context = captureMessageCacheContext(s);
   assertMessageContext(context);
   const { data, error } = await getSupabase().rpc("change_note", {
-    ...credentials(s), p_action: change.action,
+    ...credentials(s), // Old servers must reject mixed writes rather than silently discarding paragraphs.
+    p_action: change.action==="save" && (change.data.blocks?.length || change.data.writeBlocks) ? "save_blocks" : change.action,
     p_data: change.action === "save" ? savePayload(change.data) : change.data,
   });
   assertMessageContext(context);

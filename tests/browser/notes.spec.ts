@@ -12,7 +12,7 @@ const sample = (): Note => ({
 const btn = (p: Page, name: string) => p.getByRole("button",{ name, exact:true });
 
 async function mock(page: Page, notes: Note[]) {
-  const board: NoteBoard = {notes, shares:{},inbox:[],topic:""};
+  const board: NoteBoard = {mixed_notes:true,notes, shares:{},inbox:[],topic:""};
   const writes: Record<string,unknown>[] = [];
   const deliveries: string[] = [];
   await page.route("**/rest/v1/rpc/list_note_board", route => route.fulfill({json:board}));
@@ -20,7 +20,7 @@ async function mock(page: Page, notes: Note[]) {
     const {p_action: action,p_data: d} = route.request().postDataJSON();
     const row = notes.find(n => n.id===d.id);
     writes.push({action,...d});
-    if (action==="save") {
+    if (action==="save"||action==="save_blocks") {
       const next={...sample(),...d, id:d.id ?? crypto.randomUUID(), audience:d.audience==="all"?null:d.audience};
       if (row) Object.assign(row,next); else notes.push(next);
     }
@@ -55,7 +55,7 @@ test("no notes or business request precedes member validation", async({page,app}
   } finally {gate.release();request.release();}
 });
 
-test("notes are third, text and list are independent, templates and selected sharing survive reload",async({page,app,request})=>{
+test("notes are third, text and items coexist, templates and selected sharing survive reload",async({page,app,request})=>{
   await request.get("/notes");
   app.makeMessages(2);
   const {writes}=await mock(page,[]);
@@ -66,17 +66,19 @@ test("notes are third, text and list are independent, templates and selected sha
   await btn(page,"新建便签").click();
   await page.getByLabel("写点什么…").fill("我的文字");
   await btn(page,"清单").click();
-  await expect(page.getByLabel("清单项 1")).toHaveValue("");
-  await btn(page,"全家可见").click();
-  await btn(page,"文字").click();
-  await expect(btn(page,"仅自己")).toHaveAttribute("aria-pressed","true");
-  await btn(page,"清单").click();
-  await expect(btn(page,"全家可见")).toHaveAttribute("aria-pressed","true");
-  await btn(page,"文字").click();
+  await page.getByLabel("清单项 1").fill("自带水杯");
+  await btn(page,"模板").click();
+  await page.getByRole("button",{name:/旅行打包/}).click();
   await expect(page.getByLabel("写点什么…")).toHaveValue("我的文字");
+  await expect(page.getByLabel("清单项 1",{exact:true})).toHaveValue("自带水杯");
+  await expect(page.getByLabel("清单项 2")).toHaveValue("证件和车票");
+  await btn(page,"撤销").click();
+  await expect(page.getByLabel("清单项 2")).toHaveCount(0);
+  await expect(btn(page,"仅自己")).toHaveAttribute("aria-pressed","true");
   await btn(page,"保存").click();
   await expect(page.getByText("我的文字")).toBeVisible();
-  expect(writes[0]).toMatchObject({action:"save",audience:[],body:"我的文字",kind:"text"});
+  expect(writes[0]).toMatchObject({action:"save_blocks",audience:[],body:"我的文字",kind:"list",
+    blocks:[{type:"text",text:"我的文字"},{type:"item"}]});
   await btn(page,"清单模板").click();
   await page.getByRole("button",{name:/写作业打卡/}).click();
   await btn(page,"指定家人").click();
@@ -123,6 +125,7 @@ test("chat bell and card open an authorized occurrence, with no edits for reader
   await expect(page.getByRole("link",{name:/写作业打卡/})).toHaveAttribute("href","/notes?item="+itemA);
   await page.getByRole("button",{name:/完成通知 1/}).click();
   await page.getByRole("link",{name:/便签 · 完成通知/}).click();
+  await expect(page.locator(".nt-moment time")).toHaveAttribute("datetime",n.updated_at);
   await page.getByRole("button",{ name:/勾选了最后一项/ }).click();
   await expect(page.getByRole("dialog")).toContainText("5 / 5");
   await expect(page.getByRole("dialog").getByRole("checkbox").first()).toBeDisabled();
@@ -207,6 +210,7 @@ test("an empty search can be cleared without losing the notes or the bottom acti
   await page.goto("/notes");
   await expect(page.locator(".nt-paper")).toHaveCount(2);
   if (process.env.NOTES_SHOTS) await page.screenshot({ path: "/tmp/fchat-notes-list-390.png" });
+  await btn(page, "分类").click();
   await btn(page, "购物").click();
   await expect(page.getByText("没有找到便签")).toBeVisible();
   await btn(page, "搜索便签").click();

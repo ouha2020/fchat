@@ -31,6 +31,7 @@ export interface Note extends NoteDraft {
   day: string;
   zone: string;
   archived: boolean;
+  missed_days?: string[];
   completed_at: string | null;
   updated_at: string;
 }
@@ -45,11 +46,33 @@ export interface Completion {
 export interface Share { id: string; title: string; total: number; done: number }
 export interface NoteBoard {
   mixed_notes?: boolean;
+  nonce?: string;
+  unread_count?: number;
+  history_count?: number;
+  history_categories?: string[];
   topic: string;
   notes: Note[];
   inbox: Completion[];
   shares: Record<string, Share>;
 }
+export interface NoteSummary {
+  id: string;
+  title: string;
+  sticker: Sticker;
+  day: string;
+  total: number;
+  checked: number;
+  missed?: number;
+}
+export interface ActivityRow extends Omit<CompletionActivity, "note"> {
+  note: Pick<NoteSummary, "id" | "title" | "sticker" | "total">;
+}
+export type NoteCursor = { date: string; id: string };
+export interface NotePage<T> {
+  rows: T[];
+  next: NoteCursor | null;
+}
+export const noteUnreadCount = (board: NoteBoard) => board.unread_count ?? board.inbox.filter(n => !n.read).length;
 export type NoteChange =
   | { action: "save"; data: NoteDraft }
   | { action: "read"; data: { id?: string } }
@@ -71,6 +94,13 @@ export function readers(draft: NoteDraft, members: FamilyMember[], author: strin
 }
 export function done(n: NoteDraft) {
   return n.items.length > 0 && n.items.every(i => !!i.by);
+}
+
+export function sameTickTarget(before: Note, current: Note | undefined, original: NoteItem): current is Note {
+  if (!current || current.archived || current.kind !== "list" || current.id !== before.id ||
+      current.day !== before.day || current.author_id !== before.author_id) return false;
+  const item = current.items.find(row => row.id === original.id);
+  return !!item && item.text === original.text && item.by === original.by && item.at === original.at;
 }
 
 export interface CompletionActivity {

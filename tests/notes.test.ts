@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { noteCommand } from "@/lib/notes/commands";
 import { isNoteRequest, noteExamples } from "@/lib/notes/intent";
 import { templates } from "@/lib/notes/templates";
-import { completionActivity, fromTemplate, newDraft, newRow, savePayload, type Note } from "@/lib/notes/model";
+import { sameTickTarget, noteUnreadCount, completionActivity, fromTemplate, newDraft, newRow, savePayload, type Note } from "@/lib/notes/model";
 import { notePayload, supportedPushURL } from "@/lib/notes/pushServer";
 import type { FamilyMember } from "@/types/member";
 
@@ -10,6 +10,23 @@ const member = { id: "child", nickname: "小满", status: "active" } as FamilyMe
 const run = (text: string, notes: Note[] = []) => noteCommand(text,"zh","me",[member],notes);
 
 describe("notes", () => {
+  it("rebases a tick only on the same unchanged item of the same visible occurrence", () => {
+    const row = newRow("牛奶");
+    const other = newRow("面包");
+    const note: Note = {
+      ...newDraft("list"), id: "today", day: "2026-12-27", zone: "UTC", revision: 1,
+      author_id: "me", archived: false, items: [row, other], completed_at: null, updated_at: "2026-12-27T08:00:00Z",
+    };
+    const next = { ...note, revision: 2, items: [{ ...other, by: "sibling" }, row] };
+    expect(sameTickTarget(note, next, row)).toBe(true);
+    for (const current of [undefined, { ...next, archived: true }, { ...next, id: "tomorrow" },
+      { ...next, day: "2026-12-28" }, { ...next, items: [other] }, { ...next, items: [{ ...row, text: "豆浆" }] },
+      { ...next, items: [{ ...row, by: "sibling" }] }, { ...next, items: [{ ...row, at: note.updated_at }] }]) {
+      expect(sameTickTarget(note, current, row)).toBe(false);
+    }
+    expect(noteUnreadCount({ topic: "", notes: [note], shares: {}, inbox: [], unread_count: 34 })).toBe(34);
+  });
+
   it("identifies the final checker by the completion timestamp, independent of order and authorship", () => {
     const at = "2026-12-27T06:30:00Z";
     const note: Note = {

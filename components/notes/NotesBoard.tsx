@@ -1,6 +1,10 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import type { RefreshNotes } from "@/lib/notes/useNoteBoard";
+import { useNoteOpen } from "@/lib/notes/useNoteOpen";
+import { useNoteTicks } from "@/lib/notes/useNoteTicks";
+import { useNoteItem } from "@/lib/notes/useNotePages";
+import NoteHistory from "./NoteHistory";
 import {
   BellIcon, BookmarkIcon, ChevronRightIcon, ClipboardDocumentListIcon, DocumentDuplicateIcon,
   EllipsisHorizontalIcon, MagnifyingGlassIcon, PaperAirplaneIcon, PencilSquareIcon, PlusIcon,
@@ -8,7 +12,7 @@ import {
 } from "@heroicons/react/24/outline";
 import type { LocalSession } from "@/lib/authLocal";
 import type { FamilyMember } from "@/types/member";
-import { done, fromTemplate, newDraft, readers, type Note, type NoteDraft, type NoteItem, type NoteBoard, type NoteChange } from "@/lib/notes/model";
+import { done, fromTemplate, newDraft, noteUnreadCount, readers, type Note, type NoteDraft, type NoteBoard, type NoteChange } from "@/lib/notes/model";
 import { changeNote } from "@/lib/notes/service";
 import { templates } from "@/lib/notes/templates";
 import { categories, categoryLabel, noteCopy } from "@/lib/notes/copy";
@@ -23,13 +27,13 @@ import NoteTimeline from "./NoteTimeline";
 import NoteCard from "./NoteCard";
 
 type Panel = "templates" | "more" | "share" | "view" | "delete" | "inbox";
-export default function NotesBoard({ session, members, board, refresh }: {
-  session: LocalSession; members: FamilyMember[]; board: NoteBoard; refresh: () => Promise<void>;
+export default function NotesBoard({ session, members, board, refresh, offline }: {
+  session: LocalSession; members: FamilyMember[]; board: NoteBoard; refresh: RefreshNotes; offline: boolean;
 }) {
   const { language, t } = useLanguage();
   const l = noteCopy[language], label = noteLabel[language];
   const me = session.member_id;
-  const params = useSearchParams();
+  const { params, destination, confirmOpen, clearUrl } = useNoteOpen(session);
   const [selected, select] = useState(params.get("item"));
   const [panel, show] = useState<Panel | null>(params.has("item") ? "view" : params.has("inbox") ? "inbox" : null);
   const [editor, edit] = useState<NoteDraft>();
@@ -44,25 +48,54 @@ export default function NotesBoard({ session, members, board, refresh }: {
   const saving = useRef(false);
   const [error, setError] = useState("");
   const [notice, say] = useState<{ text: string; undo?: NoteChange }>();
-  const { notes, inbox } = board;
-  const current = notes.find(n => n.id === selected);
-  const unread = inbox.filter(n => !n.read).length;
+  const { notes } = board;
+  const detail = useNoteItem(session, board, offline ? null : selected);
+  const current = detail.note;
+  const unread = noteUnreadCount(board);
+  const { pending: pendingTicks, tick } = useNoteTicks(session, refresh, ({ total, notify, undo }) => {
+    say({ text: (notify ? l.notified : label.completed) + " · " + total + "/" + total, undo });
+  }, conflict => setError(conflict ? l.changedItem : l.error));
   const allTemplates = useMemo(() => templates(language), [language]);
   const mine = notes.filter(n => n.kind === "template");
-  const labels = new Set<string>([...categories,...notes.map(n => n.category).filter(Boolean)]);
+  const labels = new Set<string>([...categories,...(board.history_categories ?? []),...notes.map(n => n.category).filter(Boolean)]);
+  const term = query.trim().toLowerCase();
   const rows = notes.filter(n => n.kind !== "template" && (filter===null || n.category===filter)
-    && [n.title,n.body,categoryLabel(n.category,l),...n.items.map(r => r.text)].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+    && (!term || [n.title,n.body,categoryLabel(n.category,l),...n.items.map(r => r.text)].join(" ").toLowerCase().includes(term)));
   const active = rows.filter(n => !n.archived);
   const pending = completedOnly ? [] : active.filter(n => n.kind==="list" && !done(n));
   const text = pendingOnly || completedOnly ? [] : active.filter(n => n.kind==="text");
   const completed = pendingOnly ? [] : active.filter(done);
-  const history = pendingOnly || completedOnly ? [] : rows.filter(n => n.archived).sort((a,b) => b.day.localeCompare(a.day));
-  const selectedNotice = inbox.find(n => n.id===selected && !n.read);
+  const history = rows.filter(n => n.archived).sort((a,b) => b.day.localeCompare(a.day));
+  const historyCount = pendingOnly || completedOnly ? 0 : board.history_count ?? history.length;
+  const readId = panel === "view" && detail.unread ? current?.id : undefined;
   useEffect(() => {
-    if (panel==="view" && selectedNotice && current) {
-      void changeNote(session, { action:"read", data:{ id:current.id } }).then(refresh).catch(() => undefined);
+    if (readId) void changeNote(session, { action:"read", data:{ id:readId } }).then(refresh).catch(() => undefined);
+  }, [session, readId, refresh]);
+
+  useEffect(() => {
+    if (!destination || editor || busy || offline) return;
+    let active = true;
+    void refresh().then(fresh => {
+      if (!active || !fresh) return;
+      select(destination.item);
+      show(destination.item ? "view" : destination.inbox ? "inbox" : null);
+      setPending(!!destination.pending);
+      setCompleted(false);
+      backToInbox(false);
+      showCategories(false);
+      setError("");
+      say(undefined);
+      confirmOpen(destination);
+    });
+    return () => { active = false; };
+  }, [refresh, destination, editor, busy, offline, confirmOpen]);
+
+  useEffect(() => {
+    if (editor?.id && !notes.some(n => n.id === editor.id && n.author_id === me)) {
+      edit(undefined);
+      setError(l.denied);
     }
-  }, [session, panel, current, selectedNotice, refresh]);
+  }, [editor, notes, me, l.denied]);
   useEffect(() => {
     if (!notice) return;
     const id = setTimeout(() => say(undefined), 4800);
@@ -75,9 +108,8 @@ export default function NotesBoard({ session, members, board, refresh }: {
     select(target ?? null);
     say(undefined);
     if(next!=="view")backToInbox(false);
-    if (!next && (params.has("item") || params.has("inbox"))) historyReset();
+    if (!next && (params.has("item") || params.has("inbox"))) clearUrl();
   }
-  function historyReset() { window.history.replaceState(null, "", "/notes"); }
   function begin(draft: NoteDraft) { open(null); edit(draft); }
   async function mutate(op: NoteChange) {
     if (saving.current) throw new Error("busy");
@@ -103,20 +135,10 @@ export default function NotesBoard({ session, members, board, refresh }: {
   function act(op: NoteChange, success?: () => void) {
     void mutate(op).then(success).catch(() => undefined);
   }
-  function tick(n: Note, row: NoteItem) {
-    say(undefined);
-    const data = { id:n.id, item:row.id, checked:!row.by, revision:n.revision };
-    void mutate({ action:"tick", data }).then(result => {
-      if (data.checked && n.items.every(i => i.id===row.id || i.by)) {
-        say({ text:(result.notify ? l.notified : label.completed)+" · "+n.items.length+"/"+n.items.length,
-          undo:{ action:"tick", data:{ ...data, checked:false, revision:n.revision+1 } } });
-      }
-    }).catch(() => undefined);
-  }
   function card(n: Note, detail = false) {
-    return <NoteCard key={n.id} note={n} members={members} session={session} busy={busy} detail={detail}
-      open={() => open("view",n.id)} more={!detail && n.author_id===me ? () => open("more",n.id) : undefined}
-      tick={n.archived ? undefined : row => tick(n,row)} />;
+    return <NoteCard key={n.id} note={n} members={members} session={session} busy={busy} detail={detail} pending={pendingTicks.get(n.id)}
+      open={() => open("view",n.id)} more={!detail && !pendingTicks.has(n.id) && n.author_id===me ? () => open("more",n.id) : undefined}
+      tick={n.archived ? undefined : row => { say(undefined); setError(""); tick(n,row); }} />;
   }
   const errorView = error && <p role="alert" className="nt-error">{error}</p>;
   function group(title: string, list: Note[]) {
@@ -134,10 +156,10 @@ export default function NotesBoard({ session, members, board, refresh }: {
     </button>;
   }
   const targets = current ? readers(current,members,current.author_id) : [];
-  const owner = current && current.author_id===me && !current.archived;
+  const owner = current && !pendingTicks.has(current.id) && current.author_id===me && !current.archived;
   const close = () => { if (!busy) open(panel==="view" && returnToInbox?"inbox":null); };
   function resetFilters(){setPending(false);setCompleted(false);setFilter(null);setQuery("")}
-  const empty = !notes.some(n => n.kind !== "template") && !pendingOnly && !completedOnly && filter===null && !query.trim();
+  const empty = !historyCount && !notes.some(n => n.kind !== "template") && !pendingOnly && !completedOnly && filter===null && !query.trim();
   const newButton = (
     <button className="btn-primary native-press" onClick={() => begin(newDraft("text"))}>
       <PlusIcon className="h-5 w-5 shrink-0" aria-hidden />{l.new}
@@ -149,6 +171,10 @@ export default function NotesBoard({ session, members, board, refresh }: {
     </button>
   );
   return <main className={empty ? "app-page nt-board" : "app-page nt-board !pb-0"}>
+    {offline ? <section className="section-card text-center">
+      <p role="alert">{l.error}</p>
+      <button className="btn-secondary mt-3" onClick={() => { void refresh(); }}>{l.retry}</button>
+    </section> : <>
     <PageHeader title={label.name} backLabel={t("commonBackToChat")} action={
       <div className="flex shrink-0 items-center gap-2">
         <button aria-label={l.search} aria-expanded={search} className="tool-icon-button native-press"
@@ -189,10 +215,8 @@ export default function NotesBoard({ session, members, board, refresh }: {
     {!!completed.length && <section className="nt-section"><h2 className="text-ink">{label.completed} <small className="meta-chip">{completed.length}</small></h2>
       <div className="nt-summaries">{completed.map(summary)}</div>
     </section>}
-    {!!history.length && <details className="nt-section">
-      <summary className="cursor-pointer py-3 font-semibold">{l.past} ({history.length})</summary>
-      <div className="nt-summaries">{history.map(summary)}</div>
-    </details>}
+    {!!historyCount && <NoteHistory session={session} count={historyCount} nonce={board.nonce}
+      legacy={history} search={term} category={filter} open={id => open("view",id)} />}
     {empty ? (
       <PageEmptyState title={l.emptyTitle} description={l.empty} icon={
         <span className="relative">
@@ -205,7 +229,7 @@ export default function NotesBoard({ session, members, board, refresh }: {
         {newButton}
         {templatesButton}
       </PageEmptyState>
-    ) : !pending.length && !text.length && !completed.length && !history.length && (
+    ) : !pending.length && !text.length && !completed.length && !historyCount && (
       <PageEmptyState title={l.missing} icon={<MagnifyingGlassIcon className="h-8 w-8" />}>
         <button className="btn-secondary" onClick={() => { resetFilters(); }}>
           {t("scheduleClearFilters")}
@@ -233,12 +257,14 @@ export default function NotesBoard({ session, members, board, refresh }: {
     {panel==="inbox" && <NoteSheet title={label.inbox} close={close}>
       {!!unread && <button className="nt-inline" disabled={busy} onClick={() => act({ action:"read",data:{} })}>{l.readAll}</button>}
       {errorView}
-      <NoteTimeline board={board} memberId={me} members={members} open={id=>{backToInbox(true);open("view",id)}}/>
+      <NoteTimeline board={board} session={session} members={members} open={id=>{backToInbox(true);open("view",id)}}/>
     </NoteSheet>}
     {panel && panel!=="inbox" && panel!=="templates" && <NoteSheet close={close}
       title={panel==="view" ? l.view : panel==="more" ? l.more : panel==="share" ? l.share : l.delete}>
       {errorView}
-      {!current ? <p>{label.empty}</p> : <>
+      {detail.loading ? <p role="status">{t("commonLoading")}</p>
+        : detail.failed ? <button className="btn-secondary" onClick={detail.retry}>{l.retry}</button>
+        : !current ? <p>{label.empty}</p> : <>
         {panel==="view" && <>
           {card(current,true)}
           {owner && <button className="nt-action" onClick={() => open("more",current.id)}><EllipsisHorizontalIcon />{l.more}</button>}
@@ -270,7 +296,8 @@ export default function NotesBoard({ session, members, board, refresh }: {
         </>}
       </>}
     </NoteSheet>}
-    {editor && <NoteEditor initial={editor} session={session} members={members} notes={notes} mixed={!!board.mixed_notes} close={() => edit(undefined)}
+    </>}
+    {editor && <NoteEditor initial={editor} pendingOpen={!!destination} retrySync={offline ? () => { void refresh(); } : undefined} session={session} members={members} notes={notes} mixed={!!board.mixed_notes} close={() => edit(undefined)}
       save={async value => {
         await mutate({action:"save",data:value});
         edit(undefined);

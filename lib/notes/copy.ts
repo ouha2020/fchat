@@ -117,6 +117,13 @@ const strings = {
   preview: ["确认后保存，不会发送到聊天", "確認後に保存します。チャットには送信しません", "Confirm to save. Nothing will be sent to chat."],
   unknown: ["请确认家人、模板或便签名称", "家族、テンプレート、メモの名前を確認してください", "Check the member, template or note name"],
   retry: ["重试", "再試行", "Retry"],
+  draftOffline: ["同步中断，草稿暂留在本页。请重试后再保存。", "同期が途切れました。下書きはこの画面に残っています。再試行してから保存してください。", "Sync paused. Your draft is on this page. Retry before saving."],
+  openAfterEdit: ["编辑结束后将打开新的便签动态", "編集を終えるとメモの更新を表示します", "The new note activity will open after editing."],
+  loadMore: ["查看更多", "もっと見る", "Show more"],
+  historyEmpty: ["没有匹配的往期记录", "該当する履歴はありません", "No matching history"],
+  changedItem: ["清单项已变化，请确认最新内容后再勾选", "項目が更新されました。内容を確認してください。", "This item changed. Check the latest list before trying again."],
+  missedDays: ["未打卡日期", "記録のない日", "Missed dates"],
+  syncing: ["正在同步", "同期中", "Syncing"],
   detail: ["查看全部", "すべて表示", "Show all"],
   less: ["收起", "閉じる", "Show less"],
 } satisfies Record<string, [string, string, string]>;

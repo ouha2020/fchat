@@ -185,13 +185,32 @@ describe("shipped Service Worker notification paths", () => {
     expect(app.registration.showNotification).toHaveBeenCalledOnce();
   });
 
-  it("limits chat cleanup to the requested family and leaves schedule reminders intact", async () => {
+  it("passes a clicked occurrence to resident notes without navigating an editor away", async () => {
+    const app = worker();
+    const page = app.addWindow("/notes?inbox=1");
+    const noteId = "10000000-0000-4000-8000-000000000001";
+    const data = { type: "note-complete", familyId: "A", url: "/notes?item=" + noteId };
+    await app.emit("notificationclick", { notification: { close: vi.fn(), data } });
+    expect(page.navigate).not.toHaveBeenCalled();
+    expect(page.postMessage).toHaveBeenCalledWith({
+      type: "family-chat:notes-changed", familyId: "A", noteId, openedFromNotification: true,
+    });
+    await app.emit("notificationclick", { notification: {
+      close: vi.fn(), data: { ...data, url: "https://example.invalid" + data.url },
+    } });
+    expect(page.postMessage).toHaveBeenCalledOnce();
+    expect(app.clients.openWindow).not.toHaveBeenCalled();
+  });
+
+  it("limits chat cleanup to the requested family and leaves notes and schedule reminders intact", async () => {
     const app = worker();
     const chat = { data: { familyId: "A", messageId: "m" }, close: vi.fn() };
     const other = { data: { familyId: "B", messageId: "m" }, close: vi.fn() };
     const schedule = { data: { familyId: "A", type: "schedule-reminder", scheduleItemId: "i" }, close: vi.fn() };
-    app.notifications.push(chat, other, schedule);
+    const note = { data: { familyId: "A", type: "note-complete" }, tag: "note-m", close: vi.fn() };
+    app.notifications.push(chat, other, schedule, note);
     await app.emit("message", { data: { type: "family-chat:close-notifications", familyId: "A", closeAllForFamily: true } });
+    expect(note.close).not.toHaveBeenCalled();
     expect(chat.close).toHaveBeenCalledOnce(); expect(other.close).not.toHaveBeenCalled(); expect(schedule.close).not.toHaveBeenCalled();
   });
 });

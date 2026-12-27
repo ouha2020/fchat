@@ -10,15 +10,21 @@ import { categoryLabel, noteCopy, schedule } from "@/lib/notes/copy";
 import { useLanguage } from "../LanguageProvider";
 import { Art } from "./NoteSheet";
 
-export default function NoteCard({ note, session, members, open, more, tick, busy, detail = false }: {
+export default function NoteCard({ note, session, members, open, more, tick, busy, pending, detail = false }: {
   note: Note; session: LocalSession; members: FamilyMember[]; open?: () => void; more?: () => void;
+  pending?: ReadonlyMap<string, { original: NoteItem; checked: boolean }>;
   tick?: (row: NoteItem) => void; busy: boolean; detail?: boolean;
 }) {
   const me = session.member_id;
   const { language } = useLanguage();
   const l = noteCopy[language];
   const [expanded, expand] = useState(false);
-  const count = note.items.filter(r => r.by).length;
+  function optimistic(row: NoteItem) {
+    const job = pending?.get(row.id);
+    if (!job || job.original.text !== row.text || job.original.by !== row.by || job.original.at !== row.at) return;
+    return job.checked;
+  }
+  const count = note.items.filter(r => optimistic(r) ?? !!r.by).length;
   const who = (id: string) => members.find(m => m.id === id)?.nickname ?? "—";
   const audience = readers(note, members, note.author_id);
   const recipients = [note.author_id, ...audience.map(m => m.id)].filter(id => id !== me).map(who);
@@ -43,6 +49,10 @@ export default function NoteCard({ note, session, members, open, more, tick, bus
       {!note.archived && !done(note) && note.notify && !!recipients.length &&
         <span><BellIcon />{l.notify} {recipients.join("、")}</span>}
     </div>}
+    {note.archived && !!note.missed_days?.length && <details className="nt-hint">
+      <summary className="cursor-pointer py-2">{l.missedDays} ({note.missed_days.length})</summary>
+      <p>{note.missed_days.join(" · ")}</p>
+    </details>}
     <div className="nt-contents" data-mixed={mixed}>
       <div className="min-w-0 flex-1">
         {!mixed && note.kind==="text" && (detail ? <p className="whitespace-pre-wrap">{note.body}</p> :
@@ -50,11 +60,12 @@ export default function NoteCard({ note, session, members, open, more, tick, bus
         {blocks.slice(0,folded && !expanded ? 5 : undefined).map(r => {
           if (r.type==="text") return <p key={r.id} className="nt-paragraph" data-style={r.style}>{r.text}</p>;
           if (r.type!=="item") return <NoteAttachment key={r.id} session={session} noteId={note.id} media={r}/>;
+          const target = optimistic(r);
           return <label className="nt-check" key={r.id}>
-            <input type="checkbox" checked={!!r.by} aria-label={r.text}
-              disabled={busy || !tick || (!!r.by && r.by!==me)}
+            <input type="checkbox" checked={target ?? !!r.by} aria-busy={pending?.has(r.id)} aria-label={r.text}
+              disabled={busy || pending?.has(r.id) || !tick || (!!r.by && r.by!==me)}
               onChange={() => tick?.(r)} />
-            <span>{r.text}{r.by && <small>{who(r.by)} {r.at && time(r.at)}</small>}</span>
+            <span>{r.text}{target !== undefined ? <small>{l.syncing}</small> : r.by && <small>{who(r.by)} {r.at && time(r.at)}</small>}</span>
           </label>;
         })}
         {folded && <button className="nt-inline" aria-expanded={expanded} onClick={() => expand(!expanded)}>

@@ -19,9 +19,10 @@ import NoteAttachment from "./NoteAttachment";
 import NoteRecorder from "./NoteRecorder";
 import NotePreferences, { type Preference } from "./NotePreferences";
 
-export default function NoteEditor({ initial, members, session, notes, mixed, close, save, assistant = false }: {
+export default function NoteEditor({ initial, members, session, notes, mixed, close, save, assistant = false, retrySync, pendingOpen }: {
   initial: NoteDraft; members: FamilyMember[]; session: LocalSession; notes: NoteDraft[]; mixed: boolean; close: () => void;
   save: (value: NoteDraft) => Promise<void>; assistant?: boolean;
+  retrySync?: () => void; pendingOpen?: boolean;
 }) {
   const {language}=useLanguage();
   const l=noteCopy[language];
@@ -104,7 +105,7 @@ export default function NoteEditor({ initial, members, session, notes, mixed, cl
     finally{setBusy(false)}
   }
   async function submit(){
-    if(saving.current||busy)return;
+    if(saving.current||busy||retrySync)return;
     const useful=rows.filter(r=>!("text" in r)||r.text.trim());
     if(!mixed&&!template&&(useful.some(r=>r.type==="image"||r.type==="audio"||r.type==="text"&&r.style&&r.style!=="plain")||
         (useful.length>1&&useful.some(r=>r.type==="text"))))return setError("upgrading");
@@ -132,6 +133,7 @@ export default function NoteEditor({ initial, members, session, notes, mixed, cl
     }finally{saving.current=false;setBusy(false)}
   }
   const footer=!template&&<div className="nt-tools">
+    {pendingOpen && <p className="nt-hint" role="status">{l.openAfterEdit}</p>}
     {added&&<div className="nt-inserted" role="status">{l.inserted}
       <button className="nt-inline" disabled={busy} onClick={()=>{
         replace(undoInsert(rows,added));remember(undefined);select(undefined);
@@ -150,7 +152,10 @@ export default function NoteEditor({ initial, members, session, notes, mixed, cl
   </div>;
   let itemIndex=0;
   return <NoteSheet title={assistant?l.assistant:template?l.newTemplate:draft.id?l.edit:l.new} close={exit} footer={footer}
-    action={<button className="btn-primary px-4" disabled={busy} onClick={submit}>{l.save}</button>}>
+    action={retrySync
+      ? <button className="btn-primary px-4" onClick={retrySync}>{l.retry}</button>
+      : <button className="btn-primary px-4" disabled={busy} onClick={submit}>{l.save}</button>}>
+    {retrySync && <p className="nt-error" role="alert">{l.draftOffline}</p>}
     {assistant&&<p className="nt-hint">{l.preview}</p>}
     {error&&!(mixed&&error==="upgrading")&&<p role="alert" className="nt-error">{l[error]}</p>}
     <fieldset disabled={busy} className="nt-editor-fields">

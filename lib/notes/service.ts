@@ -2,16 +2,69 @@
 import type { LocalSession } from "../authLocal";
 import { getSupabase } from "../supabaseClient";
 import { assertMessageContext, captureMessageCacheContext } from "../messageCacheLifecycle";
-import { savePayload, type NoteChange, type NoteBoard } from "./model";
+import { savePayload, type NoteChange, type NoteBoard, type NoteCursor, type NotePage, type NoteSummary, type ActivityRow } from "./model";
 
 const credentials = (s: LocalSession) => ({ p_member_id: s.member_id, p_member_token: s.member_token });
-export async function fetchNotes(s: LocalSession, chat = false): Promise<NoteBoard> {
+type BoardQuery = { view: "board"; known?: string };
+export type NotePageQuery =
+  | { view: "history"; search: string; category: string | null; labels: string[] }
+  | { view: "activity" };
+type Query = BoardQuery | { view: "item"; id: string } | (NotePageQuery & { before?: NoteCursor });
+
+// Only a missing overload may fall back. Never relax authorization on other RPC errors.
+let legacyUntil = 0;
+export class BoardReadError extends Error {
+  constructor(readonly temporary: boolean) { super("note_read_failed"); }
+}
+async function read<T>(s: LocalSession, chat: boolean, query: Query): Promise<T> {
   const context = captureMessageCacheContext(s);
   assertMessageContext(context);
-  const { data, error } = await getSupabase().rpc("list_note_board", { ...credentials(s), p_chat: chat });
+  const client = getSupabase();
+  const args = { ...credentials(s), p_chat: chat };
+  const legacy = query.view === "board" && Date.now() < legacyUntil;
+  async function request(legacyRead: boolean) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20_000);
+    try {
+      return await client.rpc("list_note_board", legacyRead ? args : { ...args, p_page: query })
+        .abortSignal(controller.signal);
+    } catch (error) {
+      assertMessageContext(context);
+      throw new BoardReadError(controller.signal.aborted || error instanceof TypeError);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  let response = await request(legacy);
   assertMessageContext(context);
-  if (error) throw error;
-  return data as NoteBoard;
+  if (!legacy && query.view === "board" && response.error?.code === "PGRST202") {
+    legacyUntil = Date.now() + 60_000;
+    response = await request(true);
+    assertMessageContext(context);
+  }
+  if (response.error || !response.data) {
+    const status = response.status;
+    throw new BoardReadError(response.error?.code !== "P0001" &&
+      (status === 0 || status === 408 || status === 429 || status >= 500));
+  }
+  return response.data as T;
+}
+
+export async function fetchNotes(s: LocalSession, chat = false, previous?: NoteBoard): Promise<NoteBoard> {
+  const data = await read<NoteBoard | { unchanged: true }>(s, chat, { view: "board", known: previous?.nonce });
+  if ("unchanged" in data) {
+    if (!previous?.nonce) throw new BoardReadError(false);
+    return previous;
+  }
+  return data;
+}
+
+export function fetchNoteItem(s: LocalSession, id: string) {
+  return read<Pick<NoteBoard, "notes" | "inbox">>(s, false, { view: "item", id });
+}
+
+export function fetchNotePage(s: LocalSession, query: NotePageQuery, before?: NoteCursor) {
+  return read<NotePage<NoteSummary | ActivityRow>>(s, false, { ...query, before });
 }
 export async function changeNote(s: LocalSession, change: NoteChange) {
   const context = captureMessageCacheContext(s);

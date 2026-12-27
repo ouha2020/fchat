@@ -6,6 +6,7 @@ declare
   ids uuid[]:=array[gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid()];
   tokens text[]:='{}'; note uuid; msg uuid; new_id uuid;
   row_id uuid:=gen_random_uuid(); item_id uuid:=gen_random_uuid(); data jsonb; response jsonb;
+  first_page jsonb; next_page jsonb;
   folder text:=f::text||'/'||ids[1]::text||'/';
   photo text:=gen_random_uuid()::text||'.jpg'; voice text:=gen_random_uuid()::text||'.webm';
 begin
@@ -133,14 +134,64 @@ begin
   perform change_note(ids[2],tokens[2],'tick',data||jsonb_build_object('item',item_id,'checked',true,'revision',4));
   if list_note_board(ids[1],tokens[1])#>>'{inbox,0,read}' is distinct from 'true' then raise exception 'duplicate alert'; end if;
   reset role;
-  update family_notes set day=(now() at time zone zone)::date-1 where id=note;
+  update family_notes set day=(now() at time zone zone)::date-60 where id=note;
   set local role anon;
   response:=list_note_board(ids[2],tokens[2]);
   if jsonb_array_length(response->'notes')<>2 then raise exception 'rollover failed'; end if;
   select (e->>'id')::uuid into new_id from jsonb_array_elements(response->'notes') e where not (e->>'archived')::boolean
     and not e->'items'->0 ? 'by';
   if new_id is null or new_id=note then raise exception 'carried over checks'; end if;
+  response:=list_note_board(ids[2],tokens[2],false,'{"view":"board"}');
+  if jsonb_array_length(response->'notes')<>1 or response#>>'{notes,0,id}' is distinct from new_id::text
+      or response->>'history_count' is distinct from '1' or response->>'nonce' is null
+    then raise exception 'unbounded board'; end if;
+  if list_note_board(ids[2],tokens[2],false,jsonb_build_object('view','board','known',response->>'nonce'))
+        is distinct from '{"unchanged":true}'::jsonb then raise exception 'lost signal version'; end if;
+  response:=list_note_board(ids[2],tokens[2],false,jsonb_build_object('view','item','id',note));
+  if jsonb_array_length(response#>'{notes,0,missed_days}') is distinct from 59
+     or response#>>'{notes,0,archived}' is distinct from 'true' then raise exception 'missing dates'; end if;
+  if list_note_board(ids[2],tokens[2],false,'{"view":"activity"}')#>>'{rows,0,note,id}' is distinct from note::text
+     or list_note_board(ids[1],tokens[1],false,'{"view":"activity"}')#>>'{rows,0,actor}' is distinct from ids[2]::text
+     or list_note_board(ids[2],tokens[2],true,'{"view":"board"}')->'shares'->msg::text->>'id' is distinct from note::text
+    then raise exception 'old activity or share lost'; end if;
+  for i in 3..4 loop
+    if list_note_board(ids[i],tokens[i],false,jsonb_build_object('view','item','id',note))->'notes'<>'[]'::jsonb
+       or list_note_board(ids[i],tokens[i],false,'{"view":"activity"}')->'rows'<>'[]'::jsonb
+       or list_note_board(ids[i],tokens[i],false,'{"view":"history"}')->'rows'<>'[]'::jsonb
+      then raise exception 'history leak'; end if;
+  end loop;
+
+  -- Thirty visible records with a tied completion time exercise both parts of the cursor.
+  reset role;
+  insert into family_notes(family_id,author_id,kind,title,items,audience,category,color,zone,day,
+                           series_id,archived,completed_at)
+  select f,ids[1],'list','old '||s.i,
+    jsonb_build_array(jsonb_build_object('id',row_id,'text','milk','by',ids[2],'at',now())),
+    array[ids[2]],'shopping',0,'UTC',current_date-61-s.i,note,true,now()
+  from generate_series(1,30) s(i);
+  set local role anon;
+  first_page:=list_note_board(ids[2],tokens[2],false,'{"view":"history"}');
+  next_page:=list_note_board(ids[2],tokens[2],false,jsonb_build_object('view','history','before',first_page->'next'));
+  if jsonb_array_length(first_page->'rows')<>30 or jsonb_array_length(next_page->'rows')<>1
+      or next_page->>'next' is not null or first_page#>>'{rows,0,missed}' is distinct from '59'
+      or next_page#>>'{rows,0,title}' is distinct from 'old 30'
+      or (first_page#>'{rows,0}') ? 'items'
+    then raise exception 'history cursor or projection'; end if;
+  if jsonb_array_length(list_note_board(ids[2],tokens[2],false,
+        '{"view":"history","category":"shopping","search":"MILK"}')->'rows')<>30
+    then raise exception 'archived item search'; end if;
+  first_page:=list_note_board(ids[2],tokens[2],false,'{"view":"activity"}');
+  next_page:=list_note_board(ids[2],tokens[2],false,jsonb_build_object('view','activity','before',first_page->'next'));
+  if jsonb_array_length(first_page->'rows')<>30 or jsonb_array_length(next_page->'rows')<>1
+      or exists(select from jsonb_array_elements(first_page->'rows') e
+                where e#>>'{note,id}'=next_page#>>'{rows,0,note,id}')
+    then raise exception 'duplicate or missing activity'; end if;
+
   perform change_note(ids[1],tokens[1],'save',data||jsonb_build_object('id',new_id,'audience','[]'::jsonb));
+  if list_note_board(ids[2],tokens[2],false,jsonb_build_object('view','item','id',note))->'notes'<>'[]'::jsonb
+      or list_note_board(ids[2],tokens[2],false,'{"view":"activity"}')->'rows'<>'[]'::jsonb
+      or list_note_board(ids[2],tokens[2],false,'{"view":"history"}')->'rows'<>'[]'::jsonb
+    then raise exception 'paged history after revocation'; end if;
   response:=list_note_board(ids[2],tokens[2]);
   if response->'notes'<>'[]'::jsonb or response->'shares'<>'{}'::jsonb then raise exception 'history still visible'; end if;
   if exists(select from get_message_for_member(ids[2],tokens[2],msg)) then raise exception 'stale chat access'; end if;
@@ -169,6 +220,9 @@ begin
   reset role;
   update family_members set status='removed' where id=ids[1];
   set local role anon;
+  begin perform list_note_board(ids[1],tokens[1],false,'{"view":"board","known":"stale"}');
+    raise exception 'removed identity in paged request';
+  exception when raise_exception then if sqlerrm <> 'unauthorized' then raise; end if; end;
   begin perform list_note_board(ids[1],tokens[1]); raise exception 'removed identity';
   exception when raise_exception then if sqlerrm <> 'unauthorized' then raise; end if; end;
   reset role;

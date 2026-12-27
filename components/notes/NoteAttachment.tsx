@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { PhotoIcon, SpeakerWaveIcon } from "@heroicons/react/24/outline";
 import type { LocalSession } from "@/lib/authLocal";
 import { captureMessageCacheContext, watchMessageContext } from "@/lib/messageCacheLifecycle";
-import { readNoteFile } from "@/lib/notes/media";
+import { acquireNoteFile } from "@/lib/notes/media";
 import type { NoteMedia } from "@/lib/notes/model";
 import { noteCopy } from "@/lib/notes/copy";
 import { useLanguage } from "../LanguageProvider";
@@ -35,26 +35,30 @@ export default function NoteAttachment({session,noteId,media}:Props) {
   const l = noteCopy[language];
   const [expanded,expand] = useState(false);
   const [retry,setRetry] = useState(0);
-  const [loaded,set] = useState<{file:string;owner:LocalSession; url?:string; failed?:boolean}>();
+  const [loaded,set] = useState<{file:string;noteId?:string;owner:LocalSession; url?:string; failed?:boolean}>();
   const container = useRef<HTMLDivElement>(null);
   const {file,pending,type} = media;
   useEffect(()=>{
     const context = captureMessageCacheContext(session);
-    const abort = new AbortController();
+    let cancelled = false;
+    let fileView: ReturnType<typeof acquireNoteFile> | undefined;
     let url: string | undefined;
     function release(){
-      abort.abort();
+      cancelled = true;
+      fileView?.release();
       if (url) URL.revokeObjectURL(url);
     }
     const off = watchMessageContext(context,()=>{release();set(undefined);expand(false)});
     async function load(){
       try {
-        const blob = pending ?? (noteId && await readNoteFile(session,noteId,file,abort.signal));
-        if (!blob || abort.signal.aborted) return;
+        if (cancelled) return;
+        if (!pending && noteId) fileView = acquireNoteFile(session, noteId, file);
+        const blob = pending ?? await fileView?.request;
+        if (!blob || cancelled) return;
         url=URL.createObjectURL(blob);
-        set({file,owner:session,url});
+        set({file,noteId,owner:session,url});
       } catch {
-        if (!abort.signal.aborted) set({file,owner:session,failed:true});
+        if (!cancelled) set({file,noteId,owner:session,failed:true});
       }
     }
     const observer: IntersectionObserver | null = !pending && typeof IntersectionObserver!=="undefined" ?
@@ -65,7 +69,7 @@ export default function NoteAttachment({session,noteId,media}:Props) {
     else void load();
     return ()=>{observer?.disconnect();off();release()};
   },[file,session,noteId,pending,retry]);
-  const active = loaded?.owner===session && loaded.file===file ? loaded : undefined;
+  const active = loaded?.owner===session && loaded.file===file && loaded.noteId===noteId ? loaded : undefined;
   const Icon = type==="image" ? PhotoIcon : SpeakerWaveIcon;
   return <div ref={container} className="nt-attachment">
     {active?.failed ? <button className="nt-inline" onClick={()=>setRetry(r=>r+1)}>{l.mediaUnavailable} · {l.retry}</button>

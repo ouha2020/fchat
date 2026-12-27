@@ -2,6 +2,8 @@
 
 import { BellAlertIcon, BellIcon, BellSlashIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import Image from "next/image";
+import Link from "next/link";
+import { noteLabel } from "@/lib/notes/labels";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useLanguage } from "@/components/LanguageProvider";
@@ -25,6 +27,7 @@ import type { Message } from "@/types/message";
 interface Props {
   session: LocalSession;
   notifications: ImportantNotification[];
+  noteUnread?: number;
   members: Map<string, FamilyMember>;
   onSelect: (notification: ImportantNotification) => void;
   onRemove: (notification: ImportantNotification) => void;
@@ -36,7 +39,7 @@ interface Props {
 }
 
 export default function ImportantNoticeBar({
-  session, notifications, members, onSelect, onRemove, onClose,
+  session, notifications, noteUnread, members, onSelect, onRemove, onClose,
   pushState, changingPush, pushError, onChangePush,
 }: Props) {
   const { language, t } = useLanguage();
@@ -142,6 +145,11 @@ export default function ImportantNoticeBar({
         {hint && <p role="status" className="mt-1 text-slate-600">{hint}</p>}
         {pushError && !hint && <p role="alert" className="mt-1 text-rose-800">{pushError}</p>}
       </div>
+      {noteUnread !== undefined && <Link className="native-press flex min-h-11 items-center justify-between gap-2 px-4 py-2 font-semibold text-brand-800"
+        href="/notes?inbox=1" prefetch={false}>
+        {noteLabel[language].name} · {noteLabel[language].inbox}
+        <span>{noteUnread || ""} ›</span>
+      </Link>}
       {count > 0 && (
         <ul ref={list} className="native-scroll min-h-0 divide-y divide-stone-100 overflow-y-auto px-2" role="list">
           {notifications.map((notification, index) => {

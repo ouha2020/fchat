@@ -63,7 +63,9 @@ test("language selection persists through settings, members and guest entry", as
     await expect(page.locator("html")).toHaveAttribute("lang", lang);
     await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: health, exact: true })).toBeVisible();
-    await page.goto("/members");
+    await page.goto("/chat");
+    await page.locator(".chat-family-trigger").click();
+    await page.getByRole("dialog").getByRole("link", { name: members, exact: true }).click();
     await expect(page.getByRole("heading", { name: members, exact: true })).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("lang", lang);
     await page.evaluate(() => localStorage.removeItem("family-chat:session"));

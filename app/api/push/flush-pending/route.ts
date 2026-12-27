@@ -1,3 +1,4 @@
+import { flushNotePush } from "@/lib/notes/pushServer";
 import { NextResponse } from "next/server";
 
 import { rejectMismatchedOrigin } from "@/lib/apiSecurity";
@@ -15,6 +16,7 @@ export async function POST(request: Request) {
 
   try {
     const result = await flushPendingPushNotifications();
+    await flushNotePush().catch(() => undefined);
     return NextResponse.json(result);
   } catch (error) {
     console.warn(

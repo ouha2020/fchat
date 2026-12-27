@@ -1,0 +1,64 @@
+"use client";
+import { useState } from "react";
+import { ArrowPathIcon, BellIcon, BookmarkIcon, EllipsisHorizontalIcon, LockClosedIcon, UsersIcon } from "@heroicons/react/24/outline";
+import type { FamilyMember } from "@/types/member";
+import { done, readers, type Note, type NoteItem } from "@/lib/notes/model";
+import { categoryLabel, noteCopy, schedule } from "@/lib/notes/copy";
+import { useLanguage } from "../LanguageProvider";
+import { Art } from "./NoteSheet";
+
+export default function NoteCard({ note, me, members, open, more, tick, busy, detail = false }: {
+  note: Note; me: string; members: FamilyMember[]; open?: () => void; more?: () => void;
+  tick?: (row: NoteItem) => void; busy: boolean; detail?: boolean;
+}) {
+  const { language } = useLanguage();
+  const l = noteCopy[language];
+  const [expanded, expand] = useState(false);
+  const count = note.items.filter(r => r.by).length;
+  const who = (id: string) => members.find(m => m.id === id)?.nickname ?? "—";
+  const audience = readers(note, members, note.author_id);
+  const recipients = [note.author_id, ...audience.map(m => m.id)].filter(id => id !== me).map(who);
+  const scope = note.audience === null ? l.everyone : !note.audience.length ? l.private : recipients.join("、") || l.selected;
+  const title = note.title || (note.kind === "text" ? l.text : l.list);
+  const sorted = [...note.items].sort((a,b) => Number(!!a.by)-Number(!!b.by));
+  const folded = !detail && sorted.length>5;
+  const label = <>{note.pinned && <BookmarkIcon className="mr-1 inline h-4 w-4" />}{title}</>;
+  const time = (stamp: string) => new Date(stamp).toLocaleTimeString(language,{ hour:"2-digit",minute:"2-digit",hour12:false });
+  return <article className="nt-paper" data-color={note.color} aria-label={title}>
+    <div className="nt-row">
+      {detail ? <h3 className="nt-title">{label}</h3> :
+        <button className="nt-title" onClick={open}>{label}</button>}
+      <span className="nt-scope">{note.audience?.length === 0 ? <LockClosedIcon /> : <UsersIcon />}
+        <span>{scope}</span></span>
+      {more && <button className="nt-tool" aria-label={l.more+" · "+title} onClick={more}><EllipsisHorizontalIcon /></button>}
+    </div>
+    {note.kind==="list" && <div className="nt-meta">
+      {!!note.weekdays.length && <span><ArrowPathIcon />{schedule(note.weekdays,l)} · {note.day}</span>}
+      {!note.archived && !done(note) && note.notify && !!recipients.length &&
+        <span><BellIcon />{l.notify} {recipients.join("、")}</span>}
+    </div>}
+    <div className="nt-contents">
+      <div className="min-w-0 flex-1">
+        {note.kind==="text" && (detail ? <p className="whitespace-pre-wrap">{note.body}</p> :
+          <button className="nt-body" aria-label={title} onClick={open}>{note.body}</button>)}
+        {sorted.slice(0,folded && !expanded ? 5 : undefined).map(r => (
+          <label className="nt-check" key={r.id}>
+            <input type="checkbox" checked={!!r.by} aria-label={r.text}
+              disabled={busy || !tick || (!!r.by && r.by!==me)}
+              onChange={() => tick?.(r)} />
+            <span>{r.text}{r.by && <small>{who(r.by)} {r.at && time(r.at)}</small>}</span>
+          </label>
+        ))}
+        {folded && <button className="nt-inline" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+          {expanded ? l.less : l.detail+" ("+sorted.length+")"}</button>}
+      </div>
+      <Art sticker={note.sticker} />
+    </div>
+    <div className="nt-foot">
+      <span>{who(note.author_id)} · {categoryLabel(note.category,l) || note.day}</span>
+      {note.items.length>0 && <span className="nt-progress">
+        <progress max={note.items.length} value={count} aria-label={title} />{count} / {note.items.length}
+      </span>}
+    </div>
+  </article>;
+}

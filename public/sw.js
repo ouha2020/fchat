@@ -169,6 +169,7 @@ self.addEventListener("notificationclick", (event) => {
               focusedClient.postMessage(
                 buildClientPushMessage({
                   isScheduleReminder,
+                  isNote: data.type === "note-complete",
                   familyId,
                   messageId,
                   scheduleItemId,
@@ -307,6 +308,7 @@ async function deliverPushAndNotify(title, options) {
 async function forwardPushToWindows(data) {
   const message = buildClientPushMessage({
     isScheduleReminder: data.type === "schedule-reminder",
+    isNote: data.type === "note-complete",
     familyId: data.familyId,
     messageId: data.messageId,
     scheduleItemId: data.scheduleItemId,
@@ -380,11 +382,13 @@ function shouldCloseChatNotification(
 
 function buildClientPushMessage({
   isScheduleReminder,
+  isNote,
   familyId,
   messageId,
   scheduleItemId,
   openedFromNotification = false,
 }) {
+  if (isNote) return { type: "family-chat:notes-changed", familyId };
   if (isScheduleReminder) {
     return {
       type: SCHEDULE_REMINDER_RECEIVED,

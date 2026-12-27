@@ -126,6 +126,7 @@ export class AppFixture {
       case "join_family": return { data: [this.activeSession] };
       case "validate_member": return { data: body.p_member_id === this.activeSession.member_id &&
         body.p_member_token === this.activeSession.member_token ? [this.activeSession] : [] };
+      case "list_note_board": return { data: { topic: "", notes: [], inbox: [], shares: {} } };
       case "list_family_members_for_member": return { data: this.members };
       case "get_personal_dashboard_for_member": return { data: {
         profile: { ...session, avatar_url: this.avatar }, today_assigned: [], upcoming: [],
@@ -317,6 +318,18 @@ export class AppFixture {
     topic: string, event: string, payload: unknown) {
     socket.send(JSON.stringify(array ? [joinRef, ref, topic, event, payload] :
       { join_ref: joinRef, ref, topic, event, payload }));
+  }
+
+  noteEvent(topic: string) {
+    for (const channel of this.channels) {
+      const filter = channel.filters.find(entry => entry.table === "note_signals");
+      if (!filter) continue;
+      this.send(channel.socket, channel.array, channel.joinRef, null, channel.topic, "postgres_changes", {
+        ids: [filter.id], data: { schema: "public", table: "note_signals", type: "UPDATE",
+          commit_timestamp: new Date().toISOString(), columns: [], errors: null, old_record: {},
+          record: { topic, nonce: crypto.randomUUID() } },
+      });
+    }
   }
 
   scheduleEvent(id = itemA) {

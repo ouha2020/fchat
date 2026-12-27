@@ -1,0 +1,61 @@
+import { describe, expect, it } from "vitest";
+import { noteCommand } from "@/lib/notes/commands";
+import { isNoteRequest, noteExamples } from "@/lib/notes/intent";
+import { templates } from "@/lib/notes/templates";
+import { fromTemplate, newDraft, newRow, savePayload, type Note } from "@/lib/notes/model";
+import { notePayload, supportedPushURL } from "@/lib/notes/pushServer";
+import type { FamilyMember } from "@/types/member";
+
+const member = { id: "child", nickname: "小满", status: "active" } as FamilyMember;
+const run = (text: string, notes: Note[] = []) => noteCommand(text,"zh","me",[member],notes);
+
+describe("notes", () => {
+  for (const lang of ["zh","ja","en"] as const) {
+    it("handles each visible Xiaoya shortcut and template in "+lang, () => {
+      const defaults = templates(lang);
+      expect(defaults).toHaveLength(8);
+      for (const t of defaults) expect(t.items.every(r => r.text.length>0)).toBe(true);
+      for (const sample of noteExamples[lang]) {
+        expect(isNoteRequest(sample)).toBe(true);
+        const result = noteCommand(sample,lang,"me",[],[]);
+        expect(result.kind).not.toBe("unknown");
+        if (result.kind==="preview") expect(result.draft.audience).toEqual([]);
+      }
+    });
+  }
+  it("keeps list checks, sharing and dates out of another copy or a template", () => {
+    const first = newRow("sample");
+    const original = {...newDraft("list"),audience:null,weekdays:[1],items:[{...first,by:"child",at:"noon"}]};
+    expect(savePayload(original).items[0]).toEqual(first);
+    const copy = fromTemplate(original,"template");
+    expect(copy.items[0].id).not.toBe(first.id);
+    expect(copy.items[0].by).toBeUndefined();
+    expect(copy.audience).toEqual([]);
+    expect(copy.weekdays).toEqual([]);
+    expect(savePayload({...copy,audience:null}).audience).toEqual([]);
+  });
+  it("keeps schedule commands routed to the calendar, never guesses a recipient", () => {
+    for (const s of ["提醒小满写作业打卡","明天八点提醒我买牛奶","Remind me to write a note","明日の予定"]) expect(isNoteRequest(s)).toBe(false);
+    expect(run("给小满每天创建作业打卡")).toMatchObject({kind:"preview",draft:{audience:["child"],weekdays:[1,2,3,4,5,6,7]}});
+    expect(run("给小丽每天创建作业打卡").kind).toBe("unknown");
+    expect(run("用每周采购模板，再加一袋大米")).toMatchObject({kind:"preview",draft:{items:expect.arrayContaining([expect.objectContaining({text:"一袋大米"})])}});
+  });
+  it("limits edits to one current list the requester owns", () => {
+    const n = {...templates("zh")[0],id:"a",author_id:"me",kind:"list"} as Note;
+    expect(run("购物清单加一盒牛奶", [n])).toMatchObject({kind:"preview",draft:{id:"a"}});
+    for (const rows of [[n,n],[{...n,author_id:"child"}],[{...n,archived:true}]]) {
+      expect(run("购物清单加一盒牛奶",rows).kind).toBe("unknown");
+    }
+  });
+  it("allows only known push destinations, with a content-free deep link", () => {
+    for (const url of ["https://fcm.googleapis.com/x","https://web.push.apple.com/x","https://updates.push.services.mozilla.com/x"]) {
+      expect(supportedPushURL(url)).toBe(true);
+    }
+    for (const url of ["not a url","https://localhost/q","http://web.push.apple.com/q","https://other.invalid/q"]) {
+      expect(supportedPushURL(url)).toBe(false);
+    }
+    expect(JSON.parse(notePayload("n1","f1"))).toEqual({
+      type:"note-complete",title:"HomeTree",body:"一份共享清单已完成",familyId:"f1",url:"/notes?item=n1",tag:"note-n1",
+    });
+  });
+});

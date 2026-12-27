@@ -32,6 +32,15 @@ describe("service worker push delivery", () => {
     expect(worker.showNotification).toHaveBeenCalledOnce();
   });
 
+  it("routes a note deep link without initiating a chat or calendar jump", async () => {
+    const worker = loadServiceWorker("visible");
+    const url = "/notes?item=10000000-0000-4000-8000-100000000001";
+    await worker.dispatchPush({ familyId: "f1", type: "note-complete", url, title: "HomeTree" });
+    expect(worker.postMessage).toHaveBeenCalledWith({ type: "family-chat:notes-changed", familyId: "f1" });
+    await worker.clickLastNotification();
+    expect(worker.clients.openWindow).toHaveBeenCalledWith("https://hometree.example" + url);
+  });
+
   it("shows a notification when no app window is visible", async () => {
     const worker = loadServiceWorker("hidden");
 
@@ -91,14 +100,22 @@ function loadServiceWorker(visibilityState: "visible" | "hidden") {
     clients,
     postMessage,
     showNotification,
-    async dispatchPush() {
+    async clickLastNotification() {
+      let pending: Promise<unknown> | undefined;
+      listeners.get("notificationclick")!({
+        notification: { close: vi.fn(), data: showNotification.mock.calls.at(-1)![1].data },
+        waitUntil: (promise: Promise<unknown>) => { pending = promise; },
+      });
+      await pending;
+    },
+    async dispatchPush(override?: Record<string, string>) {
       const listener = listeners.get("push");
       if (!listener) throw new Error("push_listener_missing");
 
       let pending: Promise<unknown> | undefined;
       listener({
         data: {
-          json: () => ({
+          json: () => override ?? ({
             title: "HomeTree",
             body: "New message",
             type: "message",

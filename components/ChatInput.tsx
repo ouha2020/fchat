@@ -11,6 +11,8 @@ import dynamic from "next/dynamic";
 import { matchesMember } from "@/lib/memberSearch";
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 
+import { noteLabel } from "@/lib/notes/labels";
+import { noteExamples } from "@/lib/notes/intent";
 import { useLanguage } from "@/components/LanguageProvider";
 import { useDialog } from "@/components/Dialog";
 import { useToast } from "@/components/Toast";
@@ -108,6 +110,7 @@ export default function ChatInput({
   const [chatText, setChatText] = useState("");
   // An untouched example can be shown again without protecting it as user input.
   const [keeperDraft, setKeeperDraft] = useState<{ text: string; preview?: boolean }>({ text: "" });
+  const [noteHints, setNoteHints] = useState(false);
   const hasKeeperDraft = !!keeperDraft.text && !keeperDraft.preview;
   // Keep a typed address in place for IME and caret stability. After submit,
   // edits and retries still belong to the assistant even without the prefix.
@@ -794,6 +797,7 @@ export default function ChatInput({
   }
 
   async function closeKeeper() {
+    setNoteHints(false);
     if (!onExitKeeper || sending || submittingText.current || composing.current) return;
     if (typedAddress) {
       // Do not expose a manually addressed draft to chat or overwrite an
@@ -1116,8 +1120,15 @@ export default function ChatInput({
           {privacyNotice}
         </div>
       ) : null}
+      {keeperMode && noteHints && !text && (
+        <div className="native-scroll mx-3 max-h-[30dvh] overflow-y-auto rounded-2xl bg-white px-3">
+          {noteExamples[language].map(hint => <button type="button" key={hint} disabled={disabled || sending}
+            className="native-press block min-h-11 w-full border-b border-stone-100 py-2 text-left text-sm font-medium"
+            onClick={() => { setText(hint, "example"); setNoteHints(false); }}>{hint}</button>)}
+        </div>
+      )}
       {keeperMode ? (
-        <div className="flex items-center gap-2 px-3 pt-1 text-sm sm:px-4">
+        <div className="flex items-center gap-1 px-3 pt-1 text-sm sm:px-4">
           <button type="button" onClick={closeKeeper} disabled={disabled || sending}
             aria-label={t("xiaoyaExit")} title={t("xiaoyaExit")}
             className="native-press inline-flex min-h-11 shrink-0 items-center rounded-full focus-visible:ring-2 focus-visible:ring-brand-600">
@@ -1129,6 +1140,9 @@ export default function ChatInput({
             <span className="sr-only">{t("keeperModeLabel")} </span>{t("xiaoyaTextOnly")}
           </span>
           <button type="button" className="native-press ml-auto min-h-11 min-w-11 shrink-0 rounded-xl px-2 font-semibold text-brand-700 focus-visible:ring-2 focus-visible:ring-brand-600 disabled:opacity-50"
+            aria-pressed={noteHints} disabled={disabled || sending || !!text}
+            onClick={() => setNoteHints(!noteHints)}>{noteLabel[language].name}</button>
+          <button type="button" className="native-press min-h-11 min-w-11 shrink-0 px-1 font-semibold text-brand-700 disabled:opacity-50"
             aria-label={t("xiaoyaFillExample")} title={t("xiaoyaFillExample")}
             disabled={disabled || sending || !!text} onClick={() => {
               if (text || composing.current || submittingText.current) return;

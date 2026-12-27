@@ -21,7 +21,7 @@ async function checkChatColors(page: Page) {
   await expect(page.locator('[data-chat-text="mine"]').first()).toHaveCSS("background-color", "rgb(216, 237, 179)");
 }
 
-test("floating chat controls keep the draft, recipient guard and all five destinations", async ({ page, app }) => {
+test("the family menu opens members and guards private drafts alongside the five chat controls", async ({ page, app }) => {
   app.makeMessages(2);
   await page.goto("/chat");
   const field = page.getByRole("textbox");
@@ -32,7 +32,7 @@ test("floating chat controls keep the draft, recipient guard and all five destin
   const dock = page.getByRole("navigation", { name: "家庭导航" });
   await expect(dock.getByRole("button", { name: "聊天", exact: true })).toHaveAttribute("aria-current", "page");
   expect(await dock.locator("a").evaluateAll(links => links.map(link => link.getAttribute("href"))))
-    .toEqual(["/album", "/members", "/schedule", "/me"]);
+    .toEqual(["/album", "/notes", "/schedule", "/me"]);
   const plus = page.getByRole("button", { name: "更多操作" });
   const mic = page.getByRole("button", { name: "录制语音" });
   const send = page.getByRole("button", { name: "发送", exact: true });
@@ -62,7 +62,9 @@ test("floating chat controls keep the draft, recipient guard and all five destin
   const menu = page.getByRole("dialog");
   await expect(menu.getByRole("heading")).toHaveText(session.family_name);
   await expect(menu.getByRole("link", { name: /家庭设置.*邀请家人/ })).toHaveAttribute("href", "/settings");
-  await expect(menu.getByRole("link")).toHaveCount(1);
+  const members = menu.getByRole("link", { name: "家庭成员", exact: true });
+  await expect(members).toHaveAttribute("href", "/members");
+  await expect(menu.getByRole("link")).toHaveCount(2);
   await expect(menu).not.toContainText(session.family_code);
   await expect(menu).not.toContainText(/聊天背景|设为背景/);
   await page.keyboard.press("Escape");
@@ -70,6 +72,10 @@ test("floating chat controls keep the draft, recipient guard and all five destin
   await family.press("Enter");
   await page.keyboard.press("Tab");
   const search = menu.getByRole("button", { name: "查找聊天记录" });
+  await expect(search).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(members).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
   await expect(search).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(menu).toBeHidden();
@@ -84,8 +90,12 @@ test("floating chat controls keep the draft, recipient guard and all five destin
   await expect(field).toHaveAccessibleName(/回归家人/);
   await field.fill("私密草稿");
   await expect(send).toBeEnabled();
+  await family.click();
   page.once("dialog", dialog => dialog.dismiss());
-  await dock.locator('a[href="/members"]').click();
+  await members.click();
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(family).toBeFocused();
   await expect(field).toHaveValue("私密草稿");
   await expect(page).toHaveURL(/whisper=/);
   await send.click();
@@ -173,6 +183,7 @@ test("a member gets settings without invitation, hidden refresh or admin actions
   await page.locator("header").dispatchEvent("dblclick");
   await family.click();
   const menu = page.getByRole("dialog");
+  await expect(menu.getByRole("link", { name: "家庭成员", exact: true })).toBeVisible();
   await expect(menu.getByRole("link", { name: "家庭设置", exact: true })).toBeVisible();
   await expect(menu.getByRole("button", { name: "查找聊天记录" })).toBeVisible();
   await expect(menu).not.toContainText("邀请家人");
@@ -844,6 +855,7 @@ for (const [width, language] of [[360, "ja"], [390, "en"], [430, "zh"]] as const
     expect(await header.boundingBox()).toEqual(before);
     expect(await hello.locator("[aria-live]").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await expect(page.locator(".chat-dock > *")).toHaveCount(5);
+    await expect(page.locator(".chat-dock > *").nth(2)).toHaveAttribute("href", "/notes");
     await input.fill("明日の予定 tomorrow 8:00\n".repeat(6));
     for (const size of [{ width, height: 810 }, { width, height: 480 }, { width: 844, height: width }]) {
       await page.setViewportSize(size);

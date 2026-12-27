@@ -6,6 +6,7 @@ import Xiaoya from "@/components/ui/Xiaoya";
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
+import NoteShare from "./notes/NoteShare";
 import { useEffect, useRef } from "react";
 
 import type { AssistantCardEdit } from "./AssistantActionCard";
@@ -149,6 +150,10 @@ export default function ChatMessage({
         </span>
       </div>
     );
+  }
+
+  if (message.message_type === "system" && message.system_event_payload?.note_share === true) {
+    return <NoteShare id={message.id} sender={sender?.nickname} />;
   }
 
   // The timeline already labels day boundaries. Keep the full date available

@@ -9,10 +9,14 @@ import ChatLoading from "./loading";
 import { ChatBubbleOvalLeftIcon } from "@heroicons/react/24/solid";
 import {
   ArrowDownIcon, ArrowPathIcon,
-  Bars2Icon, BellAlertIcon, BellIcon, BellSlashIcon, CalendarDaysIcon, CheckCircleIcon, Cog6ToothIcon, UserCircleIcon, UsersIcon,
+  Bars2Icon, BellAlertIcon, BellIcon, BellSlashIcon, CalendarDaysIcon, ClipboardDocumentListIcon, CheckCircleIcon, Cog6ToothIcon, UserCircleIcon, UsersIcon,
   LockClosedIcon, MagnifyingGlassIcon, PhotoIcon, XMarkIcon,
 } from "@heroicons/react/24/outline";
 import dynamic from "next/dynamic";
+import { NoteShares } from "@/components/notes/NoteShare";
+import { noteLabel } from "@/lib/notes/labels";
+import { isNoteRequest } from "@/lib/notes/intent";
+import { useNoteBoard } from "@/lib/notes/useNoteBoard";
 import { foregroundInterval, inForeground } from "@/lib/foreground";
 import Xiaoya, { XiaoyaGreeting } from "@/components/ui/Xiaoya";
 import ChatInput, { type ChatComposerHandle } from "@/components/ChatInput";
@@ -105,6 +109,7 @@ import type { Message } from "@/types/message";
 const ChatActionMenuItems = dynamic(() => import("@/components/ChatActionMenuItems"), { ssr: false });
 const ChatWallpaper = dynamic(() => import("@/components/ChatWallpaper"), { ssr: false });
 const ChatSearch = dynamic(() => import("@/components/ChatSearch"), { ssr: false });
+const NoteAssistant = dynamic(() => import("@/components/notes/NoteAssistant"), { ssr: false });
 const ImportantNoticeBar = dynamic(() => import("@/components/ImportantNoticeBar"), { ssr: false });
 const EffectOverlay = dynamic(() => import("@/components/EffectOverlay"), { ssr: false });
 const KeeperRequestSheet = dynamic(() => import("@/components/KeeperRequestSheet"), { ssr: false });
@@ -608,7 +613,7 @@ export default function ChatPage() {
 }
 
 function ChatContent() {
-  const dockLink = useIntentLink();
+  const intentLink = useIntentLink();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -616,6 +621,8 @@ function ChatContent() {
   const dialog = useDialog();
   const toast = useToast();
   const [session, setSession] = useState<LocalSession | null>(null);
+  const { board: noteBoard } = useNoteBoard(session, true);
+  const [noteCommand, setNoteCommand] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [timeline] = useState(createChatTimeline);
   const [members, setMembers] = useState<FamilyMember[]>([]);
@@ -2378,8 +2385,9 @@ function ChatContent() {
     [dismissedImportantIds, importantByMessageId],
   );
 
-  const noticeCount = visibleImportantNotifications.length;
-  const bellLabel = noticeCount
+  const noteUnread = noteBoard?.inbox.filter(n => !n.read).length ?? 0;
+  const noticeCount = visibleImportantNotifications.length + noteUnread;
+  const bellLabel = noteUnread ? noteLabel[language].inbox + " " + noteUnread + " · " + t("settingsPushTitle") : noticeCount
     ? t("importantExpand") + " " + t("importantTitle") + " " + t("importantCount", { count: noticeCount }) + " · " + t("settingsPushTitle")
     : t("settingsPushTitle");
   const Bell = noticeCount ? BellAlertIcon : pushState?.canEnable ? BellSlashIcon : BellIcon;
@@ -3113,6 +3121,11 @@ function ChatContent() {
           return false;
         }
 
+        if (isNoteRequest(draft.text)) {
+          setNoteCommand(draft.text);
+          if (keeperMode && draftUnchanged()) exitKeeperMode();
+          return true;
+        }
         // Resolve "this message" against what the sender saw at submit time.
         const parseContext = {
           members: membersRef.current,
@@ -3643,7 +3656,10 @@ function ChatContent() {
     : null;
 
   return (
+    <NoteShares value={noteBoard?.shares}>
     <div className="contents" onClickCapture={guardChatNavigation}>
+      {noteCommand && <NoteAssistant command={noteCommand} session={session} members={members}
+        close={() => setNoteCommand(null)} />}
       {effectShow ? (
         <EffectOverlay
           key={effectShow.key}
@@ -3775,6 +3791,7 @@ function ChatContent() {
             <ImportantNoticeBar
               session={session}
               notifications={visibleImportantNotifications}
+              noteUnread={noteUnread}
               members={memberMap}
               onSelect={handleSelectImportant}
               onRemove={(notification) => handleRemoveImportant(notification.id)}
@@ -3856,6 +3873,11 @@ function ChatContent() {
             <MagnifyingGlassIcon className="h-5 w-5 shrink-0" aria-hidden />
             <span>{t("chatFind")}</span>
           </button>
+          <Link {...intentLink("/members")} className="chat-family-action native-press"
+            onClick={() => familyMenuRef.current?.close()}>
+            <UsersIcon className="h-5 w-5 shrink-0" aria-hidden />
+            <span>{t("membersTitle")}</span>
+          </Link>
           <Link className="chat-family-action native-press" href="/settings"
             onClick={() => familyMenuRef.current?.close()}>
             <Cog6ToothIcon className="h-5 w-5 shrink-0" aria-hidden />
@@ -3982,10 +4004,10 @@ function ChatContent() {
           <Link href="/album" className="native-press" aria-label={t("albumMineTitle")} title={t("albumMineTitle")}>
             <PhotoIcon aria-hidden />
           </Link>
-          <Link {...dockLink("/members")} className="native-press" aria-label={t("chatMembers")} title={t("chatMembers")}>
-            <UsersIcon aria-hidden />
+          <Link {...intentLink("/notes")} className="native-press" aria-label={noteLabel[language].name} title={noteLabel[language].name}>
+            <ClipboardDocumentListIcon aria-hidden />
           </Link>
-          <Link {...dockLink("/schedule")} className="native-press relative"
+          <Link {...intentLink("/schedule")} className="native-press relative"
             aria-label={scheduleAttentionDot ? t("scheduleTitle") + " · " + t("chatNewSchedule") : t("scheduleTitle")}
             title={t("scheduleTitle")} onClick={clearScheduleAttention}>
             <CalendarDaysIcon aria-hidden />
@@ -3993,11 +4015,12 @@ function ChatContent() {
               <span aria-hidden className="absolute left-1/2 top-1 ml-1.5 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white" />
             )}
           </Link>
-          <Link {...dockLink("/me")} className="native-press" aria-label={t("meTitle")} title={t("meTitle")}>
+          <Link {...intentLink("/me")} className="native-press" aria-label={t("meTitle")} title={t("meTitle")}>
             <UserCircleIcon aria-hidden />
           </Link>
         </nav>
       </div>
     </div>
+    </NoteShares>
   );
 }

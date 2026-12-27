@@ -75,6 +75,9 @@ function checkPermissions() {
     throw new CheckFailure("Incomplete local permission or rollback evidence.");
   }
   console.log("Local permission cases passed:", result.case_count, "fixtures rolled back.");
+  const notes = readFileSync(new URL("../tests/database/notes.sql", import.meta.url), "utf8");
+  query(notes); // This matrix owns its own transaction and final rollback.
+  console.log("Notes permissions and delivery passed, fixtures rolled back.");
 }
 
 try {

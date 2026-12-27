@@ -1,0 +1,124 @@
+-- Run with psql -v ON_ERROR_STOP=1 in an isolated migrated test database only.
+begin;
+do $test$
+declare
+  f uuid:=gen_random_uuid(); outsider uuid:=gen_random_uuid();
+  ids uuid[]:=array[gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid()];
+  tokens text[]:='{}'; note uuid; msg uuid; new_id uuid;
+  row_id uuid:=gen_random_uuid(); item_id uuid:=gen_random_uuid(); data jsonb; response jsonb;
+begin
+  insert into families(id,name,family_code,admin_password_hash)
+    values(f,'Test notes',upper(left(gen_random_uuid()::text,8)),hash_secret('test password')),
+          (outsider,'Test others',upper(left(gen_random_uuid()::text,8)),hash_secret('test password'));
+  for i in 1..4 loop
+    tokens:=tokens||replace(gen_random_uuid()::text,'-','');
+    insert into family_members(id,family_id,nickname,role,member_token_hash,access_token_hash,is_admin)
+      values(ids[i],case when i=4 then outsider else f end,'Reader '||i,'child',hash_secret(tokens[i]),hash_secret(tokens[i]),i=3);
+  end loop;
+  set local role anon;
+  begin perform 1 from family_notes; raise exception 'direct table access'; exception when insufficient_privilege then null; end;
+  begin perform claim_note_push(); raise exception 'public push claim'; exception when insufficient_privilege then null; end;
+  data:=jsonb_build_object('kind','list','title','test checklist','items',jsonb_build_array(
+    jsonb_build_object('id',row_id,'text','first','by',ids[2]),jsonb_build_object('id',item_id,'text','last')),
+    'color',0,'weekdays',array[1,2,3,4,5,6,7],'audience',array[ids[2]]);
+  begin
+    perform change_note(ids[1],tokens[1],'save',data||jsonb_build_object('audience',array[ids[4]]));
+    raise exception 'cross family audience accepted';
+  exception when raise_exception then if sqlerrm <> 'invalid_audience' then raise; end if; end;
+  note:=(change_note(ids[1],tokens[1],'save',data)->>'id')::uuid;
+  response:=list_note_board(ids[2],tokens[2]);
+  if response#>>'{notes,0,id}' is distinct from note::text or response#>>'{notes,0,items,0,by}' is not null
+    then raise exception 'visibility or forged completion'; end if;
+  for i in 3..4 loop
+    if list_note_board(ids[i],tokens[i])->'notes'<>'[]'::jsonb then raise exception 'private read'; end if;
+  end loop;
+  data:=data||jsonb_build_object('id',note,'revision',1);
+  foreach response in array array['"save"'::jsonb,'"share"'::jsonb,'"delete"'::jsonb] loop
+    begin
+      perform change_note(ids[2],tokens[2],response#>>'{}',data);
+      raise exception 'non-owner mutation';
+    exception when raise_exception then if sqlerrm <> 'note_denied' then raise; end if; end;
+  end loop;
+  begin
+    perform change_note(ids[1],tokens[1],'share',data||jsonb_build_object('targets',array[ids[3]]));
+    raise exception 'forged share target';
+  exception when raise_exception then if sqlerrm<>'invalid_audience' then raise; end if; end;
+  msg:=(change_note(ids[1],tokens[1],'share',data||jsonb_build_object('targets',array[ids[2]]))->>'message')::uuid;
+  if not (list_note_board(ids[2],tokens[2],true)->'shares' ? msg::text)
+     or list_note_board(ids[3],tokens[3],true)->'shares'<>'{}'::jsonb then raise exception 'share leak'; end if;
+  if exists(select from get_message_for_member(ids[3],tokens[3],msg))
+    or not exists(select from get_message_for_member(ids[2],tokens[2],msg) x
+                    where x.content='📋' and x.system_event_payload='{"note_share":true}'::jsonb)
+    then raise exception 'chat message access or content leak'; end if;
+  reset role;
+  if (select count(*) from message_recipients where message_id=msg)<>2
+     or (select count(*) from message_realtime_events where message_id=msg)<>2 then raise exception 'recipient leak'; end if;
+  set local role anon;
+  perform change_note(ids[1],tokens[1],'tick',data||jsonb_build_object('item',row_id,'checked',true));
+  if list_note_board(ids[2],tokens[2])->'inbox'<>'[]'::jsonb then raise exception 'early alert'; end if;
+  begin
+    perform change_note(ids[2],tokens[2],'tick',data||jsonb_build_object('item',item_id,'checked',true));
+    raise exception 'stale write';
+  exception when raise_exception then if sqlerrm <> 'note_changed' then raise; end if; end;
+  begin
+    perform change_note(ids[2],tokens[2],'tick',data||jsonb_build_object('item',row_id,'checked',false,'revision',2));
+    raise exception 'undo others';
+  exception when raise_exception then if sqlerrm <> 'note_denied' then raise; end if; end;
+  response:=change_note(ids[2],tokens[2],'tick',data||jsonb_build_object('item',item_id,'checked',true,'revision',2));
+  if response->>'notify' is distinct from 'true' then raise exception 'completion not queued'; end if;
+  if list_note_board(ids[1],tokens[1])->'inbox'->0->>'actor' is distinct from ids[2]::text
+     or list_note_board(ids[2],tokens[2])->'inbox'<>'[]'::jsonb then raise exception 'wrong recipient'; end if;
+  reset role;
+  set local role service_role;
+  if (select count(*) from claim_note_push(note,ids[2]) where member_id=ids[1])<>1 then raise exception 'missing push'; end if;
+  if exists(select from claim_note_push(note,ids[2])) then raise exception 'duplicate push'; end if;
+  reset role;
+  set local role anon;
+  perform change_note(ids[1],tokens[1],'read',data);
+  perform change_note(ids[2],tokens[2],'tick',data||jsonb_build_object('item',item_id,'checked',false,'revision',3));
+  if list_note_board(ids[1],tokens[1])->'inbox'<>'[]'::jsonb then raise exception 'stale inbox'; end if;
+  perform change_note(ids[2],tokens[2],'tick',data||jsonb_build_object('item',item_id,'checked',true,'revision',4));
+  if list_note_board(ids[1],tokens[1])#>>'{inbox,0,read}' is distinct from 'true' then raise exception 'duplicate alert'; end if;
+  reset role;
+  update family_notes set day=(now() at time zone zone)::date-1 where id=note;
+  set local role anon;
+  response:=list_note_board(ids[2],tokens[2]);
+  if jsonb_array_length(response->'notes')<>2 then raise exception 'rollover failed'; end if;
+  select (e->>'id')::uuid into new_id from jsonb_array_elements(response->'notes') e where not (e->>'archived')::boolean
+    and not e->'items'->0 ? 'by';
+  if new_id is null or new_id=note then raise exception 'carried over checks'; end if;
+  perform change_note(ids[1],tokens[1],'save',data||jsonb_build_object('id',new_id,'audience','[]'::jsonb));
+  response:=list_note_board(ids[2],tokens[2]);
+  if response->'notes'<>'[]'::jsonb or response->'shares'<>'{}'::jsonb then raise exception 'history still visible'; end if;
+  if exists(select from get_message_for_member(ids[2],tokens[2],msg)) then raise exception 'stale chat access'; end if;
+  begin
+    perform change_note(ids[1],tokens[1],'share',jsonb_build_object('id',new_id,'revision',2,'targets','[]'::jsonb));
+    raise exception 'private share';
+  exception when raise_exception then if sqlerrm<>'invalid_audience' then raise; end if; end;
+  perform change_note(ids[1],tokens[1],'delete',jsonb_build_object('id',new_id,'revision',2));
+  if list_note_board(ids[1],tokens[1])->'notes'<>'[]'::jsonb then raise exception 'residual series'; end if;
+  data:=data-'id'-'revision';
+  perform change_note(ids[1],tokens[1],'save',data||jsonb_build_object('kind','template','weekdays','[]'::jsonb,'audience','all'));
+  if list_note_board(ids[2],tokens[2])->'notes'<>'[]'::jsonb then raise exception 'template leak'; end if;
+  note:=(change_note(ids[1],tokens[1],'save',data||jsonb_build_object('audience','all','notify',false))->>'id')::uuid;
+  data:=data||jsonb_build_object('id',note,'checked',true,'item',row_id,'revision',1);
+  perform change_note(ids[3],tokens[3],'tick',data);
+  response:=change_note(ids[2],tokens[2],'tick',data||jsonb_build_object('item',item_id,'revision',2));
+  if response->>'notify' is distinct from 'false' then raise exception 'opt-out posted'; end if;
+  if list_note_board(ids[1],tokens[1])->'inbox'<>'[]'::jsonb then raise exception 'opt-out ignored'; end if;
+  perform change_note(ids[2],tokens[2],'tick',data||jsonb_build_object('item',item_id,'revision',3,'checked',false));
+  perform change_note(ids[1],tokens[1],'save',data||jsonb_build_object('audience','all','revision',4));
+  perform change_note(ids[2],tokens[2],'tick',data||jsonb_build_object('item',item_id,'revision',5));
+  if jsonb_array_length(list_note_board(ids[3],tokens[3])->'inbox')<>1
+    or jsonb_array_length(list_note_board(ids[1],tokens[1])->'inbox')<>1
+    or list_note_board(ids[2],tokens[2])->'inbox'<>'[]'::jsonb
+    or list_note_board(ids[4],tokens[4])->'inbox'<>'[]'::jsonb then raise exception 'family fanout'; end if;
+  reset role;
+  update family_members set status='removed' where id=ids[1];
+  set local role anon;
+  begin perform list_note_board(ids[1],tokens[1]); raise exception 'removed identity';
+  exception when raise_exception then if sqlerrm <> 'unauthorized' then raise; end if; end;
+  reset role;
+end $test$;
+select 'notes access, scoped chat, revisions, completion, lease, rollover, revocation passed';
+rollback;

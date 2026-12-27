@@ -1,4 +1,10 @@
+import type { Page } from "@playwright/test";
 import { expect, otherMemberId, session, test } from "./fixtures";
+
+async function openMembersFromChat(page: Page) {
+  await page.getByRole("button", { name: /家庭菜单/ }).click();
+  await page.getByRole("dialog").getByRole("link", { name: "家庭成员", exact: true }).click();
+}
 
 test("profile quick links render their icons without a separate image request", async ({ page }) => {
   const requests: string[] = [];
@@ -18,7 +24,10 @@ test("profile quick links render their icons without a separate image request", 
   expect(requests).toEqual([]);
 });
 
-test("member contact preserves the private audience, assistant and removal confirmation", async ({ page, app }) => {
+test("member contact preserves the private audience, assistant and removal confirmation", async ({ page, app, request }) => {
+  // Compile the destination outside the browser so dev Fast Refresh cannot reload
+  // /members during the first whisper navigation. The browser session stays cold.
+  expect((await request.get("/chat", { timeout: 30_000 })).ok()).toBe(true);
   await page.setViewportSize({ width: 360, height: 844 });
   await page.goto("/members");
   await expect(page.getByRole("link", { name: "和家庭助理说话" })).toHaveAttribute("href", "/chat?keeper=1");
@@ -39,11 +48,10 @@ test("member contact preserves the private audience, assistant and removal confi
 test("member links address the first send after returning from chat without a second tap", async ({ page, app }) => {
   app.makeMessages(2);
   await page.goto("/chat");
-  const members = page.getByRole("navigation", { name: "家庭导航" }).locator('a[href="/members"]');
   const field = page.getByRole("textbox");
   const task = "明天 8 点提醒我带伞";
 
-  await members.click();
+  await openMembersFromChat(page);
   await page.getByRole("link", { name: "和家庭助理说话" }).click();
   await expect(field).toHaveAccessibleName("对小芽说…");
   await expect(page.getByRole("button", { name: "退出家庭助理" })).toBeVisible();
@@ -57,7 +65,7 @@ test("member links address the first send after returning from chat without a se
   expect(app.count("create_assistant_action_cards_batch")).toBe(1);
   expect(app.count("confirm_assistant_action_card")).toBe(0);
 
-  await members.click();
+  await openMembersFromChat(page);
   await page.getByRole("link", { name: "悄悄话 回归家人" }).click();
   await expect(field).toHaveAccessibleName("正在给 回归家人 发悄悄话");
   await expect(page.getByText("正在给 回归家人 发悄悄话")).toBeVisible();
@@ -234,7 +242,8 @@ test("member calendars show only the chosen assignee and retain both return step
 test("invitation returns through members to the original entry and rejects ambiguous parent links", async ({ page }) => {
   for (const fromProfile of [true, false]) {
     await page.goto(fromProfile ? "/me" : "/chat");
-    await page.locator(fromProfile ? 'a[href="/members?from=me"]' : 'nav a[href="/members"]').click();
+    if (fromProfile) await page.locator('a[href="/members?from=me"]').click();
+    else await openMembersFromChat(page);
     await page.getByRole("link", { name: "邀请家人" }).click();
     await page.getByRole("link", { name: "返回成员页" }).click();
     await page.locator("[data-page-back]").click();

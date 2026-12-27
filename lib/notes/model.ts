@@ -1,0 +1,76 @@
+import type { FamilyMember } from "@/types/member";
+
+export type Sticker = "" | "bag" | "trip" | "sprout" | "berry" | "book" | "cat";
+export interface NoteItem { id: string; text: string; by?: string; at?: string }
+export interface NoteDraft {
+  id?: string;
+  revision?: number;
+  kind: "text" | "list" | "template";
+  title: string;
+  body: string;
+  items: NoteItem[];
+  audience: string[] | null;
+  weekdays: number[];
+  category: string;
+  color: number;
+  sticker: Sticker;
+  pinned: boolean;
+  notify: boolean;
+}
+export interface Note extends NoteDraft {
+  id: string;
+  revision: number;
+  author_id: string;
+  day: string;
+  zone: string;
+  archived: boolean;
+  completed_at: string | null;
+  updated_at: string;
+}
+export interface Completion {
+  id: string;
+  title: string;
+  actor: string;
+  at: string;
+  total: number;
+  read: boolean;
+}
+export interface Share { id: string; title: string; total: number; done: number }
+export interface NoteBoard {
+  topic: string;
+  notes: Note[];
+  inbox: Completion[];
+  shares: Record<string, Share>;
+}
+export type NoteChange =
+  | { action: "save"; data: NoteDraft }
+  | { action: "read"; data: { id?: string } }
+  | { action: "tick"; data: { id: string; revision: number; item: string; checked: boolean } }
+  | { action: "share"; data: { id: string; revision: number; targets: string[] } }
+  | { action: "delete"; data: { id: string; revision: number } };
+export const newRow = (text = ""): NoteItem => ({ id: crypto.randomUUID(), text });
+export const newDraft = (kind: NoteDraft["kind"]): NoteDraft => ({
+  kind, title: "", body: "", items: kind === "text" ? [] : [newRow()],
+  audience: [], weekdays: [], category: "", color: 0, sticker: "", pinned: false, notify: true,
+});
+export function fromTemplate(template: NoteDraft, kind: "list" | "template" = "list"): NoteDraft {
+  return { ...newDraft(kind), title: template.title, color: template.color, sticker: template.sticker,
+    category: template.category, items: template.items.filter(i => i.text.trim()).map(i => newRow(i.text)) };
+}
+export function readers(draft: NoteDraft, members: FamilyMember[], author: string) {
+  return members.filter(m => m.status === "active" && m.id !== author &&
+    (draft.audience === null || draft.audience.includes(m.id)));
+}
+export function done(n: NoteDraft) {
+  return n.items.length > 0 && n.items.every(i => !!i.by);
+}
+export function savePayload(d: NoteDraft) {
+  return {
+    id: d.id, revision: d.revision, title: d.title.trim(), kind: d.kind, body: d.body.trim(),
+    color: d.color, sticker: d.sticker, category: d.category.trim(), pinned: d.pinned, notify: d.notify,
+    audience: d.kind === "template" ? [] : d.audience ?? "all",
+    weekdays: d.kind === "list" ? d.weekdays : [],
+    zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    items: d.items.filter(i => i.text.trim()).map(i => ({ id: i.id, text: i.text.trim() })),
+  };
+}

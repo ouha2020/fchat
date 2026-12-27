@@ -3,7 +3,7 @@ import { MESSAGE_SESSION_KEY } from "./lib/messageCacheLifecycle";
 
 const path = location.pathname;
 if ((path === "/" || path === "/chat" || path === "/schedule" ||
-    path === "/album" || path === "/me" || path === "/members" || path === "/settings") &&
+    path === "/notes" || path === "/album" || path === "/me" || path === "/members" || path === "/settings") &&
     document.visibilityState === "visible" && navigator.onLine !== false) {
   try {
     if (localStorage.getItem(MESSAGE_SESSION_KEY)) beginMemberCheck(path);

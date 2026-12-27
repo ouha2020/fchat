@@ -135,6 +135,11 @@ const REQUIRED_TABLES: ExpectedTable[] = [
   { name: "families" },
   { name: "family_members" },
   { name: "messages" },
+  { name: "family_notes", migrationName: "family_notes" },
+  { name: "note_shares", migrationName: "family_notes" },
+  { name: "note_completions", migrationName: "family_notes" },
+  { name: "note_topics", migrationName: "family_notes" },
+  { name: "note_signals", migrationName: "family_notes" },
   { name: "message_recipients", migrationName: "message_recipients_inbox" },
   { name: "message_realtime_events", migrationName: "directed_message_realtime_events" },
   { name: "important_notifications", migrationName: "important_notifications" },
@@ -219,6 +224,9 @@ const REQUIRED_COLUMNS: ExpectedColumn[] = [
 ];
 
 const REQUIRED_FUNCTIONS: ExpectedFunction[] = [
+  fn("claim_note_push", ["p_note_id uuid", "p_actor_id uuid"], "family_notes", false),
+  fn("list_note_board", ["p_member_id uuid", "p_member_token text", "p_chat boolean"], "family_notes"),
+  fn("change_note", ["p_member_id uuid", "p_member_token text", "p_action text", "p_data jsonb"], "family_notes"),
   fn("validate_member", ["p_member_id uuid", "p_member_token text"]),
   fn("send_message", ["p_member_id uuid", "p_member_token text"]),
   fn("list_messages_for_member", ["p_member_id uuid", "p_member_token text"]),
@@ -308,6 +316,7 @@ const REQUIRED_FUNCTIONS: ExpectedFunction[] = [
 ];
 
 const REQUIRED_REALTIME_TABLES = [
+  { name: "note_signals", migrationName: "family_notes" },
   { name: "message_realtime_events", migrationName: "directed_message_realtime_events" },
   { name: "family_schedule_events", migrationName: "family_schedule_events" },
   { name: "family_members", migrationName: "add_family_members_to_realtime" },
@@ -319,6 +328,8 @@ const REQUIRED_REALTIME_TABLES = [
 ];
 
 const REQUIRED_TRIGGERS = [
+  { table: "messages", name: "trg_15_restrict_note_share", migrationName: "family_notes",
+    impact: "分享便签时必须先按可见范围筛选收件人，再通知聊天客户端。" },
   {
     table: "messages",
     name: "trg_10_populate_message_recipients",
@@ -372,6 +383,7 @@ const MESSAGE_PRIVACY_TABLES = ["messages", "important_notifications", "message_
 const MESSAGE_PRIVACY_ROLES = ["anon", "authenticated"] as const;
 
 const REQUIRED_MIGRATIONS = [
+  "family_notes",
   "message_delta_sync",
   "private_whisper_messages",
   "message_recipients_inbox",

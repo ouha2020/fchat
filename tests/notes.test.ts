@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { noteCommand } from "@/lib/notes/commands";
 import { isNoteRequest, noteExamples } from "@/lib/notes/intent";
 import { templates } from "@/lib/notes/templates";
-import { fromTemplate, newDraft, newRow, savePayload, type Note } from "@/lib/notes/model";
+import { completionActivity, fromTemplate, newDraft, newRow, savePayload, type Note } from "@/lib/notes/model";
 import { notePayload, supportedPushURL } from "@/lib/notes/pushServer";
 import type { FamilyMember } from "@/types/member";
 
@@ -10,6 +10,28 @@ const member = { id: "child", nickname: "小满", status: "active" } as FamilyMe
 const run = (text: string, notes: Note[] = []) => noteCommand(text,"zh","me",[member],notes);
 
 describe("notes", () => {
+  it("identifies the final checker by the completion timestamp, independent of order and authorship", () => {
+    const at = "2026-12-27T06:30:00Z";
+    const note: Note = {
+      ...newDraft("list"), id: "a", revision: 3, author_id: "child", audience: ["me"], notify: false,
+      day: "2026-12-27", zone: "UTC", archived: true, completed_at: at, updated_at: "2026-12-27T07:00:00Z",
+      items: [
+        { id: "first", text: "收好书包", by: "me", at: "2026-12-27T15:30:00+09:00" },
+        { id: "second", text: "读书", by: "child", at: "2026-12-27T06:15:00Z" },
+      ],
+    };
+    const board = { notes: [note], inbox: [] };
+    expect(completionActivity(board, "me")).toEqual([
+      { note, at, actor: "me", unread: false, lastItem: "收好书包" },
+    ]);
+    expect(board.inbox).toEqual([]);
+    expect(completionActivity(board, "child")).toEqual([]);
+    // Removing an unchecked item can produce a full count without a completion event.
+    expect(completionActivity({ notes: [{ ...note, completed_at: null }], inbox: [] }, "me")).toEqual([]);
+    const notice = { id: note.id, actor: "me", title: note.title, total: 2, at, read: true };
+    expect(completionActivity({ notes: [], inbox: [notice] }, "child")).toEqual([]);
+  });
+
   for (const lang of ["zh","ja","en"] as const) {
     it("handles each visible Xiaoya shortcut and template in "+lang, () => {
       const defaults = templates(lang);

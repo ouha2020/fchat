@@ -91,7 +91,7 @@ function DraftEditor({ initial, members, session, board, close, save, assistant 
   }
   function exit(){
     if(busy)return;
-    if(dirty)setDiscard(true);
+    if(dirty||menu==="record")setDiscard(true);
     else close();
   }
   function focus(id:string,edit:boolean){
@@ -169,7 +169,16 @@ function DraftEditor({ initial, members, session, board, close, save, assistant 
     <div className="flex gap-3"><button className="btn-secondary flex-1" onClick={()=>setDiscard(false)}>{l.cancel}</button>
       <button className="btn-primary flex-1" onClick={close}>{l.discard}</button></div>
   </NoteSheet>;
+  // Keep the same first child across the two sheets. A native picker can
+  // return during the lookup, and an uninserted take still belongs to this draft.
+  const mediaTools=!template&&<>
+    <input hidden ref={picker} type="file" multiple accept="image/*" aria-label={l.image} disabled={busy}
+      onChange={e=>{const files=Array.from(e.target.files??[]);e.target.value="";void images(files)}}/>
+    {menu==="record"&&<NoteRecorder suspended={checking||discard} close={()=>open(undefined)}
+      insert={({blob,seconds})=>add([{type:"audio",file:"",pending:blob,seconds,id:crypto.randomUUID()}])}/>}
+  </>;
   if(checking)return <NoteSheet title={l.edit} close={exit}>
+    {mediaTools}
     {retryAccess ? <>
       <p className="nt-error" role="alert">{l.draftOffline}</p>
       <button className="btn-secondary mt-3" onClick={retryAccess}>{l.retry}</button>
@@ -190,8 +199,6 @@ function DraftEditor({ initial, members, session, board, close, save, assistant 
       <button disabled={!mixed} onClick={()=>picker.current?.click()}><PhotoIcon aria-hidden/>{l.image}</button>
       <button disabled={!mixed} onClick={()=>{if(mediaCount>=20||rows.length>=180)setError("capacity");else open("record")}}><MicrophoneIcon aria-hidden/>{l.sound}</button>
       <button onClick={()=>open("templates")}><RectangleStackIcon aria-hidden/>{l.templateTool}</button>
-      <input hidden ref={picker} type="file" multiple accept="image/*" aria-label={l.image}
-        onChange={e=>{const files=Array.from(e.target.files??[]);e.target.value="";void images(files)}}/>
     </fieldset>
   </div>;
   let itemIndex=0;
@@ -199,6 +206,7 @@ function DraftEditor({ initial, members, session, board, close, save, assistant 
     action={retrySync
       ? <button className="btn-primary px-4" onClick={retrySync}>{l.retry}</button>
       : <button className="btn-primary px-4" disabled={busy} onClick={submit}>{archived?l.saveCopy:l.save}</button>}>
+    {mediaTools}
     {retrySync && <p className="nt-error" role="alert">{l.draftOffline}</p>}
     {assistant&&<p className="nt-hint">{l.preview}</p>}
     {archived&&<p role="status" className="nt-hint">{l.periodEnded}</p>}
@@ -255,8 +263,6 @@ function DraftEditor({ initial, members, session, board, close, save, assistant 
     {(menu==="category"||menu==="appearance"||(!archived&&(menu==="scope"||menu==="repeat")))&&
       <NotePreferences mode={menu} draft={draft} members={choices} notes={notes} hasList={hasList}
         close={()=>open(undefined)} apply={update}/>}
-    {menu==="record"&&<NoteRecorder close={()=>open(undefined)}
-      insert={({blob,seconds})=>add([{type:"audio",file:"",pending:blob,seconds,id:crypto.randomUUID()}])}/>}
     {menu==="templates"&&<NoteSheet title={l.appendTemplate} close={()=>open(undefined)}>
       <p className="nt-hint">{selected?l.insertHere:l.insertEnd}</p>
       {[...own,...presets].map(n=><button key={n.id||n.title} className="nt-summary"

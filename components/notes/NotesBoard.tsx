@@ -49,9 +49,9 @@ export default function NotesBoard({ session, members, board, refresh, offline }
   const [error, setError] = useState("");
   const [notice, say] = useState<{ text: string; undo?: NoteChange }>();
   const { notes } = board;
-  const [receipt, acknowledge] = useState<{ id: string; nonce: string }>();
+  const [receipt, acknowledge] = useState<{ request: { id: string; from: string }; to?: string }>();
   const detail = useNoteItem(session, board, offline ? null : selected,
-    receipt?.nonce === board.nonce ? receipt?.id : undefined);
+    panel === "view" && (!receipt?.to || receipt.to === board.nonce) ? receipt?.request : undefined);
   const current = detail.note;
   const unread = noteUnreadCount(board);
   const tickDone = useCallback(({ total, notify, undo }: TickCompletion) => {
@@ -72,20 +72,32 @@ export default function NotesBoard({ session, members, board, refresh, offline }
   const history = rows.filter(n => n.archived).sort((a,b) => b.day.localeCompare(a.day));
   const historyCount = pendingOnly || completedOnly ? 0 : board.history_count ?? history.length;
   const readId = panel === "view" && detail.unread ? current?.id : undefined;
+  const source = readId && current?.archived ? board.nonce : undefined;
   useEffect(() => {
     if (!readId) return;
-    let active = true;
+    const request = source ? { id: readId, from: source } : undefined;
+    if (request) acknowledge({ request });
+    const cancel = () => acknowledge(old => old?.request === request ? undefined : old);
     void changeNote(session, { action:"read", data:{ id:readId } }).then(refresh).then(fresh => {
-      if (active && fresh?.nonce) acknowledge({ id: readId, nonce: fresh.nonce });
-    }).catch(() => undefined);
-    return () => { active = false; };
-  }, [session, readId, refresh]);
+      if (!fresh?.nonce || fresh.nonce === source) cancel();
+    }).catch(cancel);
+  }, [session, readId, source, refresh]);
+
+  // The reader's signal may precede the HTTP reply. Only the first transition
+  // from the open occurrence can belong to this request.
+  useEffect(() => {
+    acknowledge(old => {
+      if (!old || old.request.from === board.nonce || old.to === board.nonce) return old;
+      return old.to || !board.nonce ? undefined : { ...old, to: board.nonce };
+    });
+  }, [board.nonce]);
 
   useEffect(() => {
     if (!destination || editor || busy || offline) return;
     let active = true;
     void refresh().then(fresh => {
       if (!active || !fresh) return;
+      acknowledge(undefined);
       select(destination.item);
       show(destination.item ? "view" : destination.inbox ? "inbox" : null);
       setPending(!!destination.pending);

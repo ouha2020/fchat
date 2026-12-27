@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ArrowPathIcon, CheckIcon, MicrophoneIcon, PauseIcon, PlayIcon, StopIcon } from "@heroicons/react/24/outline";
 import { noteCopy } from "@/lib/notes/copy";
 import { MAX_UPLOAD_BYTES } from "@/lib/validationClient";
@@ -19,7 +19,9 @@ function time(ms:number) {
   return s>=60?"01:00":"00:"+String(s).padStart(2,"0");
 }
 
-export default function NoteRecorder({close,insert}:{close:()=>void;insert:(clip:Take)=>void}) {
+export default function NoteRecorder({close,insert,suspended}:{
+  close:()=>void;insert:(clip:Take)=>void;suspended:boolean;
+}) {
   const l=noteCopy[useLanguage().language];
   const [phase,phaseTo]=useState<Phase>("idle");
   const [elapsed,show]=useState(0);
@@ -31,7 +33,7 @@ export default function NoteRecorder({close,insert}:{close:()=>void;insert:(clip
   const waveform=useRef<HTMLCanvasElement>(null);
   const current=takes[0];
 
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     const stop=()=>{if(document.hidden)active.current?.stop()};
     const end=()=>{version.current++;active.current?.cancel();active.current=null};
     const onPageHide=()=>{end();phaseTo("idle");keep([]);show(0)};
@@ -44,8 +46,19 @@ export default function NoteRecorder({close,insert}:{close:()=>void;insert:(clip
     };
   },[]);
 
+  // Keep the takes in the owning draft, but never record, resume capture or
+  // leave a playable URL mounted while access to the occurrence is uncertain.
+  useLayoutEffect(()=>{
+    if(!suspended)return;
+    if(active.current)active.current.stop();
+    else if(phase==="starting"){
+      version.current++;
+      phaseTo(current?"previewAudio":"idle");
+    }
+  },[suspended,phase,current]);
+
   async function start(){
-    if(active.current||phase==="starting"||phase==="stopping")return;
+    if(suspended||active.current||phase==="starting"||phase==="stopping")return;
     const token=++version.current;
     phaseTo("starting");fail(false);show(0);
     let stream:MediaStream|undefined;
@@ -142,6 +155,7 @@ export default function NoteRecorder({close,insert}:{close:()=>void;insert:(clip
     if(phase==="starting"){version.current++;phaseTo(current?"previewAudio":"idle");return}
     if(current)ask(true);else close();
   }
+  if(suspended)return null;
   const live=phase==="recording"||phase==="paused";
   const pending=phase==="starting"||phase==="stopping";
   return <NoteSheet title={phase==="previewAudio"?l.previewAudio:l.sound} close={dismiss}>

@@ -68,5 +68,5 @@ test("saving a private custom template does not share it, later uses start unche
   await page.getByRole("button",{name:/钢琴练习.*使用/}).click();
   expect(payload).toMatchObject({kind:"template",audience:[],weekdays:[]});
   await expect(page.getByLabel("清单项 2")).toHaveValue("复习曲目");
-  await expect(page.getByRole("button",{name:"仅自己"})).toHaveAttribute("aria-pressed","true");
+  await expect(page.getByRole("button",{name:"可见范围 · 仅自己"})).toBeVisible();
 });

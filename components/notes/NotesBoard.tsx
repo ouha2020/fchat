@@ -233,7 +233,7 @@ export default function NotesBoard({ session, members, board, refresh }: {
     {panel==="inbox" && <NoteSheet title={label.inbox} close={close}>
       {!!unread && <button className="nt-inline" disabled={busy} onClick={() => act({ action:"read",data:{} })}>{l.readAll}</button>}
       {errorView}
-      <NoteTimeline board={board} members={members} open={id=>{backToInbox(true);open("view",id)}}/>
+      <NoteTimeline board={board} memberId={me} members={members} open={id=>{backToInbox(true);open("view",id)}}/>
     </NoteSheet>}
     {panel && panel!=="inbox" && panel!=="templates" && <NoteSheet close={close}
       title={panel==="view" ? l.view : panel==="more" ? l.more : panel==="share" ? l.share : l.delete}>

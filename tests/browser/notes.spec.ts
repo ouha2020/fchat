@@ -24,12 +24,19 @@ async function mock(page: Page, notes: Note[]) {
       const next={...sample(),...d, id:d.id ?? crypto.randomUUID(), audience:d.audience==="all"?null:d.audience};
       if (row) Object.assign(row,next); else notes.push(next);
     }
-    if (action==="read") for (const entry of board.inbox) entry.read=true;
+    if (action==="read") for (const entry of board.inbox) {
+      if (!d.id || d.id===entry.id) entry.read=true;
+    }
+    let notify=false;
     if (action==="tick" && row) {
-      row.items.find(i => i.id===d.item)!.by = d.checked ? session.member_id : undefined;
+      const item=row.items.find(i => i.id===d.item)!;
+      item.by = d.checked ? session.member_id : undefined;
+      item.at = d.checked ? new Date().toISOString() : undefined;
+      row.completed_at = row.items.every(i => i.by) ? item.at ?? null : null;
+      notify=!!row.completed_at && row.notify && row.audience?.length!==0;
       row.revision++;
     }
-    return route.fulfill({json:{id:d.id ?? itemB,notify:action==="tick" && d.checked}});
+    return route.fulfill({json:{id:d.id ?? itemB,notify}});
   });
   await page.route("**/api/notes/notify", route => {
     deliveries.push(route.request().postDataJSON().noteId);
@@ -114,12 +121,42 @@ test("completing and undoing a checklist does not send chat text", async({page,a
   expect(app.count("send_message")).toBe(0);
 });
 
+test("private completions survive reload without a badge, receipt or push and disappear on undo", async({page})=>{
+  const note={...sample(),audience:[],notify:false};
+  const {writes,deliveries}=await mock(page,[note]);
+  await page.goto("/notes");
+  await page.getByRole("checkbox",{name:"把作业放进书包"}).click();
+  await expect(page.locator(".nt-summaries")).toContainText("5/5");
+  await page.reload();
+  await btn(page,"完成动态").click();
+  const dialog=page.getByRole("dialog");
+  const event=dialog.getByRole("button",{name:/我完成了/});
+  await expect(event).toContainText("写作业打卡");
+  await expect(event).toContainText("5/5 · 把作业放进书包");
+  await expect(event.locator("time")).toHaveAttribute("datetime",note.completed_at!);
+  await expect(event).toHaveAttribute("data-unread","false");
+  await expect(btn(page,"全部已读")).toHaveCount(0);
+  await event.click();
+  const last=dialog.getByRole("checkbox",{name:"把作业放进书包"});
+  await last.uncheck();
+  await expect(last).not.toBeChecked();
+  await btn(page,"取消").click();
+  await expect(dialog).toContainText("还没有完成动态");
+  expect(writes.map(write=>write.action)).toEqual(["tick","tick"]);
+  expect(deliveries).toHaveLength(0);
+});
+
 test("chat bell and card open an authorized occurrence, with no edits for readers",async({page,app,request})=>{
   await request.get("/notes");
   const n=sample();
   n.author_id=otherMemberId;
   n.items.forEach(i=>i.by=otherMemberId);
-  const {board}=await mock(page,[n]);
+  n.completed_at=n.updated_at;
+  n.items[4].at=n.completed_at;
+  const mine={...sample(),id:itemB,title:"每日学习",archived:true,completed_at:"2026-12-24T08:00:00Z"};
+  mine.items[4].by=session.member_id;
+  mine.items[4].at=mine.completed_at;
+  const {board,writes}=await mock(page,[mine,n]);
   app.makeMessages(1);
   const msg=app.messages[0];
   Object.assign(msg,{message_type:"system",content:"📋",system_event_payload:{note_share:true}});
@@ -127,10 +164,16 @@ test("chat bell and card open an authorized occurrence, with no edits for reader
   board.inbox=[{id:n.id,title:n.title,at:n.updated_at,actor:otherMemberId,total:5,read:false}];
   await page.goto("/chat");
   await expect(page.getByRole("link",{name:/写作业打卡/})).toHaveAttribute("href","/notes?item="+itemA);
-  await page.getByRole("button",{name:/完成通知 1/}).click();
-  await page.getByRole("link",{name:/便签 · 完成通知/}).click();
-  await expect(page.locator(".nt-moment time")).toHaveAttribute("datetime",n.updated_at);
-  await page.getByRole("button",{ name:/勾选了最后一项/ }).click();
+  await page.getByRole("button",{name:/完成动态 1/}).click();
+  await page.getByRole("link",{name:/便签 · 完成动态/}).click();
+  await expect(page.locator(".nt-moment strong")).toHaveText([n.title,mine.title]);
+  await expect(page.locator(".nt-moment time").first()).toHaveAttribute("datetime",n.updated_at);
+  await page.getByRole("button",{name:/我完成了/}).click();
+  await expect(page.getByRole("dialog")).toContainText("每日学习");
+  await btn(page,"取消").click();
+  await expect(page.locator(".nt-moment em")).toHaveText("未读");
+  expect(writes).toHaveLength(0);
+  await page.getByRole("button",{name:/回归家人完成了/}).click();
   await expect(page.getByRole("dialog")).toContainText("5 / 5");
   await expect(page.getByRole("dialog").getByRole("checkbox").first()).toBeDisabled();
   await expect(page.getByRole("dialog").getByRole("button",{name:"更多操作"})).toHaveCount(0);

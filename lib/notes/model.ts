@@ -72,6 +72,39 @@ export function readers(draft: NoteDraft, members: FamilyMember[], author: strin
 export function done(n: NoteDraft) {
   return n.items.length > 0 && n.items.every(i => !!i.by);
 }
+
+export interface CompletionActivity {
+  note: Note;
+  at: string;
+  actor: string;
+  unread: boolean;
+  lastItem?: string;
+}
+
+// Only the timeline includes our own completions. Badges and read receipts use the server inbox.
+export function completionActivity(board: Pick<NoteBoard, "notes" | "inbox">, memberId: string) {
+  const inbox = new Map(board.inbox.map(entry => [entry.id, entry]));
+  const events: CompletionActivity[] = [];
+  for (const note of board.notes) {
+    if (note.kind !== "list" || !done(note)) continue;
+    const notice = inbox.get(note.id);
+    const at = notice?.at ?? note.completed_at;
+    if (!at) continue;
+    const timestamp = Date.parse(at);
+    if (!Number.isFinite(timestamp)) continue;
+
+    // change_note stamps the final tick and the occurrence together, regardless of item order.
+    const last = note.items.find(item => item.at === at)
+      ?? note.items.find(item => item.at && Date.parse(item.at) === timestamp);
+    if (!notice && last?.by !== memberId) continue;
+    events.push({
+      note, at, actor: notice?.actor ?? memberId,
+      unread: !!notice && !notice.read, lastItem: last?.text,
+    });
+  }
+  return events.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
 export function savePayload(d: NoteDraft) {
   return {
     id: d.id, revision: d.revision, title: d.title.trim(), kind: d.kind, body: d.body.trim(),

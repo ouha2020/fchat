@@ -163,11 +163,11 @@ begin
 
   -- Thirty visible records with a tied completion time exercise both parts of the cursor.
   reset role;
-  insert into family_notes(family_id,author_id,kind,title,items,audience,category,color,zone,day,
+  insert into family_notes(family_id,author_id,kind,title,items,audience,category,color,sticker,zone,day,
                            series_id,archived,completed_at)
   select f,ids[1],'list','old '||s.i,
     jsonb_build_array(jsonb_build_object('id',row_id,'text','milk','by',ids[2],'at',now())),
-    array[ids[2]],'shopping',0,'UTC',current_date-61-s.i,note,true,now()
+    array[ids[2]],'shopping',0,'','UTC',current_date-61-s.i,note,true,now()
   from generate_series(1,30) s(i);
   set local role anon;
   first_page:=list_note_board(ids[2],tokens[2],false,'{"view":"history"}');

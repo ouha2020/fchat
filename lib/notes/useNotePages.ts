@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { LocalSession } from "../authLocal";
 import { isUuid } from "../security";
 import type { ActivityRow, NoteBoard, NoteCursor, NotePage, NoteSummary } from "./model";
-import { fetchNoteItem, fetchNotePage, type NotePageQuery } from "./service";
+import { BoardReadError, fetchNoteItem, fetchNotePage, type NotePageQuery } from "./service";
 
 type PageRow = ActivityRow | NoteSummary;
 type Pages<T extends PageRow> = NotePage<T> & {
@@ -17,22 +17,21 @@ type Pages<T extends PageRow> = NotePage<T> & {
 export function useNotePages<T extends PageRow>(session: LocalSession, nonce: string | undefined, query?: NotePageQuery) {
   const key = JSON.stringify([nonce, query]);
   const [state, set] = useState<Pages<T>>();
-  const seq = useRef(0);
-  const loading = useRef(false);
+  const flight = useRef<symbol | null>(null);
   const load = useCallback(async (before?: NoteCursor) => {
-    if (!query || !nonce || loading.current) return;
-    const request = ++seq.current;
-    loading.current = true;
+    if (!query || !nonce || flight.current) return;
+    const request = Symbol();
+    flight.current = request;
     set(old => ({ key, loading: true, failed: false, rows: before && old?.key === key ? old.rows : [], next: before ?? null }));
     try {
       const result = await fetchNotePage(session, query, before);
-      if (request !== seq.current) return;
+      if (request !== flight.current) return;
       set(old => old?.key === key ? { ...old, loading: false, next: result.next,
         rows: [...old.rows, ...result.rows as T[]] } : old);
     } catch {
-      if (request === seq.current) set(old => old?.key === key ? { ...old, loading: false, failed: true } : old);
+      if (request === flight.current) set(old => old?.key === key ? { ...old, loading: false, failed: true } : old);
     } finally {
-      if (request === seq.current) loading.current = false;
+      if (request === flight.current) flight.current = null;
     }
   }, [session, key, nonce, query]);
 
@@ -41,8 +40,7 @@ export function useNotePages<T extends PageRow>(session: LocalSession, nonce: st
     const timer = window.setTimeout(() => { void load(); }, query.view === "history" && query.search ? 220 : 0);
     return () => {
       window.clearTimeout(timer);
-      seq.current++;
-      loading.current = false;
+      flight.current = null;
     };
   }, [query, nonce, load]);
   const page = state?.key === key ? state : undefined;
@@ -51,25 +49,37 @@ export function useNotePages<T extends PageRow>(session: LocalSession, nonce: st
 }
 
 // Direct links and activity can refer to an older occurrence outside the current history page.
-export function useNoteItem(session: LocalSession, board: NoteBoard, id: string | null) {
+export function useNoteItem(session: LocalSession, board: NoteBoard, id: string | null, receipt?: string) {
   const note = board.notes.find(n => n.id === id);
   const key = board.nonce && !note && isUuid(id) ? board.nonce + ":" + id : null;
-  const [response, set] = useState<{ key: string; data?: Pick<NoteBoard, "notes" | "inbox"> }>();
+  const [response, set] = useState<{
+    owner: LocalSession; id: string; key: string; unread?: number; history?: number;
+    data?: Pick<NoteBoard, "notes" | "inbox">; temporary?: boolean;
+  }>();
   const [attempt, retry] = useState(0);
   useEffect(() => {
     if (!key || !id) { set(undefined); return; }
     let active = true;
     void fetchNoteItem(session, id).then(data => {
-      if (active) set({ key, data });
-    }).catch(() => { if (active) set({ key }); });
+      if (active) set({ owner: session, id, key, data, unread: board.unread_count, history: board.history_count });
+    }).catch(error => {
+      if (active) set({ owner: session, id, key, temporary: error instanceof BoardReadError && error.temporary });
+    });
     return () => { active = false; };
-  }, [session, key, id, attempt]);
-  const match = response?.key === key ? response : undefined;
+  }, [session, key, id, attempt, board.unread_count, board.history_count]);
+  const previous = response?.owner === session && response.id === id && key ? response : undefined;
+  const match = previous?.key === key ? previous : undefined;
+  // Only our own acknowledged read may keep a mounted archive while its new
+  // snapshot arrives. Other invalidations, denied reads and errors hide it.
+  const reading = !match && receipt === id && board.unread_count !== undefined && previous?.unread === board.unread_count + 1 &&
+    previous.history === board.history_count && previous.data?.inbox.some(n => n.id === id && !n.read) &&
+    previous.data.notes.some(n => n.id === id && n.archived);
   return {
-    note: note ?? match?.data?.notes.find(n => n.id === id),
+    note: note ?? (reading ? previous : match)?.data?.notes.find(n => n.id === id),
     unread: (match?.data?.inbox ?? board.inbox).some(n => n.id === id && !n.read),
-    loading: !!key && !match,
+    loading: !!key && !match && !reading,
     failed: !!match && !match.data,
+    temporary: match?.temporary,
     retry: () => { set(undefined); retry(n => n + 1); },
   };
 }

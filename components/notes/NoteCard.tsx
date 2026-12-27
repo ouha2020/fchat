@@ -1,5 +1,6 @@
 "use client";
 import type { LocalSession } from "@/lib/authLocal";
+import type { PendingTick } from "@/lib/notes/useNoteTicks";
 import { orderedBlocks, type EditorBlock } from "@/lib/notes/blocks";
 import NoteAttachment from "./NoteAttachment";
 import { useState } from "react";
@@ -12,7 +13,7 @@ import { Art } from "./NoteSheet";
 
 export default function NoteCard({ note, session, members, open, more, tick, busy, pending, detail = false }: {
   note: Note; session: LocalSession; members: FamilyMember[]; open?: () => void; more?: () => void;
-  pending?: ReadonlyMap<string, { original: NoteItem; checked: boolean }>;
+  pending?: ReadonlyMap<string, PendingTick>;
   tick?: (row: NoteItem) => void; busy: boolean; detail?: boolean;
 }) {
   const me = session.member_id;
@@ -21,7 +22,7 @@ export default function NoteCard({ note, session, members, open, more, tick, bus
   const [expanded, expand] = useState(false);
   function optimistic(row: NoteItem) {
     const job = pending?.get(row.id);
-    if (!job || job.original.text !== row.text || job.original.by !== row.by || job.original.at !== row.at) return;
+    if (!job || job.phase === "retry" || job.original.text !== row.text || job.original.by !== row.by || job.original.at !== row.at) return;
     return job.checked;
   }
   const count = note.items.filter(r => optimistic(r) ?? !!r.by).length;
@@ -61,11 +62,14 @@ export default function NoteCard({ note, session, members, open, more, tick, bus
           if (r.type==="text") return <p key={r.id} className="nt-paragraph" data-style={r.style}>{r.text}</p>;
           if (r.type!=="item") return <NoteAttachment key={r.id} session={session} noteId={note.id} media={r}/>;
           const target = optimistic(r);
+          const phase = pending?.get(r.id)?.phase;
           return <label className="nt-check" key={r.id}>
-            <input type="checkbox" checked={target ?? !!r.by} aria-busy={pending?.has(r.id)} aria-label={r.text}
-              disabled={busy || pending?.has(r.id) || !tick || (!!r.by && r.by!==me)}
+            <input type="checkbox" checked={target ?? !!r.by} aria-busy={phase === "sending"} aria-label={r.text}
+              disabled={busy || phase === "sending" || phase === "retry" || !tick || (!!r.by && r.by!==me)}
               onChange={() => tick?.(r)} />
-            <span>{r.text}{target !== undefined ? <small>{l.syncing}</small> : r.by && <small>{who(r.by)} {r.at && time(r.at)}</small>}</span>
+            <span>{r.text}{phase === "sending" ? <small>{l.syncing}</small>
+              : phase === "retry" ? <small>{l.syncFailed}</small>
+              : (target ?? r.by) && <small>{who(r.by ?? me)} {r.at && time(r.at)}</small>}</span>
           </label>;
         })}
         {folded && <button className="nt-inline" aria-expanded={expanded} onClick={() => expand(!expanded)}>

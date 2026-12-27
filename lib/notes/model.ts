@@ -96,7 +96,7 @@ export function done(n: NoteDraft) {
   return n.items.length > 0 && n.items.every(i => !!i.by);
 }
 
-export function sameTickTarget(before: Note, current: Note | undefined, original: NoteItem): current is Note {
+export function sameTickTarget(before: Pick<Note, "id" | "day" | "author_id">, current: Note | undefined, original: NoteItem): boolean {
   if (!current || current.archived || current.kind !== "list" || current.id !== before.id ||
       current.day !== before.day || current.author_id !== before.author_id) return false;
   const item = current.items.find(row => row.id === original.id);

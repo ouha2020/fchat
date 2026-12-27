@@ -345,8 +345,7 @@ test("legacy board upgrades in place without losing the draft or prematurely ena
   expect(writes[0]).toMatchObject({action:"save_blocks",body:"今天笔记",items:[{text:"带上水杯"}]});
 });
 
-test("photos and recorded audio can be previewed and inserted without uploading before save", async ({page}) => {
-  const {writes}=await mock(page,[]);
+async function installSyntheticMic(page: Page) {
   await page.addInitScript(()=>{
     navigator.mediaDevices.getUserMedia=async()=>{
       const ctx=new AudioContext();
@@ -357,6 +356,11 @@ test("photos and recorded audio can be previewed and inserted without uploading 
       return stream.stream;
     };
   });
+}
+
+test("photos and recorded audio can be previewed and inserted without uploading before save", async ({page}) => {
+  const {writes}=await mock(page,[]);
+  await installSyntheticMic(page);
   const uploads:string[]=[];
   await page.route("**/api/notes/media",async route=>{
     const request=route.request();
@@ -617,6 +621,125 @@ function pauseRequest() {
   return { held, release };
 }
 
+for (const timing of ["during refresh", "second item fails", "later check on another device"]) {
+  test("reverse my confirmed tick " + timing, async ({ page }) => {
+    const note = sample();
+    for (const row of note.items) delete row.by;
+    const { writes } = await mock(page, [note]);
+    const burst = timing === "second item fails";
+    const changed = timing === "later check on another device";
+    const first = pauseRequest(), gate = pauseRequest();
+    let blocked = false, attempts = 0;
+    await page.route("**/rest/v1/rpc/list_note_board", async route => {
+      if (!burst && !blocked && note.revision === 2) {
+        blocked = true;
+        await gate.held;
+      }
+      return route.fallback();
+    });
+    await page.route("**/rest/v1/rpc/change_note", async route => {
+      expect(route.request().postDataJSON().p_data.revision).toBe(note.revision);
+      attempts++;
+      if (attempts === 1) await first.held;
+      if (burst && attempts === 2) {
+        blocked = true;
+        await gate.held;
+        return route.fulfill({ status: 503, json: { message: "temporary" } });
+      }
+      return route.fallback();
+    });
+    await page.goto("/notes");
+    const a = page.getByRole("checkbox", { name: note.items[0].text });
+    const b = page.getByRole("checkbox", { name: note.items[1].text });
+    try {
+      await a.click();
+      if (burst) await b.click();
+      first.release();
+      await expect.poll(() => blocked).toBe(true);
+      await expect(a).toBeEnabled();
+      await expect(a).toBeChecked();
+      await a.click();
+      await expect(a).not.toBeChecked();
+      if (changed) {
+        // The same member unchecked and rechecked the item elsewhere.
+        note.revision += 2;
+        note.items[0].at = new Date(Date.parse(note.items[0].at!) + 5000).toISOString();
+      }
+    } finally { first.release(); gate.release(); }
+    if (changed) {
+      await expect(page.getByRole("main").getByRole("alert")).toContainText("清单项已变化");
+      await expect(a).toBeChecked();
+      expect(writes).toHaveLength(1);
+      return;
+    }
+    await expect.poll(() => writes.map(w => [w.item, w.checked])).toEqual(burst
+      ? [["item-0", true], ["item-1", true], ["item-0", false]]
+      : [["item-0", true], ["item-0", false]]);
+    await expect(a).toBeEnabled();
+    await expect(a).not.toBeChecked();
+    if (burst) await expect(b).toBeChecked();
+    await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+  });
+}
+
+for (const result of ["confirmed", "offline", "private", "different actor", "new revision"]) {
+  test("lost last tick response · " + result, async ({ page }) => {
+    const note = sample();
+    if (result === "private") note.audience = [];
+    const { deliveries, writes } = await mock(page, [note]);
+    const last = note.items[4];
+    let attempts = 0, offline = false;
+    await page.route("**/rest/v1/rpc/list_note_board", route => offline ?
+      route.fulfill({ status: 503, json: { message: "temporary" } }) : route.fallback());
+    await page.route("**/rest/v1/rpc/change_note", route => {
+      if (attempts++) return route.fallback();
+      last.by = result === "different actor" ? otherMemberId : session.member_id;
+      last.at = new Date().toISOString();
+      note.completed_at = last.at;
+      note.revision += result === "new revision" ? 2 : 1;
+      offline = result === "offline";
+      return offline ? route.abort("failed") : route.fulfill({ status: 503, json: { message: "reply lost" } });
+    });
+    await page.goto("/notes");
+    const box = page.getByRole("checkbox", { name: last.text });
+    await box.click();
+    if (result === "offline") {
+      await expect(btn(page, "重试")).toBeVisible();
+      expect(deliveries).toHaveLength(0);
+      offline = false;
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    }
+    await expect(page.locator(".nt-summaries")).toContainText("5/5");
+    if (result === "different actor" || result === "new revision") {
+      await expect(btn(page, "撤销")).toHaveCount(0);
+      expect(deliveries).toHaveLength(0);
+      expect(attempts).toBe(1);
+      return;
+    }
+    const expected = result === "private" ? [] : [note.id];
+    await expect(btn(page, "撤销")).toBeVisible();
+    await expect.poll(() => deliveries).toEqual(expected);
+    expect(attempts).toBe(1);
+    await btn(page, "撤销").click();
+    await expect(box).not.toBeChecked();
+    expect(writes).toEqual([{ action: "tick", id: note.id, item: last.id, revision: 2, checked: false }]);
+    expect(deliveries).toEqual(expected);
+  });
+}
+
+test("a temporary notification error retries the outbox request without writing the tick twice", async ({ page }) => {
+  const note = sample();
+  const { writes, deliveries } = await mock(page, [note]);
+  let calls = 0;
+  await page.route("**/api/notes/notify", route => ++calls === 1
+    ? route.fulfill({ status: 503, json: { ok: false } }) : route.fallback());
+  await page.goto("/notes");
+  await page.getByRole("checkbox", { name: note.items[4].text }).click();
+  await expect.poll(() => deliveries).toEqual([note.id]);
+  expect(calls).toBe(2);
+  expect(writes).toHaveLength(1);
+});
+
 for (const scenario of ["temporary", "reply lost", "retry", "leave for chat", "switch identity"]) {
   test("five quick ticks with " + scenario, async ({ page, app, request }) => {
     const note = sample();
@@ -748,6 +871,82 @@ for (const scenario of ["paged", "legacy", "removed"]) {
   });
 }
 
+for (const stage of ["preview", "paused", "photo picker", "access removed"]) {
+  test("pending media at rollover · " + stage, async ({ page }) => {
+    const old = sample();
+    const { board, writes } = await mock(page, [old]);
+    board.nonce = "today";
+    const verify = pauseRequest();
+    let checking = false, uploads = 0;
+    await installSyntheticMic(page);
+    await page.route("**/api/notes/media", route => {
+      if (!route.request().headers()["content-type"].includes("multipart/form-data")) {
+        return route.fulfill({ contentType: "image/png", body: testPng });
+      }
+      uploads++;
+      return route.fulfill({ json: { file: crypto.randomUUID() + (stage === "photo picker" ? ".png" : ".webm") } });
+    });
+    await page.route("**/rest/v1/rpc/list_note_board", async route => {
+      const query = route.request().postDataJSON().p_page;
+      if (query.view !== "item") return route.fallback();
+      expect(query.id).toBe(old.id);
+      checking = true;
+      await verify.held;
+      const notes = stage === "access removed" ? [] : [{ ...old, archived: true }];
+      return route.fulfill({ json: { notes, inbox: [] } });
+    });
+    await page.goto("/notes");
+    await btn(page, "更多操作 · 写作业打卡").click();
+    await btn(page, "编辑").click();
+    const field = page.getByLabel("清单项 1", { exact: true });
+    await field.fill("跨日草稿");
+    const chooser = stage === "photo picker" ?
+      (await Promise.all([page.waitForEvent("filechooser"), btn(page, "图片").click()]))[0] : null;
+    const audio = page.locator(".nt-recorder audio");
+    if (!chooser) {
+      await btn(page, "录音").click();
+      await btn(page, "开始录音").click();
+      await expect(page.locator(".nt-clock")).toContainText("00:01");
+      if (stage === "paused") await btn(page, "暂停").click();
+      else {
+        await btn(page, "停止").click();
+        await expect(audio).toBeVisible();
+      }
+    }
+    try {
+      Object.assign(board, { nonce: "tomorrow", history_count: 1, notes: [{ ...old, id: itemB, day: "2026-12-26" }] });
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await expect.poll(() => checking).toBe(true);
+      await expect(field).toHaveCount(0);
+      await expect(page.locator("audio")).toHaveCount(0);
+      if (chooser) await chooser.setFiles({ name: "photo.png", mimeType: "image/png", buffer: testPng });
+      expect(uploads).toBe(0);
+    } finally { verify.release(); }
+    if (stage === "access removed") {
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.locator("audio")).toHaveCount(0);
+      expect(uploads).toBe(0);
+      expect(writes).toHaveLength(0);
+      return;
+    }
+    if (!chooser) {
+      await expect(page.getByRole("dialog", { name: "录音试听" })).toBeVisible();
+      await expect.poll(() => audio.evaluate(el => (el as HTMLAudioElement).readyState)).toBeGreaterThan(0);
+      await btn(page, "插入便签").click();
+    }
+    await expect(page.locator(chooser ? ".nt-edit img" : ".nt-edit audio")).toBeVisible();
+    await expect(field).toHaveValue("跨日草稿");
+    expect(uploads).toBe(0);
+    expect(writes).toHaveLength(0);
+    await btn(page, "另存").click();
+    await expect.poll(() => writes.length).toBe(1);
+    expect(uploads).toBe(1);
+    expect(writes[0]).toMatchObject({ action: "save_blocks", audience: [], weekdays: [] });
+    expect(writes[0]).not.toHaveProperty("id");
+    expect(writes[0].blocks).toContainEqual(expect.objectContaining({ type: chooser ? "image" : "audio" }));
+  });
+}
+
 test("Xiaoya keeps the appended item when its source rolls over during preview", async ({page,app}) => {
   app.makeMessages(1);
   const old = sample();
@@ -772,56 +971,77 @@ test("Xiaoya keeps the appended item when its source rolls over during preview",
   expect((writes[0].items as Note["items"])[5].text).toBe("读两页书");
 });
 
-test("acknowledging an older completion keeps its media mounted and later revocation hides it", async ({ page }) => {
-  const old = sample();
-  const at = old.updated_at;
-  const archive = { ...old, title:"昨天的作业", archived:true, completed_at:at,
-    items:[{ text:"收好书本", id:"done", at, by:otherMemberId }],
-    blocks:[{ type:"item",id:"done" },{ type:"image",id:"file-1",file:"old.png" }] };
-  const notice = {id:archive.id,title:archive.title,at,read:false,actor:otherMemberId,total:1};
-  const read = pauseRequest(), revalidate = pauseRequest();
-  let details=0, media=0, changes=0, revoked=false;
-  await page.route("**/rest/v1/rpc/list_note_board", async route => {
-    const view = route.request().postDataJSON().p_page.view;
-    if (view==="activity") return route.fulfill({json:{rows:[{note:{...archive,total:1},at,actor:otherMemberId,unread:true}],next:null}});
-    if (view==="item") {
-      if (++details===2) await revalidate.held;
-      return route.fulfill({json:{notes:revoked?[]:[archive],inbox:changes?[]:[notice]}});
+for (const first of ["realtime", "HTTP", "realtime then revocation"]) {
+  test("archive stays mounted only for its own read, first response · " + first, async ({ page, app }) => {
+    const old = sample();
+    const at = old.updated_at;
+    const archive = { ...old, title:"昨天的作业", archived:true, completed_at:at,
+      items:[{ text:"收好书本", id:"done", at, by:otherMemberId }],
+      blocks:[{ type:"item",id:"done" },{ type:"image",id:"file-1",file:"old.png" }] };
+    const notice = {id:archive.id,title:archive.title,at,read:false,actor:otherMemberId,total:1};
+    const read = pauseRequest(), revalidate = pauseRequest();
+    const topic = crypto.randomUUID();
+    let details=0, media=0, changes=0, revoked=false, committed=false, subscribed=false;
+    await page.route("**/rest/v1/rpc/list_note_board", async route => {
+      const { view, known } = route.request().postDataJSON().p_page;
+      if (view==="activity") return route.fulfill({json:{rows:[{note:{...archive,total:1},at,actor:otherMemberId,unread:true}],next:null}});
+      if (view==="item") {
+        if (++details>=2) await revalidate.held;
+        return route.fulfill({json:{notes:revoked?[]:[archive],inbox:committed?[]:[notice]}});
+      }
+      const nonce = revoked ? "third" : committed ? "second" : "first";
+      if (known) subscribed=true;
+      if (known===nonce) return route.fulfill({json:{unchanged:true}});
+      return route.fulfill({json:{topic,shares:{},notes:[],inbox:[],history_count:1,
+        nonce,unread_count:committed?0:1}});
+    });
+    await page.route("**/rest/v1/rpc/change_note", async route => {
+      expect(route.request().postDataJSON()).toMatchObject({p_action:"read",p_data:{id:archive.id}});
+      changes++;
+      await read.held;
+      return route.fulfill({json:{}});
+    });
+    await page.route("**/api/notes/media", route => {
+      media++;
+      return route.fulfill({contentType:"image/png",body:testPng});
+    });
+    await page.goto("/notes?inbox=1");
+    await expect.poll(() => subscribed).toBe(true);
+    await page.locator(".nt-moment").click();
+    const dialog = page.getByRole("dialog");
+    const image = dialog.locator(".nt-attachment img");
+    try {
+      await expect(image).toBeVisible();
+      await expect.poll(() => changes).toBe(1);
+      await image.evaluate(node => node.setAttribute("data-initial","true"));
+      committed=true;
+      if (first === "HTTP") read.release();
+      else app.noteEvent(topic);
+      await expect.poll(() => details).toBe(2);
+      await expect(image).toHaveAttribute("data-initial","true",{timeout:1200});
+      await expect(image).toBeVisible();
+      await expect(dialog.getByRole("status")).toHaveCount(0);
+      if (first === "realtime then revocation") {
+        // A second signal must hide the previous private snapshot immediately,
+        // even with identical counters and both item responses still in flight.
+        revoked = true;
+        app.noteEvent(topic);
+        await expect.poll(() => details).toBe(3);
+        await expect(image).toHaveCount(0);
+        await expect(dialog).not.toContainText(archive.title);
+        return;
+      }
+    } finally {
+      read.release();
+      revalidate.release();
     }
-    return route.fulfill({json:{topic:"",shares:{},notes:[],inbox:[],history_count:revoked?0:1,
-      nonce:revoked?"third":changes?"second":"first",unread_count:changes?0:1}});
+    await expect(page.getByRole("button", {name:"完成动态", exact:true, includeHidden:true})).toHaveCount(1);
+    await expect(image).toHaveAttribute("data-initial","true");
+    expect([changes,media]).toEqual([1,1]);
+    revoked=true;
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(image).toHaveCount(0);
+    await expect(dialog).not.toContainText(archive.title);
+    await expect.poll(() => details).toBe(3);
   });
-  await page.route("**/rest/v1/rpc/change_note", async route => {
-    expect(route.request().postDataJSON().p_action).toBe("read");
-    await read.held;
-    changes++;
-    return route.fulfill({json:{}});
-  });
-  await page.route("**/api/notes/media", route => {
-    media++;
-    return route.fulfill({contentType:"image/png",body:testPng});
-  });
-  await page.goto("/notes?inbox=1");
-  await page.locator(".nt-moment").click();
-  const dialog = page.getByRole("dialog");
-  const image = dialog.locator(".nt-attachment img");
-  try {
-    await expect(image).toBeVisible();
-    await image.evaluate(node => node.setAttribute("data-initial","true"));
-    read.release();
-    await expect.poll(() => details).toBe(2);
-    await expect(image).toHaveAttribute("data-initial","true",{timeout:1200});
-    await expect(dialog.getByRole("status")).toHaveCount(0);
-  } finally {
-    read.release();
-    revalidate.release();
-  }
-  await expect(page.getByRole("button", {name:"完成动态", exact:true, includeHidden:true})).toHaveCount(1);
-  await expect(image).toHaveAttribute("data-initial","true");
-  expect([changes,media]).toEqual([1,1]);
-  revoked=true;
-  await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await expect(image).toHaveCount(0);
-  await expect(dialog).not.toContainText(archive.title);
-  await expect.poll(() => details).toBe(3);
-});
+}

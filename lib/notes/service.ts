@@ -1,7 +1,7 @@
 "use client";
 import type { LocalSession } from "../authLocal";
 import { getSupabase } from "../supabaseClient";
-import { assertMessageContext, captureMessageCacheContext } from "../messageCacheLifecycle";
+import { assertMessageContext, captureMessageCacheContext, isMessageContextCurrent } from "../messageCacheLifecycle";
 import { savePayload, type NoteChange, type NoteBoard, type NoteCursor, type NotePage, type NoteSummary, type ActivityRow } from "./model";
 
 const credentials = (s: LocalSession) => ({ p_member_id: s.member_id, p_member_token: s.member_token });
@@ -68,6 +68,24 @@ export function fetchNotePage(s: LocalSession, query: NotePageQuery, before?: No
 }
 export class TickTransportError extends Error {}
 
+// Only wake the existing private outbox. Its lease and current permissions
+// decide whether there is still anything to send, including after an undo.
+export function requestNoteNotification(s: LocalSession, noteId: string) {
+  const context = captureMessageCacheContext(s);
+  async function wake(retry: boolean) {
+    if (!isMessageContextCurrent(context)) return;
+    try {
+      const response = await fetch("/api/notes/notify", {
+        method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
+        body: JSON.stringify({ memberId: s.member_id, memberToken: s.member_token, noteId }),
+      });
+      if (response.ok || (response.status < 500 && response.status !== 408)) return;
+    } catch { /* One brief retry on a broken connection. */ }
+    if (retry && isMessageContextCurrent(context)) window.setTimeout(() => void wake(false), 1500);
+  }
+  void wake(true);
+}
+
 export async function changeNote(s: LocalSession, change: NoteChange) {
   const context = captureMessageCacheContext(s);
   assertMessageContext(context);
@@ -90,12 +108,6 @@ export async function changeNote(s: LocalSession, change: NoteChange) {
       (status === 0 || status === 408 || status === 429 || status >= 500)) throw new TickTransportError();
   if (error) throw error;
   const result = data as { id?: string; completed?: boolean; notify?: boolean; message?: string };
-  if (result.notify && result.id) {
-    // Delivery is best effort. The private outbox survives lost HTTP requests.
-    void fetch("/api/notes/notify", {
-      method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
-      body: JSON.stringify({ memberId: s.member_id, memberToken: s.member_token, noteId: result.id }),
-    }).catch(() => undefined);
-  }
+  if (result.notify && result.id) requestNoteNotification(s, result.id);
   return result;
 }

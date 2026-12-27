@@ -20,12 +20,12 @@ export default function NoteAssistant({ command, members, session, close }: {
   const { language, t } = useLanguage();
   const l = noteCopy[language];
   const { board, failed } = useNoteBoard(session);
-  return board ? <Answer command={command} members={members} session={session} close={close} notes={board.notes} /> :
+  return board ? <Answer command={command} members={members} session={session} close={close} mixed={!!board.mixed_notes} notes={board.notes} /> :
     <NoteSheet title={l.assistant} close={close}>{failed ? l.error : t("commonLoading")}</NoteSheet>;
 }
 
-function Answer({command, members, session, close, notes}: {
-  command: string; members: FamilyMember[]; session: LocalSession; close: () => void; notes: Note[];
+function Answer({command, members, session, close, notes, mixed}: {
+  command: string; members: FamilyMember[]; session: LocalSession; close: () => void; notes: Note[]; mixed:boolean;
 }) {
   const { language } = useLanguage();
   const l = noteCopy[language], label = noteLabel[language];
@@ -33,7 +33,7 @@ function Answer({command, members, session, close, notes}: {
   const [initial] = useState(() => noteCommand(command,language,session.member_id,members,notes));
   const accessible = (id: string) => notes.some(n => n.id===id && !n.archived);
   if (initial.kind==="preview" && (!initial.draft.id || accessible(initial.draft.id))) {
-    return <NoteEditor assistant initial={initial.draft} members={members} author={session.member_id} close={close}
+    return <NoteEditor assistant initial={initial.draft} members={members} session={session} notes={notes} mixed={mixed} close={close}
       save={async draft => {
         await changeNote(session,{action:"save",data:draft});
         toast.success(label.name+" ✓");

@@ -107,7 +107,7 @@ export async function changeNote(s: LocalSession, change: NoteChange) {
   if (isTick && (!data || error) && error?.code !== "P0001" &&
       (status === 0 || status === 408 || status === 429 || status >= 500)) throw new TickTransportError();
   if (error) throw error;
-  const result = data as { id?: string; completed?: boolean; notify?: boolean; message?: string };
-  if (result.notify && result.id) requestNoteNotification(s, result.id);
-  return result;
+  // A tick can be followed by an already queued undo. Its owner decides when
+  // the final authorized state is ready to wake the notification outbox.
+  return data as { id?: string; completed?: boolean; notify?: boolean; message?: string };
 }

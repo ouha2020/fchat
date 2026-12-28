@@ -1,12 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/notes/notify/route";
+import { POST as flushPending } from "@/app/api/push/flush-pending/route";
 import { flushNotePush } from "@/lib/notes/pushServer";
 
 const noteId = "10000000-0000-4000-8000-100000000001";
 const delivery = { member_id:"reader", family_id:"family", note_id:noteId, claimed_at:"2026-12-23T11:55:00Z" };
 const mock = vi.hoisted(() => ({
-  auth: vi.fn(), rpc: vi.fn(), send: vi.fn(), from: vi.fn(), update: vi.fn(),
+  auth: vi.fn(), rpc: vi.fn(), send: vi.fn(), from: vi.fn(), update: vi.fn(), messages: vi.fn(),
 }));
+vi.mock("@/lib/pushMessageServer", () => ({ flushPendingPushNotifications: mock.messages }));
 vi.mock("@/lib/memberAuthServer", () => ({ validateMemberCredentials: mock.auth }));
 vi.mock("@/lib/supabaseAdmin", () => ({ getSupabaseAdmin: () => mock }));
 vi.mock("@/lib/webPushServer", async importOriginal => ({
@@ -66,7 +68,59 @@ describe("completion Web Push", () => {
   });
   it("does not acknowledge a transient failure", async () => {
     mock.send.mockRejectedValue({statusCode:503});
-    await flushNotePush();
+    expect((await POST(request())).status).toBe(202);
     expect(mock.update).not.toHaveBeenCalled();
+  });
+  it("distinguishes an invalid request from a failed claim without exposing details", async () => {
+    const invalid = new Request(request().url, { method:"POST", body:"{}",
+      headers:{origin:"https://example.test","content-type":"application/json"} });
+    expect((await POST(invalid)).status).toBe(400);
+    expect(mock.rpc).not.toHaveBeenCalled();
+    mock.rpc.mockResolvedValue({error:{message:"internal detail"}});
+    const response = await POST(request());
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ok:false});
+    expect(mock.send).not.toHaveBeenCalled();
+  });
+
+  describe("authenticated scheduled flush", () => {
+    const flush = () => flushPending(new Request("https://example.test/api/push/flush-pending", {
+      method:"POST", headers:{origin:"https://example.test",authorization:"Bearer test-flush"},
+    }));
+    beforeEach(() => {
+      vi.stubEnv("PUSH_FLUSH_SECRET","test-flush");
+      mock.messages.mockResolvedValue({ok:true,scanned:3,sent:2});
+    });
+    afterEach(() => { vi.unstubAllEnvs(); });
+    it("reports a failed claim even when regular pushes succeeded", async () => {
+      mock.rpc.mockResolvedValue({error:{message:"internal detail"}});
+      const response = await flush();
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ok:false,scanned:3,sent:2,
+        notes:{ok:false,error:"note_delivery_unavailable"}});
+    });
+    it("counts a provider failure as a retry without marking it sent", async () => {
+      mock.send.mockRejectedValue({statusCode:503});
+      const response = await flush();
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ok:false,scanned:3,sent:2,
+        notes:{ok:false,claimed:1,sent:0,skipped:0,retry:1}});
+      expect(mock.update).not.toHaveBeenCalled();
+    });
+    it("still attempts notes when normal push processing throws", async () => {
+      mock.messages.mockRejectedValue(new Error("internal detail"));
+      const response = await flush();
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ok:false,error:"push_flush_failed",
+        notes:{ok:true,claimed:1,sent:1,skipped:0,retry:0}});
+    });
+    it("reports an intentional foreground skip separately", async () => {
+      prepare({present:true});
+      const response = await flush();
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ok:true,scanned:3,sent:2,
+        notes:{ok:true,claimed:1,sent:0,skipped:1,retry:0}});
+      expect(mock.send).not.toHaveBeenCalled();
+    });
   });
 });

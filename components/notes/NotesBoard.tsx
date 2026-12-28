@@ -25,6 +25,7 @@ import NoteEditor from "./NoteEditor";
 import { privateCopy } from "@/lib/notes/blocks";
 import NoteTimeline from "./NoteTimeline";
 import NoteCard from "./NoteCard";
+import { NoteDetailFiles } from "./NoteAttachment";
 
 type Panel = "templates" | "more" | "share" | "view" | "delete" | "inbox";
 export default function NotesBoard({ session, members, board, refresh, offline }: {
@@ -47,18 +48,16 @@ export default function NotesBoard({ session, members, board, refresh, offline }
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const [error, setError] = useState("");
-  const [notice, say] = useState<{ text: string; undo?: NoteChange }>();
+  const [notice, say] = useState<{ text: string; undo?: TickCompletion["undo"] }>();
   const { notes } = board;
-  const [receipt, acknowledge] = useState<{ request: { id: string; from: string }; to?: string }>();
-  const detail = useNoteItem(session, board, offline ? null : selected,
-    panel === "view" && (!receipt?.to || receipt.to === board.nonce) ? receipt?.request : undefined);
+  const detail = useNoteItem(session, board, offline ? null : selected);
   const current = detail.note;
   const unread = noteUnreadCount(board);
   const tickDone = useCallback(({ total, notify, undo }: TickCompletion) => {
     say({ text: (notify ? l.notified : label.completed) + " · " + total + "/" + total, undo });
   }, [l.notified, label.completed]);
   const conflict = useCallback(() => setError(l.changedItem), [l.changedItem]);
-  const { pending: pendingTicks, tick, retry, failed } = useNoteTicks(session, notes, refresh, tickDone, conflict);
+  const { pending: pendingTicks, tick, undo, retry, failed } = useNoteTicks(session, notes, refresh, tickDone, conflict);
   const allTemplates = useMemo(() => templates(language), [language]);
   const mine = notes.filter(n => n.kind === "template");
   const labels = new Set<string>([...categories,...(board.history_categories ?? []),...notes.map(n => n.category).filter(Boolean)]);
@@ -72,32 +71,22 @@ export default function NotesBoard({ session, members, board, refresh, offline }
   const history = rows.filter(n => n.archived).sort((a,b) => b.day.localeCompare(a.day));
   const historyCount = pendingOnly || completedOnly ? 0 : board.history_count ?? history.length;
   const readId = panel === "view" && detail.unread ? current?.id : undefined;
-  const source = readId && current?.archived ? board.nonce : undefined;
+  const reading = useRef(new Map<string, LocalSession>());
   useEffect(() => {
-    if (!readId) return;
-    const request = source ? { id: readId, from: source } : undefined;
-    if (request) acknowledge({ request });
-    const cancel = () => acknowledge(old => old?.request === request ? undefined : old);
-    void changeNote(session, { action:"read", data:{ id:readId } }).then(refresh).then(fresh => {
-      if (!fresh?.nonce || fresh.nonce === source) cancel();
-    }).catch(cancel);
-  }, [session, readId, source, refresh]);
-
-  // The reader's signal may precede the HTTP reply. Only the first transition
-  // from the open occurrence can belong to this request.
-  useEffect(() => {
-    acknowledge(old => {
-      if (!old || old.request.from === board.nonce || old.to === board.nonce) return old;
-      return old.to || !board.nonce ? undefined : { ...old, to: board.nonce };
-    });
-  }, [board.nonce]);
+    const requests = reading.current;
+    if (!readId || requests.get(readId) === session) return;
+    requests.set(readId, session);
+    void changeNote(session, { action:"read", data:{ id:readId } }).then(refresh)
+      .catch(() => undefined).finally(() => {
+        if (requests.get(readId) === session) requests.delete(readId);
+      });
+  }, [session, readId, refresh]);
 
   useEffect(() => {
     if (!destination || editor || busy || offline) return;
     let active = true;
     void refresh().then(fresh => {
       if (!active || !fresh) return;
-      acknowledge(undefined);
       select(destination.item);
       show(destination.item ? "view" : destination.inbox ? "inbox" : null);
       setPending(!!destination.pending);
@@ -118,7 +107,6 @@ export default function NotesBoard({ session, members, board, refresh, offline }
   }, [notice]);
 
   function open(next: Panel | null, target?: string) {
-    acknowledge(undefined);
     setError("");
     show(next);
     select(target ?? null);
@@ -259,7 +247,11 @@ export default function NotesBoard({ session, members, board, refresh, offline }
       </PageEmptyState>
     )}
     {notice && <div className="nt-toast" role="status">{notice.text}
-      {notice.undo && <button onClick={() => { act(notice.undo!); say(undefined); }}>{l.undo}</button>}</div>}
+      {notice.undo && <button onClick={() => {
+        say(undefined);
+        setError("");
+        undo(notice.undo!);
+      }}>{l.undo}</button>}</div>}
     {!empty && <footer className="nt-footer sticky bottom-0 mt-auto grid grid-cols-2 gap-2 bg-canvas">
       {templatesButton}
       {newButton}
@@ -284,6 +276,7 @@ export default function NotesBoard({ session, members, board, refresh, offline }
     {panel && panel!=="inbox" && panel!=="templates" && <NoteSheet close={close}
       title={panel==="view" ? l.view : panel==="more" ? l.more : panel==="share" ? l.share : l.delete}>
       {errorView}
+      <NoteDetailFiles session={session} noteId={panel==="view" && (detail.loading || current?.archived) ? selected : null}>
       {detail.loading ? <p role="status">{t("commonLoading")}</p>
         : detail.failed ? <button className="btn-secondary" onClick={detail.retry}>{l.retry}</button>
         : !current ? <p>{label.empty}</p> : <>
@@ -317,6 +310,7 @@ export default function NotesBoard({ session, members, board, refresh, offline }
             act({action:"delete",data:{id:current.id,revision:current.revision}},close)}>{l.delete}</button>
         </>}
       </>}
+      </NoteDetailFiles>
     </NoteSheet>}
     </>}
     {editor && <NoteEditor initial={editor} pendingOpen={!!destination} retrySync={offline ? () => { void refresh(); } : undefined} session={session} members={members} board={board} close={() => edit(undefined)}

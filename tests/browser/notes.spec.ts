@@ -621,12 +621,13 @@ function pauseRequest() {
   return { held, release };
 }
 
-for (const timing of ["during refresh", "second item fails", "later check on another device"]) {
+for (const timing of ["during refresh", "second item fails", "family checks a different item", "later check on another device"]) {
   test("reverse my confirmed tick " + timing, async ({ page }) => {
     const note = sample();
     for (const row of note.items) delete row.by;
     const { writes } = await mock(page, [note]);
     const burst = timing === "second item fails";
+    const concurrent = timing === "family checks a different item";
     const changed = timing === "later check on another device";
     const first = pauseRequest(), gate = pauseRequest();
     let blocked = false, attempts = 0;
@@ -660,6 +661,11 @@ for (const timing of ["during refresh", "second item fails", "later check on ano
       await expect(a).toBeChecked();
       await a.click();
       await expect(a).not.toBeChecked();
+      if (concurrent) {
+        note.items[1].by = otherMemberId;
+        note.items[1].at = new Date().toISOString();
+        note.revision++;
+      }
       if (changed) {
         // The same member unchecked and rechecked the item elsewhere.
         note.revision += 2;
@@ -677,10 +683,101 @@ for (const timing of ["during refresh", "second item fails", "later check on ano
       : [["item-0", true], ["item-0", false]]);
     await expect(a).toBeEnabled();
     await expect(a).not.toBeChecked();
-    if (burst) await expect(b).toBeChecked();
+    if (burst || concurrent) await expect(b).toBeChecked();
+    if (concurrent) expect(writes[1].revision).toBe(3);
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
   });
 }
+
+for (const reply of ["confirmed", "lost"]) {
+  test("a queued reversal suppresses an intermediate completion · " + reply, async ({ page }) => {
+    const note = sample();
+    delete note.items[3].by;
+    const { deliveries } = await mock(page, [note]);
+    const first = pauseRequest(), last = pauseRequest(), undo = pauseRequest();
+    const order: string[] = [];
+    await page.route("**/rest/v1/rpc/change_note", async route => {
+      const { item, checked } = route.request().postDataJSON().p_data;
+      order.push(item + (checked ? "+" : "-"));
+      if (!checked) await undo.held;
+      else if (item === "item-3") await first.held;
+      else {
+        await last.held;
+        if (reply === "lost") {
+          note.items[4].by = session.member_id;
+          note.items[4].at = new Date().toISOString();
+          note.completed_at = note.items[4].at;
+          note.revision++;
+          return route.fulfill({ status:503, json:{message:"reply lost"} });
+        }
+      }
+      return route.fallback();
+    });
+    await page.goto("/notes");
+    const a = page.getByRole("checkbox", { name:note.items[3].text });
+    const b = page.getByRole("checkbox", { name:note.items[4].text });
+    try {
+      await a.click();
+      await b.click();
+      first.release();
+      await expect.poll(() => order).toEqual(["item-3+", "item-4+"]);
+      await a.click();
+      await expect(a).not.toBeChecked();
+      last.release();
+      await expect.poll(() => order).toEqual(["item-3+", "item-4+", "item-3-"]);
+      expect(deliveries).toHaveLength(0);
+      await expect(btn(page, "撤销")).toHaveCount(0);
+    } finally { first.release(); last.release(); undo.release(); }
+    await expect.poll(() => note.completed_at).toBeNull();
+    await expect(a).toBeEnabled();
+    await expect(a).not.toBeChecked();
+    await expect(b).toBeChecked();
+    await expect(page.locator(".nt-progress")).toContainText("4 / 5");
+    expect(deliveries).toHaveLength(0);
+    await a.click();
+    await expect(btn(page, "撤销")).toBeVisible();
+    await expect.poll(() => deliveries).toEqual([note.id]);
+  });
+}
+
+test("a failed completion refresh restores the shortcut and a lost undo reply is reconciled", async ({ page }) => {
+  const note = sample();
+  const { board, writes, deliveries } = await mock(page, [note]);
+  const last = note.items[4];
+  let fail = true, undos = 0;
+  await page.route("**/rest/v1/rpc/list_note_board", route => {
+    board.nonce = "r" + note.revision;
+    if (fail && note.completed_at) return route.fulfill({ status:503, json:{message:"temporary"} });
+    return route.fallback();
+  });
+  await page.route("**/rest/v1/rpc/change_note", route => {
+    const { checked, revision } = route.request().postDataJSON().p_data;
+    if (checked) return route.fallback();
+    undos++;
+    expect(revision).toBe(note.revision);
+    delete last.by;
+    delete last.at;
+    note.completed_at = null;
+    note.revision++;
+    return route.fulfill({ status:503, json:{message:"reply lost"} });
+  });
+  await page.goto("/notes");
+  const box = page.getByRole("checkbox", { name:last.text });
+  await box.click();
+  await expect(btn(page, "重试")).toBeVisible();
+  expect(deliveries).toHaveLength(0);
+  fail = false;
+  await btn(page, "重试").click();
+  await expect(page.locator(".nt-summaries")).toContainText("5/5");
+  await expect(btn(page, "撤销")).toBeVisible();
+  await expect.poll(() => deliveries).toEqual([note.id]);
+  await btn(page, "撤销").click();
+  await expect(box).toBeVisible();
+  await expect(box).toBeEnabled();
+  await expect(box).not.toBeChecked();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+  expect([writes.length, undos, deliveries.length]).toEqual([1,1,1]);
+});
 
 for (const result of ["confirmed", "offline", "private", "different actor", "new revision"]) {
   test("lost last tick response · " + result, async ({ page }) => {
@@ -971,8 +1068,8 @@ test("Xiaoya keeps the appended item when its source rolls over during preview",
   expect((writes[0].items as Note["items"])[5].text).toBe("读两页书");
 });
 
-for (const first of ["realtime", "HTTP", "realtime then revocation"]) {
-  test("archive stays mounted only for its own read, first response · " + first, async ({ page, app }) => {
+for (const first of ["realtime", "HTTP", "realtime then revocation", "unrelated edit", "revocation with rollover"]) {
+  test("archive hides stale content and reuses only reauthorized files · " + first, async ({ page, app }) => {
     const old = sample();
     const at = old.updated_at;
     const archive = { ...old, title:"昨天的作业", archived:true, completed_at:at,
@@ -981,19 +1078,20 @@ for (const first of ["realtime", "HTTP", "realtime then revocation"]) {
     const notice = {id:archive.id,title:archive.title,at,read:false,actor:otherMemberId,total:1};
     const read = pauseRequest(), revalidate = pauseRequest();
     const topic = crypto.randomUUID();
-    let details=0, media=0, changes=0, revoked=false, committed=false, subscribed=false;
+    let details=0, media=0, changes=0, revoked=false, committed=false, subscribed=false, unrelated=false;
     await page.route("**/rest/v1/rpc/list_note_board", async route => {
       const { view, known } = route.request().postDataJSON().p_page;
       if (view==="activity") return route.fulfill({json:{rows:[{note:{...archive,total:1},at,actor:otherMemberId,unread:true}],next:null}});
       if (view==="item") {
+        const snapshot = {notes:revoked?[]:[archive],inbox:committed || revoked ? []:[notice]};
         if (++details>=2) await revalidate.held;
-        return route.fulfill({json:{notes:revoked?[]:[archive],inbox:committed?[]:[notice]}});
+        return route.fulfill({json:snapshot});
       }
-      const nonce = revoked ? "third" : committed ? "second" : "first";
+      const nonce = revoked ? "revoked" : committed ? "read" : unrelated ? "edited" : "first";
       if (known) subscribed=true;
       if (known===nonce) return route.fulfill({json:{unchanged:true}});
       return route.fulfill({json:{topic,shares:{},notes:[],inbox:[],history_count:1,
-        nonce,unread_count:committed?0:1}});
+        nonce,unread_count:committed || revoked ? 0:1}});
     });
     await page.route("**/rest/v1/rpc/change_note", async route => {
       expect(route.request().postDataJSON()).toMatchObject({p_action:"read",p_data:{id:archive.id}});
@@ -1013,35 +1111,49 @@ for (const first of ["realtime", "HTTP", "realtime then revocation"]) {
     try {
       await expect(image).toBeVisible();
       await expect.poll(() => changes).toBe(1);
-      await image.evaluate(node => node.setAttribute("data-initial","true"));
-      committed=true;
+      // Revocation plus a new archive can leave the history count unchanged
+      // and decrease the unread count by one, exactly like a successful read.
+      unrelated = first === "unrelated edit";
+      revoked = first === "revocation with rollover";
+      committed = !unrelated && !revoked;
       if (first === "HTTP") read.release();
       else app.noteEvent(topic);
       await expect.poll(() => details).toBe(2);
-      await expect(image).toHaveAttribute("data-initial","true",{timeout:1200});
-      await expect(image).toBeVisible();
-      await expect(dialog.getByRole("status")).toHaveCount(0);
+      await expect(image).toHaveCount(0);
+      await expect(dialog).not.toContainText(archive.title);
+      await expect(dialog.getByRole("status")).toBeVisible();
       if (first === "realtime then revocation") {
-        // A second signal must hide the previous private snapshot immediately,
-        // even with identical counters and both item responses still in flight.
+        // A stale authorized reply is still outstanding at the next revocation.
         revoked = true;
         app.noteEvent(topic);
         await expect.poll(() => details).toBe(3);
+      }
+      revalidate.release();
+      if (revoked) {
+        await expect(dialog).toContainText("便签已不可用");
         await expect(image).toHaveCount(0);
         await expect(dialog).not.toContainText(archive.title);
+        expect([changes,media]).toEqual([1,1]);
         return;
       }
+      await expect(image).toBeVisible();
+      await expect(dialog).toContainText(archive.title);
+      expect([changes,media]).toEqual([1,1]);
+      committed=true;
     } finally {
       read.release();
       revalidate.release();
     }
     await expect(page.getByRole("button", {name:"完成动态", exact:true, includeHidden:true})).toHaveCount(1);
-    await expect(image).toHaveAttribute("data-initial","true");
+    if (unrelated) await expect.poll(() => details).toBe(3);
+    await expect(image).toBeVisible();
     expect([changes,media]).toEqual([1,1]);
     revoked=true;
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(image).toHaveCount(0);
     await expect(dialog).not.toContainText(archive.title);
-    await expect.poll(() => details).toBe(3);
+    await expect.poll(() => details).toBe(unrelated ? 4 : 3);
+    await expect(dialog).toContainText("便签已不可用");
+    expect([changes,media]).toEqual([1,1]);
   });
 }

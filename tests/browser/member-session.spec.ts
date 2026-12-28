@@ -144,10 +144,27 @@ for (const path of ["/", "/chat", "/join", "/members", "/settings", "/album", "/
   });
 }
 
+test("an explicit login on the home page retires an outstanding welcome redirect", async ({ page, app }) => {
+  const check = app.hold("validate_member", { data: [session] });
+  try {
+    await page.goto("/");
+    await check.arrived;
+    await page.getByRole("button", { name: "邮箱登录" }).click();
+    await page.locator("#email").fill("owner@example.invalid");
+  } finally {
+    check.release();
+  }
+  await check.finished;
+  await page.locator("#password").fill("synthetic-input");
+  await expect(page.locator("#email")).toHaveValue("owner@example.invalid");
+  await expect(page).toHaveURL(/\/$/);
+  expect(app.count("list_messages_for_member")).toBe(0);
+});
+
 test("a failed join restore preserves membership for a later retry", async ({ page, app }) => {
   const stale = app.hold("validate_member", { data: { message: "offline" }, status: 500 });
   await page.goto("/join"); await stale.arrived; stale.release(); await stale.finished;
-  await expect(page.getByRole("heading", { name: "加入家庭" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "用家庭代码加入" })).toHaveAttribute("aria-expanded", "true");
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("family-chat:session") ?? "null")?.member_id)).toBe(session.member_id);
 });
 

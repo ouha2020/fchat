@@ -195,7 +195,7 @@ test("same-identity relogin accepts new messages while an earlier tab response s
   await expiration.arrived; expiration.release(); await expiration.finished;
   await expect.poll(() => other.evaluate(() => localStorage.getItem("family-chat:session"))).toBeNull();
   await expect(page).toHaveURL(/\/$/);
-  const join = page.getByRole("link", { name: /加入家庭/ });
+  const join = page.getByRole("button", { name: "用家庭代码加入" });
   await expect(join).toBeVisible();
   // Let the home page's mount restore finish while storage is still logged out.
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));

@@ -1,11 +1,29 @@
 import type { Page } from "@playwright/test";
 import { expect, test, session } from "./fixtures";
 
+// Compile the destination outside the guest browser. On first compilation
+// webpack Fast Refresh can otherwise reload a pending sign-in instead of navigating.
+test.beforeAll(async ({ request }) => {
+  expect((await request.get("/chat", { timeout: 30_000 })).ok()).toBe(true);
+});
+
 async function startAsGuest(page: Page) {
   await page.addInitScript(() => {
+    // Start as a guest once. A full navigation must keep a newly acquired membership.
+    if (sessionStorage.getItem("guest-fixture-started")) return;
+    sessionStorage.setItem("guest-fixture-started", "1");
     localStorage.setItem("family-chat:browser-fixture-initialized", "1");
     localStorage.removeItem("family-chat:session");
   });
+}
+
+async function expectFamilyPortraits(page: Page) {
+  const group = page.getByRole("radiogroup");
+  const portraits = group.locator('svg:has(image[href^="/welcome-home-main.webp"])');
+  await expect(portraits).toHaveCount(3);
+  const windows = await portraits.evaluateAll(nodes => nodes.map(node => node.getAttribute("viewBox")));
+  expect(new Set(windows).size).toBe(3);
+  await expect(group.locator("img")).toHaveCount(0);
 }
 
 test.describe("guest entry", () => {
@@ -29,11 +47,11 @@ test.describe("guest entry", () => {
       ownerAuthorized = route.request().headers().authorization === "Bearer synthetic-owner";
       await route.fulfill({ json: { status: "has_family", session } });
     });
-    const post = page.waitForRequest(r => r.url().endsWith("/validate_member") && r.method() === "POST");
     await page.goto("/login");
     await page.locator("#email").fill("owner@example.invalid");
     await page.locator("#password").fill("Synthetic-2026");
     expect(signIns).toBe(0);
+    const post = page.waitForRequest(r => r.url().endsWith("/validate_member") && r.method() === "POST");
     await page.locator("form").evaluate((form: HTMLFormElement) => { form.requestSubmit(); form.requestSubmit(); });
     const request = await post;
     const headers = await request.allHeaders();
@@ -59,7 +77,7 @@ test.describe("guest entry", () => {
     expect(targets).toEqual(["http://127.0.0.1:3101/reset-password"]);
   });
 
-  test("both welcome crops use one responsive image request", async ({ page }) => {
+  test("the original family illustration loads once, with inline icons for both paths", async ({ page }) => {
     const requests: string[] = [];
     page.on("request", request => {
       if (request.resourceType() === "image" && request.url().includes("welcome-home-main.webp")) {
@@ -67,35 +85,33 @@ test.describe("guest entry", () => {
       }
     });
     await page.goto("/");
-    const icons = page.locator(".welcome-entry img");
-    await expect(icons).toHaveCount(2);
-    expect(await icons.evaluateAll(items => items.every(image =>
-      image instanceof HTMLImageElement && image.complete && image.naturalWidth === 64 &&
-      image.src.startsWith("data:image/webp;") && !image.srcset))).toBe(true);
-    const images = page.locator(".welcome-illustration img");
-    await expect(images).toHaveCount(2);
-    const sources = await images.evaluateAll(nodes => Promise.all(nodes.map(async node => {
-      const image = node as HTMLImageElement;
-      await image.decode();
-      return image.currentSrc;
-    })));
-    expect(sources[0]).toContain("welcome-home-main.webp");
-    expect(sources[1]).toBe(sources[0]);
-    expect(requests).toEqual([sources[0]]);
+    await expect(page.locator("h2 button > span:first-child svg")).toHaveCount(2);
+    const image = page.locator(".welcome-family img");
+    await expect(image).toHaveCount(1);
+    const src = await image.evaluate(async (node: HTMLImageElement) => {
+      await node.decode();
+      return node.currentSrc;
+    });
+    expect(src).toContain("welcome-home-main.webp");
+    expect(requests).toEqual([src]);
+    await page.locator('[aria-controls="entry-login"]').click();
+    await expect(page.locator(".welcome-family")).toHaveCount(0);
+    await expect(page.locator('[data-pose="wave"]')).toBeVisible();
   });
 
-  test("welcome copy follows language and all seven entry controls fit on mobile", async ({ page }) => {
+  test("welcome copy follows language and all entry controls fit on mobile", async ({ page }) => {
     await page.goto("/");
-    const controls = page.locator("main :is(a,button)");
-    await expect(controls).toHaveCount(7);
-    for (const [language, tagline] of [
-      ["日本語", "家族の毎日を、もっとやさしく。"],
-      ["English", "Everyday life, easier together."],
-      ["中文", "让家人的每一天，更轻松一点。"],
+    const controls = page.locator("main :is(a,button,select)");
+    await expect(controls).toHaveCount(8);
+    for (const [language, tagline, title] of [
+      ["ja", "家族と、つながろう。", "ログイン"],
+      ["en", "Closer to family", "Sign in with email"],
+      ["zh", "让家人更近一点", "邮箱登录"],
     ]) {
-      const option = page.getByRole("button", { name: language });
-      await option.click();
-      await expect(option).toHaveAttribute("aria-pressed", "true");
+      const picker = page.getByRole("combobox");
+      await picker.selectOption(language);
+      await expect(picker).toHaveValue(language);
+      await expect(page.locator('[aria-controls="entry-login"]')).toHaveAccessibleName(title);
       await expect(page.getByText(tagline, { exact: true })).toBeVisible();
       for (const [width, height] of [[360, 640], [390, 844], [430, 932], [740, 360]]) {
         await page.setViewportSize({ width, height });
@@ -107,12 +123,64 @@ test.describe("guest entry", () => {
           })), { message: `${language} at ${width}×${height}` }).toBe(true);
       }
     }
-    await page.getByRole("button", { name: /创建家庭/ }).click();
+    await page.getByRole("button", { name: "创建新家庭" }).click();
     await expect(page).toHaveURL(/\/register$/);
   });
 
+  test("inline entry keeps join progress, clears passwords and looks up no family before submission", async ({ page, app }) => {
+    await page.goto("/");
+    const login = page.getByRole("button", { name: "邮箱登录" });
+    const join = page.getByRole("button", { name: "用家庭代码加入" });
+    await login.click();
+    await expect(login).toHaveAttribute("aria-expanded", "true");
+    await page.locator("#password").fill("not-persisted");
+    await join.click();
+    await expect(login).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#password")).toHaveCount(0);
+    await page.locator("#code").fill("testonly");
+    await page.getByRole("button", { name: "继续填写" }).click();
+    await expect(page.locator("#nickname")).toBeFocused();
+    await page.locator("#nickname").fill("合成成员");
+    await page.getByRole("radio", { name: "孩子" }).check();
+    await login.click();
+    await expect(page.locator("#password")).toHaveValue("");
+    await join.click();
+    await expect(page.locator("#nickname")).toHaveValue("合成成员");
+    await expect(page.getByRole("radio", { name: "孩子" })).toBeChecked();
+    await expect(page.getByText("TESTONLY", { exact: true })).toBeVisible();
+    await expect(page).toHaveURL("http://127.0.0.1:3101/");
+    await page.getByRole("link", { name: "返回首页" }).click();
+    await expect(join).toHaveAttribute("aria-expanded", "false");
+    for (const name of ["家庭聊天", "便签与日程", "隐私说明"]) {
+      const button = page.getByRole("button", { name, exact: true });
+      await button.click();
+      await expect(page.getByRole("dialog", { name })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(button).toBeFocused();
+    }
+    expect(app.count("validate_member")).toBe(0);
+    expect(app.count("resolve_join_family_state")).toBe(0);
+    expect(app.count("join_family")).toBe(0);
+  });
+
+  test("joining from /login can return to creator sign-in without leaking the draft in the URL", async ({ page, app }) => {
+    await page.goto("/login");
+    await page.locator('[aria-controls="entry-join"]').click();
+    await page.locator("#code").fill("TESTONLY");
+    await page.locator("#code").press("Enter");
+    await page.locator("#nickname").fill("合成重名");
+    await page.getByRole("radio", { name: "妈妈" }).check();
+    app.hold("resolve_join_family_state", { data: [{ status: "rejoin_required" }] }).release();
+    await page.getByRole("button", { name: "加入家庭", exact: true }).click();
+    await page.getByRole("button", { name: "去登录", exact: true }).click();
+    await expect(page).toHaveURL("http://127.0.0.1:3101/login?next=owner-rejoin");
+    await expect(page.getByText("请用家庭创建者邮箱登录，恢复已有身份。")).toBeVisible();
+    await expect(page.locator("#email")).toBeEditable();
+    expect(app.count("join_family")).toBe(0);
+  });
+
   for (const language of ["ja", "en", "zh"]) {
-    test(`registration and join reflow with larger text in ${language}`, async ({ page }) => {
+    test(`registration, join and login reflow with larger text in ${language}`, async ({ page }) => {
       await page.addInitScript((lang) => localStorage.setItem("family-chat:language", lang), language);
       await page.goto("/register");
       await expect(page.locator("html")).toHaveAttribute("lang", language === "zh" ? "zh-CN" : language);
@@ -120,9 +188,14 @@ test.describe("guest entry", () => {
       await expect(progress).toHaveAttribute("aria-valuenow", "1");
       await expect(progress).toHaveAttribute("aria-valuemax", "3");
       await expect(page.locator("#password")).toHaveAccessibleDescription(/8/);
-      for (const path of ["/register", "/join"]) {
+      for (const path of ["/register", "/join", "details", "/login"]) {
+        if (path === "/login") await page.goto(path);
         if (path === "/join") await page.locator('a[href="/join"]').click();
-        await expect(page).toHaveURL(new RegExp(path + "$"));
+        if (path === "/join") {
+          await expect(page.locator('button[type="submit"]')).toBeDisabled();
+          await page.locator("#code").fill("TESTONLY");
+        }
+        await expect(page).toHaveURL(new RegExp((path === "details" ? "/join" : path) + "$"));
         const submit = page.locator('button[type="submit"]');
         await expect(submit).toBeVisible();
         for (const [width, height, font] of [[390, 844, 16], [430, 932, 16], [360, 640, 16], [360, 520, 32]]) {
@@ -133,7 +206,7 @@ test.describe("guest entry", () => {
           }, font);
           await expect.poll(() => page.evaluate(() =>
             document.documentElement.scrollWidth <= innerWidth &&
-            [...document.querySelectorAll("main :is(button, a, input)")].every(el => {
+            [...document.querySelectorAll("main :is(button, a, input, select)")].every(el => {
               const r = el.getBoundingClientRect();
               return r.width >= 44 && r.height >= 44 && r.left >= 0 && r.right <= innerWidth;
             })), { message: `${path} at ${width}px, font ${font}px` }).toBe(true);
@@ -142,12 +215,38 @@ test.describe("guest entry", () => {
         await submit.focus();
         await expect(submit).toBeInViewport();
         await submit.press("Enter");
-        await expect(page.locator(path === "/join" ? "#code" : "#email")).toBeFocused();
+        await expect(page.locator(path === "/register" || path === "/login" ? "#email" : "#nickname")).toBeFocused();
       }
       await page.locator('a[href="/"]').click();
       await expect(page).toHaveURL(/\/$/);
     });
   }
+
+  test("role portraits fit a narrow phone and stack at double text size", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.addInitScript(() => localStorage.setItem("family-chat:language", "ja"));
+    await page.goto("/join");
+    await page.locator("#code").fill("TESTONLY");
+    const artwork = page.waitForResponse(response =>
+      new URL(response.url()).pathname === "/welcome-home-main.webp");
+    await page.locator("#code").press("Enter");
+    expect((await artwork).ok()).toBe(true);
+    const roles = page.getByRole("radio");
+    await expect(roles).toHaveCount(3);
+    await expectFamilyPortraits(page);
+    const rows = () => roles.evaluateAll(items => new Set(items.map(el => el.getBoundingClientRect().top)).size);
+    expect(await rows()).toBe(1);
+    await expect(page.locator("button[type=submit]")).toBeInViewport({ ratio: 1 });
+    await roles.first().check();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("radio", { name: "ママ" })).toBeChecked();
+    await expect(page.getByRole("radiogroup").locator(".role-check")).toHaveCount(1);
+
+    await page.evaluate(() => { document.documentElement.style.fontSize = "32px"; });
+    expect(await rows()).toBe(3);
+    await expect(page.getByRole("radio", { name: "ママ" })).toBeChecked();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
 
   test("recovering a code with the keyboard keeps the join form and restores focus", async ({ page, app }) => {
     await page.setViewportSize({ width: 360, height: 520 });
@@ -159,12 +258,15 @@ test.describe("guest entry", () => {
     await page.goto("/join");
     const code = page.getByLabel("家庭代码", { exact: true });
     await code.fill("TESTONLY");
+    await code.press("Enter");
     await page.locator("#nickname").fill("合成家人");
     const role = page.getByRole("radio", { name: "孩子" });
-    const submit = page.getByRole("button", { name: "加入聊天" });
+    const submit = page.getByRole("button", { name: "加入家庭" });
     const submitTop = await submit.evaluate(el => el.getBoundingClientRect().top + scrollY);
     await role.check();
     expect(await submit.evaluate(el => el.getBoundingClientRect().top + scrollY)).toBe(submitTop);
+    await page.getByRole("button", { name: "修改", exact: true }).click();
+    await expect(code).toBeFocused();
     const recovery = page.getByRole("button", { name: "找回代码" });
     await recovery.click();
     await expect(recovery).toHaveAttribute("aria-expanded", "true");
@@ -176,6 +278,7 @@ test.describe("guest entry", () => {
     await expect(recovery).toHaveAttribute("aria-expanded", "false");
     await expect(code).toBeFocused();
     await expect(code).toHaveValue("TESTONLY");
+    await code.press("Enter");
     await expect(page.locator("#nickname")).toHaveValue("合成家人");
     await expect(role).toBeChecked();
     expect(requests).toBe(1);
@@ -189,8 +292,9 @@ test.describe("guest entry", () => {
     test(`guest errors, keyboard choices and invited email guidance at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/");
-      for (const url of ["/login", "/forgot-password", "/join"]) {
-        const link = page.locator(`a[href="${url}"]`);
+      await page.getByRole("button", { name: "邮箱登录" }).click();
+      for (const link of [page.locator('[aria-controls="entry-login"]'),
+        page.locator('a[href="/forgot-password"]'), page.locator('[aria-controls="entry-join"]')]) {
         await expect(link).toBeVisible();
         await expect.poll(() => link.evaluate((el) => {
           const r = el.getBoundingClientRect();
@@ -202,12 +306,17 @@ test.describe("guest entry", () => {
       await expect(page.getByText(/受邀邮箱/)).toBeVisible();
       await expect(page.locator('meta[name="viewport"]')).not.toHaveAttribute("content", /maximum-scale|user-scalable=no/);
       await page.getByRole("link", { name: /已有家庭代码/ }).click();
-      const submit = page.getByRole("button", { name: "加入聊天" });
-      await submit.click();
+      const next = page.getByRole("button", { name: "继续填写" });
+      await expect(next).toBeDisabled();
       const code = page.locator("#code");
-      await expect(code).toBeFocused();
-      await expect(code).toHaveAccessibleDescription("请填写家庭代码");
+      await code.fill("BAD!");
+      await code.blur();
+      await expect(next).toBeDisabled();
+      await expect(code).toHaveAccessibleDescription(/6–12/);
+      await expect(code).toHaveAttribute("aria-invalid", "true");
       await code.fill("TESTONLY");
+      await next.click();
+      const submit = page.getByRole("button", { name: "加入家庭", exact: true });
       await submit.click();
       const nickname = page.locator("#nickname");
       await expect(nickname).toBeFocused();
@@ -226,6 +335,7 @@ test.describe("guest entry", () => {
       await page.keyboard.press("Shift+Tab");
       await page.keyboard.press("ArrowLeft");
       await expect(first).toBeChecked();
+      await page.getByRole("button", { name: "修改", exact: true }).click();
       await page.getByRole("button", { name: /找回代码/ }).click();
       await page.getByRole("button", { name: "发送代码" }).click();
       await expect(page.locator("#recover-email")).toBeFocused();
@@ -328,18 +438,22 @@ test("invalid family code and duplicate identity recover before joining exactly 
   await startAsGuest(page);
   app.activeSession = { ...session, is_admin: false };
   await page.goto("/join");
-  const submit = page.getByRole("button", { name: "加入聊天", exact: true });
+  const submit = page.getByRole("button", { name: "加入家庭", exact: true });
   const nickname = page.locator("#nickname");
   await page.locator("#code").fill("BADCODE");
+  await page.locator("#code").press("Enter");
   await nickname.fill("合成重名");
   await page.getByRole("radio", { name: "爸爸" }).check();
   await submit.click();
   await expect(page.getByText("家庭代码不正确", { exact: true })).toBeVisible();
   expect(app.count("join_family")).toBe(0);
+  await expect(page.locator("#code")).toBeFocused();
   await page.locator("#code").fill(session.family_code);
+  await page.locator("#code").press("Enter");
+  await expect(nickname).toHaveValue("合成重名");
   app.hold("resolve_join_family_state", { data: [{ status: "rejoin_required" }] }).release();
   await submit.click();
-  await expect(page.locator('a[href="/login?next=owner-rejoin"]')).toBeVisible();
+  await expect(page.getByRole("button", { name: "去登录", exact: true })).toBeVisible();
   await expect(page.getByRole("radiogroup")).toHaveCount(0);
   expect(app.count("join_family")).toBe(0);
   await page.getByRole("button", { name: "改用其他昵称" }).click();
@@ -405,6 +519,7 @@ test("verified guest retries the eligibility read, then creates the household on
   await page.keyboard.press("Enter");
   await expect(page.locator("#nickname")).toBeFocused();
   await page.locator("#nickname").fill(session.nickname);
+  await expectFamilyPortraits(page);
   await page.getByRole("radio", { name: "爸爸" }).check();
   const created = page.waitForRequest(r => r.url() === base + "create-family");
   await page.locator("form").evaluate((form: HTMLFormElement) => { form.requestSubmit(); form.requestSubmit(); });

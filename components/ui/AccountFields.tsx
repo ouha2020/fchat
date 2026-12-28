@@ -62,6 +62,9 @@ export function EmailField({ onChange, ...props }: FieldProps) {
 export function FamilyCodeField({ onChange, autoComplete, ...props }: FieldProps & {
   autoComplete: "one-time-code" | "off";
   labelAction?: TextFieldProps["labelAction"];
+  placeholder?: string;
+  hint?: string;
+  onBlur?: TextFieldProps["onBlur"];
 }) {
   const { t } = useLanguage();
   const [pasteError, setPasteError] = useState(false);
@@ -91,7 +94,9 @@ export function FamilyCodeField({ onChange, autoComplete, ...props }: FieldProps
 }
 
 export function PasswordField({ id, value, label, onChange, disabled, error, autoFocus,
-  enterKeyHint, current = false, showHint = false }: FieldProps & {
+  enterKeyHint, current = false, showHint = false, labelAction, placeholder }: FieldProps & {
+  labelAction?: TextFieldProps["labelAction"];
+  placeholder?: string;
   current?: boolean;
   showHint?: boolean | "inline";
 }) {
@@ -113,10 +118,11 @@ export function PasswordField({ id, value, label, onChange, disabled, error, aut
   const Icon = visible ? EyeSlashIcon : EyeIcon;
   return (
     <div className="min-w-0">
-      {showHint === "inline" ? (
-        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-2">
+      {showHint === "inline" || labelAction ? (
+        <div className={labelAction ? "flex flex-wrap items-center justify-between gap-x-2" : "mb-2 flex flex-wrap items-baseline justify-between gap-x-2"}>
           <label className="label !mb-0" htmlFor={id}>{label}</label>
-          {!error && <span id={description} className="text-sm text-stone-600">{t("accountPasswordHint")}</span>}
+          {labelAction}
+          {showHint === "inline" && !error && <span id={description} className="text-sm text-stone-600">{t("accountPasswordHint")}</span>}
         </div>
       ) : (
         <label className="label" htmlFor={id}>{label}</label>
@@ -125,7 +131,7 @@ export function PasswordField({ id, value, label, onChange, disabled, error, aut
         if (!event.currentTarget.contains(event.relatedTarget)) setRevealed(false);
       }}>
         <Input id={id} className="!pr-12" autoFocus={autoFocus} value={value} disabled={disabled}
-          type={visible ? "text" : "password"} autoComplete={current ? "current-password" : "new-password"}
+          type={visible ? "text" : "password"} placeholder={placeholder} autoComplete={current ? "current-password" : "new-password"}
           autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint={enterKeyHint}
           aria-required="true" invalid={!!error} aria-describedby={error || showHint ? description : undefined}
           onChange={(event) => onChange(event.target.value)} />

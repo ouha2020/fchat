@@ -1,5 +1,33 @@
 # UI Iteration Latest
 
+## 2026-12-28 · 创建家庭与加入家庭统一人物头像
+
+- **audit / select**　按 TASKS_UI.md 的 P2 角色选择任务核对两个入口。加入家庭已使用首页三个人物，创建家庭仍通过 `RoleSelect` 的默认分支请求三个旧图标。
+- **implement**　`components/RoleSelect.tsx` 统一渲染 `FamilyPortrait`，移除旧图标映射和开关，同步清理 `app/join/JoinForm.tsx` 的传参。`app/globals.css` 复用头像圆形边界。保留两页各自的尺寸、文字、单选和焦点样式。未改成员个人头像、原画或注册流程。
+- **validate / review**　`PERF_CHROMIUM_PATH=/usr/bin/chromium npm run test:e2e` 指定入口回归与截图检查，20 项回归和 1 项临时截图检查通过。`npm run lint`、`npm run typecheck`、`npm run build`、`git diff --check` 通过，`npm run test` 通过 55 个文件的 496 项。 通过 `tests/browser/entry-accessibility.spec.ts` 的两个流程核对三个取景区及创建时提交的角色值。临时脚本使用合成账号检查 360、390、430px 的点选和键盘切换，已移除。截图对照见 `design-qa.md`。
+- **风险与回滚**　未验证真机。若更换原画需同时复核两个入口。旧图标文件仍在，回退组件、样式、加入表单传参与相应测试即可恢复。无数据库、API、RPC 或权限改动。
+
+## 2026-12-28 · 加入页展示首页插画人物
+
+- **audit / select**　沿用 TASKS_UI.md 的 P2 角色选择，从首页插画分别取爸爸、妈妈、孩子三个头像。保持页面布局、单选值、角色名称和选中提示。
+- **implement**　`components/ui/FamilyPortrait.tsx` 与 `app/EntryPage.tsx` 共用原 WebP 路径，按原图坐标取景，遮住旁边人物和手机。`components/RoleSelect.tsx` 由 `app/join/JoinForm.tsx` 启用这组三张头像，创建家庭页保留原有卡片和图标。`app/globals.css` 保持头像三个尺寸。未新增或修改图片文件。
+- **validate / review**　`PERF_CHROMIUM_PATH=/usr/bin/chromium npm run test:e2e -- tests/browser/entry-accessibility.spec.ts` 通过 20 项。临时脚本检查三语、320/360/390/430px、横屏和双倍字号，确认从加入页打开角色选项只请求一次原图。已删除临时脚本。实页对照见 `design-qa.md`。`npm run lint`、`npm run typecheck`、`npm run build`、`git diff --check` 通过，`npm run test` 通过 55 个文件的 496 项。
+- **风险与回滚**　取景坐标与原画构图相关，换图时应复核三张头像。未做真机验收。回滚时移除加入页的头像选项、恢复图片样式及首页原图路径，移除取景组件和相应断言。无需调整数据库、API、RPC 或权限。
+
+## 2026-12-28 · 加入家庭的头像单选
+
+- **audit / select**　选取 TASKS_UI.md 的 P2 角色选中提示。日文加入页的三个小框压缩了头像，角落的勾离选中人较远。
+- **implement**　`components/RoleSelect.tsx` 将头像和勾放在一起，保留原生单选、原始插画和角色值。`app/globals.css` 将加入表单的角色放在同一白底区域，选中头像显示深绿圆环和右下角的勾，键盘焦点框标出整块点击区。`app/WelcomePage.module.css` 清理原先三张卡片的覆盖样式。创建家庭页保留原有卡片。
+- **validate / review**　`tests/browser/entry-accessibility.spec.ts` 新增 320px 和双倍字号回归。使用本机 Chromium 和合成账号运行 `npm run test:e2e -- tests/browser/entry-accessibility.spec.ts`，20 项通过。另用临时脚本核对三语、未选、方向键切换、点选、320/360/390/430px、横屏和双倍字号。首轮裁切露出方形边缘，320px 也过早换行。调整后头像外轮廓完整，320 × 640 下可见提交按钮。截图及实测记录见 `design-qa.md`。`npm run lint`、`npm run typecheck`、`npm run build` 和 `git diff --check` 通过，`npm run test` 通过 55 个文件的 496 项。
+- **风险与回滚**　角色区域在常规屏增高 30px，手机软键盘和读屏器未实测。未改角色权限、账号逻辑、API、RPC 或数据库。若回退，将组件头像结构与两份样式一起还原到上一版入口 D。
+
+## 2026-12-28 · 账号入口方案 D
+
+- **audit / select**　Codex 从 TASKS_UI.md 的 P2 账号与家庭流程中选取首页、登录和加入三个入口。按确认的四屏图统一结构，保留原家庭插画与日文「ログイン」，区分家庭代码和受邀邮箱两种用途。
+- **implement**　`app/EntryPage.tsx` 生成原图的响应式资源，`app/WelcomePage.tsx` 和同名样式模块提供语言选择、互斥面板、邀请入口与页底说明。`/login`、`/join` 直达时展开对应面板。`LoginForm`、`JoinForm` 复用账号字段和角色控件。家庭代码先在本地检查格式，最后一步沿用原有的状态查询、加入和同名恢复。修改代码时保留昵称和角色，收起登录时销毁密码输入。更新三语字典、品牌图标、设计规范、任务记录和入口相关浏览器回归。
+- **validate / review**　`npm run lint`、`npm run typecheck`、`npm run build`、`git diff --check` 通过，`npm run test` 通过 55 个文件的 496 项。使用 `PERF_CHROMIUM_PATH=/usr/bin/chromium npm run test:e2e` 指定入口、成员会话、消息历史、移动端和设置密码五组，共 58 项回归，加上 1 项临时截图验收，合计 59 项通过。截图验收记录见 `design-qa.md`，临时脚本已移除。 首次编译聊天页曾触发开发服务器重载，回归用独立 HTTP 请求预编译目标页。修复表单接管前的输入丢失、短屏角色选中后按钮下移和日文提示换行。使用合成数据核对 360、390、430px、740×360 横屏、520px 低高度、双倍字号及键盘导航。校验有效前不读取聊天内容，首页向聊天传递身份的条件保持不变。
+- **风险与回滚**　尚未验证真机键盘、密码管理器、真实邮件和线上账号。首次打开表单需要加载对应模块。未改 API、RPC、数据库、权限、推送或 Service Worker。可一起还原三个入口、共用字段、资源、样式、词表及相应用例，无需数据回滚。
+
 ## 2026-12-28 · M22–M24 清单完成提醒、撤销和往期详情
 
 - **audit / select**　根据 #156 合并后的复现记录，处理排队撤销前误触发提醒、补发失败被普通消息结果掩盖、多人勾选时撤销冲突、断网后撤销入口消失，以及往期动态在撤权复核期间仍显示旧内容、重复标记已读和下载附件。

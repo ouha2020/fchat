@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { PhotoIcon, SpeakerWaveIcon } from "@heroicons/react/24/outline";
 import type { LocalSession } from "@/lib/authLocal";
-import { captureMessageCacheContext, watchMessageContext } from "@/lib/messageCacheLifecycle";
+import { assertMessageContext, captureMessageCacheContext, watchMessageContext } from "@/lib/messageCacheLifecycle";
 import { acquireNoteFile } from "@/lib/notes/media";
 import type { NoteMedia } from "@/lib/notes/model";
 import { noteCopy } from "@/lib/notes/copy";
@@ -30,7 +30,50 @@ type Props = {
   media: NoteMedia & {pending?:Blob};
 };
 
+// Hold downloads only for this open occurrence. During a permissions refresh
+// all media elements and object URLs go away. Only a newly authorized card
+// referencing the same file can use its bytes again.
+function detailFiles(session: LocalSession, noteId: string) {
+  const held = new Map<string, ReturnType<typeof acquireNoteFile>>();
+  let context: ReturnType<typeof captureMessageCacheContext> | undefined;
+  return {
+    session, noteId,
+    get(file: string) {
+      context ??= captureMessageCacheContext(session);
+      assertMessageContext(context);
+      const existing = held.get(file);
+      if (existing) return existing.request;
+      const entry = acquireNoteFile(session, noteId, file);
+      held.set(file, entry);
+      void entry.request.catch(() => {
+        if (held.get(file) === entry) held.delete(file);
+        entry.release();
+      });
+      return entry.request;
+    },
+    release() {
+      for (const entry of held.values()) entry.release();
+      held.clear();
+    },
+  };
+}
+
+const DetailFiles = createContext<ReturnType<typeof detailFiles> | null>(null);
+
+export function NoteDetailFiles({ session, noteId, children }: {
+  session: LocalSession; noteId: string | null; children: ReactNode;
+}) {
+  const scope = useMemo(() => noteId ? detailFiles(session, noteId) : null, [session, noteId]);
+  useLayoutEffect(() => {
+    if (!scope) return;
+    const off = watchMessageContext(captureMessageCacheContext(session), scope.release);
+    return () => { off(); scope.release(); };
+  }, [session, scope]);
+  return <DetailFiles.Provider value={scope}>{children}</DetailFiles.Provider>;
+}
+
 export default function NoteAttachment({session,noteId,media}:Props) {
+  const scope = useContext(DetailFiles);
   const {language} = useLanguage();
   const l = noteCopy[language];
   const [expanded,expand] = useState(false);
@@ -38,7 +81,7 @@ export default function NoteAttachment({session,noteId,media}:Props) {
   const [loaded,set] = useState<{file:string;noteId?:string;owner:LocalSession; url?:string; failed?:boolean}>();
   const container = useRef<HTMLDivElement>(null);
   const {file,pending,type} = media;
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     const context = captureMessageCacheContext(session);
     let cancelled = false;
     let fileView: ReturnType<typeof acquireNoteFile> | undefined;
@@ -52,8 +95,15 @@ export default function NoteAttachment({session,noteId,media}:Props) {
     async function load(){
       try {
         if (cancelled) return;
-        if (!pending && noteId) fileView = acquireNoteFile(session, noteId, file);
-        const blob = pending ?? await fileView?.request;
+        let blob = pending;
+        if (!blob && noteId) {
+          if (scope?.session === session && scope.noteId === noteId) {
+            blob = await scope.get(file);
+          } else {
+            fileView = acquireNoteFile(session, noteId, file);
+            blob = await fileView.request;
+          }
+        }
         if (!blob || cancelled) return;
         url=URL.createObjectURL(blob);
         set({file,noteId,owner:session,url});
@@ -68,7 +118,7 @@ export default function NoteAttachment({session,noteId,media}:Props) {
     if (observer) observer.observe(container.current!);
     else void load();
     return ()=>{observer?.disconnect();off();release()};
-  },[file,session,noteId,pending,retry]);
+  },[file,session,noteId,pending,retry,scope]);
   const active = loaded?.owner===session && loaded.file===file && loaded.noteId===noteId ? loaded : undefined;
   const Icon = type==="image" ? PhotoIcon : SpeakerWaveIcon;
   return <div ref={container} className="nt-attachment">

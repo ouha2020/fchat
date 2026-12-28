@@ -103,6 +103,23 @@ export function sameTickTarget(before: Pick<Note, "id" | "day" | "author_id">, c
   return !!item && item.text === original.text && item.by === original.by && item.at === original.at;
 }
 
+// Only for an undo queued after our successful check, before its timestamp
+// arrived. Each tick advances the revision once. A save preserves an unchanged
+// item's stamp, and checking it again requires an uncheck AND a new check.
+export function confirmedTickStamp(predicted: Note, current: Note, original: NoteItem, memberId: string) {
+  const actual = current.items.find(row => row.id === original.id);
+  if (original.by !== memberId || original.at || !actual?.at ||
+      !sameTickTarget(predicted, current, { ...original, at: actual.at })) return;
+  const delta = current.revision - predicted.revision;
+  if (delta < 0) return;
+  if (delta <= 1) return actual;
+  // Each other previously unchecked row that now has a check accounts for
+  // at least one distinct intervening revision. Unexplained changes fail closed.
+  const unchecked = new Set(predicted.items.filter(row => !row.by && row.id !== original.id).map(row => row.id));
+  const otherChecks = current.items.filter(row => row.by && row.at && unchecked.has(row.id)).length;
+  if (delta - otherChecks < 2) return actual;
+}
+
 export interface CompletionActivity {
   note: Note;
   at: string;

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { LocalSession } from "../authLocal";
 import { captureMessageCacheContext, isMessageContextCurrent, messageIdentityMatches, watchMessageContext } from "../messageCacheLifecycle";
-import { done, sameTickTarget, type Note, type NoteChange, type NoteItem } from "./model";
+import { confirmedTickStamp, done, sameTickTarget, type Note, type NoteItem } from "./model";
 import { BoardReadError, changeNote, fetchNotes, requestNoteNotification, TickTransportError } from "./service";
 import type { RefreshNotes } from "./useNoteBoard";
 
@@ -16,17 +16,15 @@ type Queue = {
   jobs: string[];
   items: Map<string, Job>;
   uncertain?: { item: string; revision: number };
-  completion?: TickCompletion & { revision: number };
+  completion?: { item: string; revision: number; notify?: boolean };
   running: boolean;
   resume?: boolean;
 };
-export type TickCompletion = { total: number; notify: boolean; undo: NoteChange };
-
-function completionFor(note: Note, item: string, notify: boolean): Queue["completion"] {
-  const { id, revision } = note;
-  return { total: note.items.length, notify, revision,
-    undo: { action: "tick", data: { id, item, checked: false, revision } } };
-}
+export type TickCompletion = {
+  total: number;
+  notify: boolean;
+  undo: { source: Queue["source"]; original: NoteItem };
+};
 type View = {
   refresh: RefreshNotes;
   publish: (state: Snapshot) => void;
@@ -48,7 +46,7 @@ function createWorker(session: LocalSession) {
   const unwatch = watchMessageContext(context, dispose);
 
   function guard(event: BeforeUnloadEvent) {
-    if (!queues.size || !valid()) return;
+    if (!valid() || !Array.from(queues.values()).some(queue => queue.items.size)) return;
     event.preventDefault();
     event.returnValue = true;
   }
@@ -80,11 +78,40 @@ function createWorker(session: LocalSession) {
 
   function prune(notes: Note[]) {
     for (const [id, queue] of queues) {
-      if (occurrence(queue, notes)) continue;
+      const fresh = occurrence(queue, notes);
+      if (fresh) {
+        // A successful final write may be followed by a failed board read.
+        // A later manual refresh or foreground sync can finish it without a write.
+        if (!queue.running && !queue.items.size && queue.completion && fresh.revision >= queue.completion.revision) {
+          finish(queue, fresh);
+          queues.delete(id);
+          publish();
+        }
+        continue;
+      }
       queues.delete(id);
       view?.conflict();
       publish();
     }
+  }
+
+  // Only settle the *last* intent, including after a lost response. An
+  // intermediate 5/5 must never wake the outbox ahead of a queued reversal.
+  function finish(queue: Queue, fresh: Note) {
+    const completion = queue.completion;
+    if (!completion || queue.jobs.length || queue.items.size || !active(queue)) return;
+    queue.completion = undefined;
+    if (fresh.revision !== completion.revision || !fresh.completed_at || !done(fresh)) return;
+    const original = fresh.items.find(row => row.id === completion.item);
+    if (!original || original.by !== session.member_id || original.at !== fresh.completed_at) return;
+    const shared = fresh.author_id !== session.member_id || fresh.audience === null ||
+      fresh.audience.some(id => id !== session.member_id);
+    // A recovered write has no notify flag. Only the server knows whether
+    // any eligible, unread recipient leases remain.
+    const eligible = shared && fresh.notify;
+    if (eligible && completion.notify !== false) requestNoteNotification(session, fresh.id);
+    view?.completed({ total: fresh.items.length, notify: eligible && completion.notify === true,
+      undo: { source: queue.source, original } });
   }
 
   // Only one write per occurrence can be in flight. A lost HTTP response
@@ -92,20 +119,15 @@ function createWorker(session: LocalSession) {
   function recoverWrite(queue: Queue, fresh: Note) {
     const sent = queue.uncertain;
     queue.uncertain = undefined;
-    if (!sent || fresh.revision !== sent.revision + 1) return false;
+    if (!sent || fresh.revision !== sent.revision + 1) return;
     const job = queue.items.get(sent.item);
     const actual = fresh.items.find(row => row.id === sent.item);
     if (!job || !actual || actual.text !== job.original.text ||
-        (job.checked ? actual.by !== session.member_id : !!actual.by)) return false;
+        (job.checked ? actual.by !== session.member_id : !!actual.by)) return;
     // change_note stamps the final item and the occurrence in the same transaction.
     if (job.checked && !job.original.by && fresh.completed_at && actual.at === fresh.completed_at && done(fresh)) {
-      const shared = fresh.author_id !== session.member_id || fresh.audience === null ||
-        fresh.audience.some(id => id !== session.member_id);
-      if (shared && fresh.notify) requestNoteNotification(session, fresh.id);
-      // The board proves completion, not delivery to another device.
-      queue.completion = completionFor(fresh, sent.item, false);
+      queue.completion = { item: sent.item, revision: fresh.revision };
     }
-    return true;
   }
 
   async function reconcile(queue: Queue) {
@@ -123,18 +145,13 @@ function createWorker(session: LocalSession) {
       queues.delete(queue.source.id);
       return false;
     }
-    const applied = recoverWrite(queue, fresh);
-    const expected = fresh.revision === queue.note.revision + (applied ? 1 : 0);
+    recoverWrite(queue, fresh);
     let rebound = false;
     for (const [item, job] of queue.items) {
       if (job.phase === "saved") {
         queue.items.delete(item);
       } else if (job.awaitingStamp) {
-        // A successful tick returns no timestamp. Bind the server stamp once,
-        // only for a reversal of our own confirmed tick at the expected revision.
-        const actual = fresh.items.find(row => row.id === item);
-        const original = expected && actual?.at && actual.by === session.member_id && actual.text === job.original.text
-          ? actual : job.original;
+        const original = confirmedTickStamp(queue.note, fresh, job.original, session.member_id) ?? job.original;
         queue.items.set(item, { ...job, original, awaitingStamp: false });
         rebound = true;
       }
@@ -176,7 +193,7 @@ function createWorker(session: LocalSession) {
               items: queue.note.items.map(i => i.id !== item ? i :
                 { ...i, by: checked ? session.member_id : undefined, at: undefined }) };
             queue.items.set(item, { ...job, phase: "saved" });
-            queue.completion = result.completed ? completionFor(queue.note, item, !!result.notify) : undefined;
+            queue.completion = result.completed ? { item, revision: queue.note.revision, notify: !!result.notify } : undefined;
             break;
           } catch (error) {
             if (!active(queue)) return;
@@ -200,17 +217,13 @@ function createWorker(session: LocalSession) {
         }
         queue.jobs.shift();
         publish();
-        if (queue.jobs.length || !view) continue;
+        if (queue.jobs.length || (!view && !queue.completion)) continue;
         // A successful recovery read already confirmed this revision. Do not
         // gate the undo action on a second round trip over a failing connection.
         if (!refreshed && !await reconcile(queue)) return;
         refreshed = true;
-        const completion = queue.completion;
-        if (!queue.jobs.length && completion && queue.note.completed_at && queue.note.revision === completion.revision) {
-          view?.completed(completion);
-        }
-        queue.completion = undefined;
       }
+      finish(queue, queue.note);
     } catch (error) {
       if (!active(queue)) return;
       if (!(error instanceof BoardReadError && error.temporary)) {
@@ -229,7 +242,7 @@ function createWorker(session: LocalSession) {
         if (job.phase === "saved") queue.items.delete(item);
       }
       if (active(queue)) {
-        if (!queue.items.size) queues.delete(id);
+        if (!queue.items.size && !queue.completion) queues.delete(id);
         else if (queue.resume) resume(queue);
       }
       publish();
@@ -239,7 +252,9 @@ function createWorker(session: LocalSession) {
   function resume(queue: Queue) {
     if (queue.running) { queue.resume = true; return; }
     queue.resume = false;
-    queue.jobs = Array.from(queue.items.keys());
+    // Replacing a saved item with its undo does not move its Map key.
+    // Preserve the actual order of unsent intents across a reconnect.
+    queue.jobs = Array.from(new Set([...queue.jobs, ...queue.items.keys()]));
     for (const [id, job] of queue.items) queue.items.set(id, { ...job, phase: "sending" });
     void drain(queue, true);
   }
@@ -247,7 +262,8 @@ function createWorker(session: LocalSession) {
   function retry() {
     if (!valid()) return;
     for (const queue of queues.values()) {
-      if (Array.from(queue.items.values()).some(job => job.phase === "retry")) resume(queue);
+      if (Array.from(queue.items.values()).some(job => job.phase === "retry") ||
+          (!view && !queue.running && !queue.items.size && queue.completion)) resume(queue);
     }
     publish();
   }
@@ -302,7 +318,12 @@ export function useNoteTicks(session: LocalSession, notes: Note[], refresh: Refr
     if (worker && messageIdentityMatches(worker.context.identity, session)) worker.prune(notes);
   }, [session, notes]);
   const current = () => worker && messageIdentityMatches(worker.context.identity, session) ? worker : undefined;
+  function undo({ source, original }: TickCompletion["undo"]) {
+    const latest = notes.find(note => note.id === source.id);
+    if (!latest || !sameTickTarget(source, latest, original)) return conflict();
+    current()?.tick(latest, original);
+  }
   const failed = Array.from(pending.values()).reduce((count, items) =>
     count + Array.from(items.values()).filter(item => item.phase === "retry").length, 0);
-  return { pending, failed, retry: () => current()?.retry(), tick: (note: Note, item: NoteItem) => current()?.tick(note, item) };
+  return { pending, failed, undo, retry: () => current()?.retry(), tick: (note: Note, item: NoteItem) => current()?.tick(note, item) };
 }

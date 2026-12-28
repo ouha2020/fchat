@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { noteCommand } from "@/lib/notes/commands";
 import { isNoteRequest, noteExamples } from "@/lib/notes/intent";
 import { templates } from "@/lib/notes/templates";
-import { sameTickTarget, noteUnreadCount, completionActivity, fromTemplate, newDraft, newRow, savePayload, type Note } from "@/lib/notes/model";
+import { confirmedTickStamp, sameTickTarget, noteUnreadCount, completionActivity, fromTemplate, newDraft, newRow, savePayload, type Note } from "@/lib/notes/model";
 import { notePayload, supportedPushURL } from "@/lib/notes/pushServer";
 import type { FamilyMember } from "@/types/member";
 
@@ -25,6 +25,26 @@ describe("notes", () => {
       expect(sameTickTarget(note, current, row)).toBe(false);
     }
     expect(noteUnreadCount({ topic: "", notes: [note], shares: {}, inbox: [], unread_count: 34 })).toBe(34);
+  });
+
+  it("binds an undo to my just-confirmed check only when another check on that item is impossible", () => {
+    const at = "2026-12-27T08:00:00Z";
+    const mine = { ...newRow("牛奶"), by:"me" };
+    const stamp = { ...mine, at };
+    const other = [newRow("面包"), newRow("鸡蛋")];
+    const before: Note = {
+      ...newDraft("list"), id:"today", day:"2026-12-27", zone:"UTC", revision:2, author_id:"me",
+      archived:false, items:[mine,...other], completed_at:null, updated_at:at,
+    };
+    const current = { ...before, revision:4, items:[stamp,...other.map(row => ({ ...row, by:"child", at }))] };
+    expect(confirmedTickStamp(before,current,mine,"me")).toEqual(stamp);
+    for (const changed of [
+      { ...current, revision:6 }, { ...current, items:[stamp,...other] },
+      { ...current, items:[{...stamp, by:"child"}], revision:3 },
+      { ...current, items:[{...stamp, text:"豆浆"}], revision:3 },
+      { ...current, archived:true }, { ...current, day:"2026-12-28" },
+    ]) expect(confirmedTickStamp(before,changed,mine,"me")).toBeUndefined();
+    expect(confirmedTickStamp(before,current,stamp,"me")).toBeUndefined();
   });
 
   it("identifies the final checker by the completion timestamp, independent of order and authorship", () => {

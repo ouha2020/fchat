@@ -20,7 +20,9 @@ export function notePayload(noteId: string, familyId: string) {
   });
 }
 
-async function deliver(lease: Lease) {
+type Outcome = "sent" | "skipped" | "retry";
+
+async function deliver(lease: Lease): Promise<Outcome> {
   const db = getSupabaseAdmin();
   const { note_id, member_id, family_id, claimed_at } = lease;
   const [presence, devices] = await Promise.all([
@@ -29,13 +31,15 @@ async function deliver(lease: Lease) {
     db.from("push_subscriptions").select("id, endpoint, p256dh, auth")
       .eq("family_id", family_id).eq("member_id", member_id).eq("enabled", true).eq("messages_enabled", true),
   ]);
-  if (presence.error || devices.error) return;
+  if (presence.error || devices.error) return "retry";
   const key = { member_id, note_id, claimed_at, active: true };
+  let sent = false;
   if (!presence.data.length && devices.data.length) {
     // Undo, read or revocation while fetching endpoints cancels delivery.
     const live = await db.from("note_completions").select("member_id").match(key).is("read_at", null).maybeSingle();
-    if (!live.data || live.error) return;
-    let sent = false, retry = false;
+    if (live.error) return "retry";
+    if (!live.data) return "skipped";
+    let retry = false;
     for (const sub of devices.data) {
       if (!supportedPushURL(sub.endpoint)) continue;
       try {
@@ -50,9 +54,11 @@ async function deliver(lease: Lease) {
         } else retry = true;
       }
     }
-    if (retry && !sent) return; // retry on the next authenticated flush after the lease expires
+    if (retry && !sent) return "retry"; // The next authenticated flush can reclaim an expired lease.
   }
-  await db.from("note_completions").update({ pushed_at: new Date().toISOString() }).match(key);
+  const { error } = await db.from("note_completions").update({ pushed_at: new Date().toISOString() }).match(key);
+  if (error) return "retry";
+  return sent ? "sent" : "skipped";
 }
 
 export async function flushNotePush(trigger?: { noteId: string; actorId: string }) {
@@ -61,7 +67,12 @@ export async function flushNotePush(trigger?: { noteId: string; actorId: string 
   });
   if (error) throw new Error("note_delivery_unavailable");
   const leases = (data ?? []) as Lease[];
+  // One outcome per recipient lease, never per device. Only the authenticated
+  // scheduler gets these counters, without subscription or member details.
+  const stats = { claimed: leases.length, sent: 0, skipped: 0, retry: 0 };
   for (let start = 0; start < leases.length; start += 8) {
-    await Promise.allSettled(leases.slice(start, start + 8).map(deliver));
+    const batch = await Promise.allSettled(leases.slice(start, start + 8).map(deliver));
+    for (const result of batch) stats[result.status === "fulfilled" ? result.value : "retry"]++;
   }
+  return stats;
 }

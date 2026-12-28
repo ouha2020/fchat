@@ -14,17 +14,18 @@ export async function POST(request: Request) {
   const authError = requireFlushSecret(request);
   if (authError) return authError;
 
-  try {
-    const result = await flushPendingPushNotifications();
-    await flushNotePush().catch(() => undefined);
-    return NextResponse.json(result);
-  } catch (error) {
-    console.warn(
-      "[push flush-pending]",
-      error instanceof Error ? error.message : "push_flush_failed",
-    );
-    return NextResponse.json({ ok: false, error: "push_flush_failed" }, { status: 500 });
+  const [messages, delivery] = await Promise.allSettled([flushPendingPushNotifications(), flushNotePush()]);
+  const notes = delivery.status === "fulfilled"
+    ? { ok: delivery.value.retry === 0, ...delivery.value }
+    : { ok: false, error: "note_delivery_unavailable" };
+  if (!notes.ok) console.warn("[push flush-pending] notes", notes);
+  if (messages.status === "rejected") {
+    console.warn("[push flush-pending] push_flush_failed");
+    return NextResponse.json({ ok: false, error: "push_flush_failed", notes }, { status: 500 });
   }
+  // Preserve the existing top-level message counters for the cron caller.
+  return NextResponse.json({ ...messages.value, ok: messages.value.ok && notes.ok, notes },
+    { status: notes.ok ? 200 : 503 });
 }
 
 function requireFlushSecret(request: Request): NextResponse | null {

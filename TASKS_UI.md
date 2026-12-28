@@ -64,6 +64,7 @@
 - [x] P1：`/settings` 审计：Push 开关、家庭管理、owner 敏感操作、健康入口的视觉层级，以及长值 Row / DiagRow 收缩策略。完成：`docs/agent-reports/20260525-phase4-settings-orchestrator.md`；新增 `settings-row-*`、`settings-family-code-*`、`settings-action-grid` 语义，设置页长家庭名、长家庭代码、Push 诊断值、按钮组和提醒健康入口在 360px/390px/430px smoke 中无横向溢出；未改 Push、API、RPC、Service Worker、权限或数据库逻辑；临时 smoke route 已删除。
 - [x] P1：`/me` 审计：头像、个人看板、今日事项、长昵称和空态。完成：`docs/agent-reports/20260525-phase4-me-orchestrator.md`；页面头部、身份卡、头像操作、个人看板标题、事项卡片 meta chip、空态和私密锁标识完成最小布局/a11y 修复；临时 `/me-layout-smoke` 在 360px/390px/430px 验证无横向溢出，私密锁有屏幕阅读器标签，最小交互目标 36px；未改 avatar 上传、个人看板 RPC、日程跳转、Push、Service Worker、权限或数据库逻辑；临时 smoke route 已删除。
 - [x] P1：`/members` 审计：成员列表、角色、移除/守护入口、长昵称。完成：`docs/agent-reports/20260525-phase4-members-orchestrator.md`；成员行拆为身份区和操作区，360px/390px 保持上下布局、430px 起回到左右布局；长昵称、管家名、最近活跃文案和 badge 可收缩/换行；移除按钮提升到 `min-h-10`，守护/悄悄话入口保留可读标签；临时 `/members-layout-smoke` 在 360px/390px/430px 验证无横向溢出；未改成员 RPC、移除 API、owner Auth、Realtime、Push、Service Worker、权限或数据库逻辑；临时 smoke route 已删除。
+- [x] P2 账号入口方案 D。首页保留原家庭插画，登录和家庭代码加入原位展开，直达链接打开对应表单。加入流程分为填写代码、填写昵称和角色两步，保留找回、重名恢复与邀请制创建家庭。
 - [ ] P2：账号与家庭流程页面审计：`/`、`/verify-family-code`、`/create-family`、`/join`、`/login`、`/register`、`/forgot-password`、`/reset-password`。
 - [ ] P2：`/admin/system-health` 审计：保持运维清晰，summary 在 360px 不拥挤，但不要扩展为大面积企业 dashboard。
 - [x] P3：移除未接入的心情树原型、旧日程悬浮按钮样式和 9 张闲置图标，同步清理离线预缓存。
@@ -77,7 +78,9 @@
 - [ ] P1：确认 Dialog/Sheet 可用键盘完成，危险操作有确认，并补齐 modal 语义、焦点进入/恢复和 Escape 行为。
 - [ ] P1：确认消息 action menu 有合理 role、Escape 关闭、焦点返回和 dismiss layer。
 - [ ] P1：确认焦点态可见，`focus-visible` 没有被覆盖。
-- [ ] P2：确认状态不只依赖颜色表达，尤其是私密日程紧凑锁标识和 RoleSelect selected state。
+- [x] P2 加入家庭的角色选择改为一排圆形头像，直接展示首页插画中的爸爸、妈妈和孩子。勾选标记贴合头像，保留原生单选和键盘焦点。窄屏正常字号保持横排，字号放大后空间不足时自动换成单列。
+- [x] P2 创建家庭和加入家庭共用首页人物头像，保留各自的角色名称、布局和选择反馈。
+- [ ] P2 复核私密日程紧凑锁标识，确保状态不只依赖颜色表达。
 - [ ] P2：确认动效尊重 `prefers-reduced-motion`。
 
 ## Phase 6 — Performance 任务

@@ -54,9 +54,9 @@ test("settings returns to profile only for the known source and always offers ch
 test("language selection persists through settings, members and guest entry", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 844 });
   for (const [label, lang, title, health, members, join] of [
-    ["日本語", "ja", "家族設定", "通知の配信状況", "家族メンバー", "家族に参加"],
-    ["English", "en", "Family settings", "Reminder delivery", "Family members", "Join a family"],
-    ["中文", "zh-CN", "家庭设置", "提醒健康", "家庭成员", "加入家庭"],
+    ["日本語", "ja", "家族設定", "通知の配信状況", "家族メンバー", "家族コードで参加"],
+    ["English", "en", "Family settings", "Reminder delivery", "Family members", "Join with a code"],
+    ["中文", "zh-CN", "家庭设置", "提醒健康", "家庭成员", "用家庭代码加入"],
   ]) {
     await page.goto("/settings?from=me");
     await page.getByRole("button", { name: label, exact: true }).click();
@@ -70,7 +70,7 @@ test("language selection persists through settings, members and guest entry", as
     await expect(page.locator("html")).toHaveAttribute("lang", lang);
     await page.evaluate(() => localStorage.removeItem("family-chat:session"));
     await page.goto("/join");
-    await expect(page.getByRole("heading", { name: join, exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: join, exact: true })).toHaveAttribute("aria-expanded", "true");
     await page.evaluate((local) => localStorage.setItem("family-chat:session", JSON.stringify(local)), session);
     await expect(page.locator("html")).toHaveAttribute("lang", lang);
   }

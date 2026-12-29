@@ -491,6 +491,25 @@ test("a delayed history page cannot push a newly highlighted message out of view
   await expect(lastRead).toBeInViewport({ ratio: 1 });
 });
 
+test("protected voice messages require confirmation before uploading", async ({ page, app }) => {
+  app.activeSession = { ...session, is_admin: false, family_code: "" };
+  await installMicrophone(page);
+  await page.goto("/chat");
+  const mic = page.getByRole("button", { name: "录制语音", exact: true });
+  await mic.press("Enter");
+  await expect.poll(async () => (await microphone(page)).requests).toBe(1);
+  await grant(page);
+  const bar = page.locator(".native-input-bar");
+  await expect(bar.getByRole("button", { name: "取消" })).toBeFocused();
+  await bar.getByRole("button", { name: "发送", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("发送这段语音吗");
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(mic).toBeVisible();
+  expect(app.count("/api/upload/audio")).toBe(0);
+  expect(app.count("send_message")).toBe(0);
+});
+
 test("keyboard whisper recording cancels, restores focus and retries failed audio only for the original recipient", async ({ page, app }) => {
   await installMicrophone(page);
   await page.goto("/chat?whisper=" + otherMemberId);

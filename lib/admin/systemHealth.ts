@@ -131,9 +131,12 @@ interface ExpectedFunction extends ExpectedTable {
   publicGrant?: boolean;
 }
 
+const SAFETY_TABLES = ["guardian_invites", "member_consents", "member_privacy_requests"];
+
 const REQUIRED_TABLES: ExpectedTable[] = [
   { name: "families" },
   { name: "family_members" },
+  ...SAFETY_TABLES.map(name => ({ name, migrationName: "youth_safety" })),
   { name: "messages" },
   { name: "family_notes", migrationName: "family_notes" },
   { name: "note_shares", migrationName: "family_notes" },
@@ -173,6 +176,12 @@ const REQUIRED_TABLES: ExpectedTable[] = [
 ];
 
 const REQUIRED_COLUMNS: ExpectedColumn[] = [
+  ...["code_hash", "nickname_hash", "owner_id", "expires_at", "policy_version"].map(name =>
+    column("guardian_invites", name, "youth_safety")),
+  ...["age_band", "guardian_approved_at", "withdrawn_at", "policy_version"].map(name =>
+    column("member_consents", name, "youth_safety")),
+  ...["requested_at", "resolved_at", "withdrawn_at"].map(name =>
+    column("member_privacy_requests", name, "youth_safety")),
   column("messages", "updated_at", "message_delta_sync"),
   column("messages", "push_requested_at", "web_push_notifications"),
   column("messages", "recipient_member_id", "private_whisper_messages"),
@@ -247,7 +256,10 @@ const REQUIRED_FUNCTIONS: ExpectedFunction[] = [
   fn("add_important_notification", ["p_message_id uuid"]),
   fn("create_family_with_verified_code", ["p_user_id uuid"], "auth_family_code_flow", false),
   fn("issue_member_session_for_user", ["p_user_id uuid"], "auth_family_code_flow", false),
-  fn("join_family", ["p_family_code text"], undefined, true),
+  fn("join_family", ["p_family_code text"], "youth_safety", false),
+  fn("join_family_with_consent", ["p_age_band text", "p_policy_version text"], "youth_safety"),
+  fn("guardian_invite", ["p_member_token text", "p_cancel boolean"], "youth_safety", false),
+  fn("member_privacy", ["p_member_token text", "p_action text"], "youth_safety"),
   fn("resolve_join_family_state", ["p_family_code text"]),
   fn("list_schedule_items_for_member", ["p_range_start timestamp with time zone"], "family_schedule_items"),
   fn("search_schedule_items_for_member", ["p_query text"], "schedule_search_filters"),
@@ -331,6 +343,10 @@ const REQUIRED_REALTIME_TABLES = [
 ];
 
 const REQUIRED_TRIGGERS = [
+  { table: "family_members", name: "protect_member_consent", migrationName: "youth_safety",
+    impact: "受保护身份可能被旧版恢复流程重新激活。" },
+  { table: "families", name: "expire_guardian_invite", migrationName: "youth_safety",
+    impact: "关闭邀请或重置家庭代码后旧监护邀请码可能仍然有效。" },
   { table: "messages", name: "trg_15_restrict_note_share", migrationName: "family_notes",
     impact: "分享便签时必须先按可见范围筛选收件人，再通知聊天客户端。" },
   {
@@ -391,6 +407,7 @@ const MESSAGE_PRIVACY_TABLES = ["messages", "important_notifications", "message_
 const MESSAGE_PRIVACY_ROLES = ["anon", "authenticated"] as const;
 
 const REQUIRED_MIGRATIONS = [
+  "youth_safety",
   "family_notes",
   "mixed_notes",
   "notes_paging",
@@ -482,6 +499,9 @@ export function buildSystemHealthReport(
     ),
   );
 
+  // Supabase CLI records the file stem of 20260523_z_schedule_recurrence_editing.sql.
+  if (migrationSet.has("z_schedule_recurrence_editing")) migrationSet.add("schedule_recurrence_editing");
+
   const groups: HealthGroup[] = [
     {
       id: "tables",
@@ -561,6 +581,37 @@ export function buildSystemHealthReport(
           }),
         ];
       }),
+    },
+    {
+      id: "youth-safety",
+      label: "未成年人加入保护",
+      checks: [check({
+        id: "youth-safety:restricted",
+        label: "旧加入入口已关闭，监护邀请码仅限登录账号",
+        passed: grantSet.has("public.guardian_invite.authenticated.execute") &&
+          ["join_family_with_consent", "member_privacy"].every(name =>
+            ["anon", "authenticated"].every(role => grantSet.has(`public.${name}.${role}.execute`))) &&
+          !["anon", "authenticated", "public"].some(role =>
+            ["join_family", "rejoin_family_member", ...(role === "authenticated" ? [] : ["guardian_invite"])]
+              .some(name => grantSet.has(`public.${name}.${role}.execute`))),
+        severity: "critical",
+        message: "旧加入、身份恢复或监护邀请授权不符合预期。",
+        impact: "可能绕过年龄段选择和监护人确认。",
+        suggestedFix: migrationFix("youth_safety"),
+        migrationName: "youth_safety",
+      }), check({
+        id: "youth-safety:private",
+        label: "监护同意和数据申请仅可通过受控接口访问",
+        passed: hasTablePrivilegeCatalog && Array.isArray(catalog.realtimeTables) &&
+          SAFETY_TABLES.every(name => !realtimeSet.has(`public.${name}`)) &&
+          !tablePrivileges.some(row => row.schema === "public" && SAFETY_TABLES.includes(row.table) &&
+            ["anon", "authenticated", "public"].includes(row.grantee.toLowerCase())),
+        severity: "critical",
+        message: "无法确认保护记录的直接访问权限或实时订阅隔离。",
+        impact: "家庭成员可能获悉其他人的年龄段、监护邀请或删除申请。",
+        suggestedFix: migrationFix("youth_safety"),
+        migrationName: "youth_safety",
+      })],
     },
     {
       id: "legacy-family-creation",

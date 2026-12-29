@@ -52,7 +52,7 @@ function checkPermissions() {
   // PostgREST cache. Those remain explicit release requirements.
   const groups = buildSystemHealthReport(catalog).groups
     .filter(group => group.id !== "secrets" && group.id !== "schema-cache");
-  for (const id of ["rpc", "legacy-family-creation", "realtime", "message-privacy", "rls", "storage", "migrations"]) {
+  for (const id of ["rpc", "youth-safety", "legacy-family-creation", "realtime", "message-privacy", "rls", "storage", "migrations"]) {
     if (!groups.some(group => group.id === id && group.checks.length)) {
       throw new CheckFailure(`Missing local database checks: ${id}`);
     }
@@ -78,6 +78,8 @@ function checkPermissions() {
   const notes = readFileSync(new URL("../tests/database/notes.sql", import.meta.url), "utf8");
   query(notes); // This matrix owns its own transaction and final rollback.
   console.log("Notes permissions and delivery passed, fixtures rolled back.");
+  query(readFileSync(new URL("../tests/database/youth-safety.sql", import.meta.url), "utf8"));
+  console.log("Guardian invitations and member privacy passed, fixtures rolled back.");
 }
 
 try {

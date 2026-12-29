@@ -138,6 +138,7 @@ test.describe("guest entry", () => {
     await join.click();
     await expect(login).toHaveAttribute("aria-expanded", "false");
     await expect(page.locator("#password")).toHaveCount(0);
+    await page.getByRole("button", { name: /^18/ }).click();
     await page.locator("#code").fill("testonly");
     await page.getByRole("button", { name: "继续填写" }).click();
     await expect(page.locator("#nickname")).toBeFocused();
@@ -161,12 +162,13 @@ test.describe("guest entry", () => {
     }
     expect(app.count("validate_member")).toBe(0);
     expect(app.count("resolve_join_family_state")).toBe(0);
-    expect(app.count("join_family")).toBe(0);
+    expect(app.count("join_family_with_consent")).toBe(0);
   });
 
   test("joining from /login can return to creator sign-in without leaking the draft in the URL", async ({ page, app }) => {
     await page.goto("/login");
     await page.locator('[aria-controls="entry-join"]').click();
+    await page.getByRole("button", { name: /^18/ }).click();
     await page.locator("#code").fill("TESTONLY");
     await page.locator("#code").press("Enter");
     await page.locator("#nickname").fill("合成重名");
@@ -177,7 +179,7 @@ test.describe("guest entry", () => {
     await expect(page).toHaveURL("http://127.0.0.1:3101/login?next=owner-rejoin");
     await expect(page.getByText("请用家庭创建者邮箱登录，恢复已有身份。")).toBeVisible();
     await expect(page.locator("#email")).toBeEditable();
-    expect(app.count("join_family")).toBe(0);
+    expect(app.count("join_family_with_consent")).toBe(0);
   });
 
   for (const language of ["ja", "en", "zh"]) {
@@ -194,6 +196,7 @@ test.describe("guest entry", () => {
         if (path === "/join") await page.locator('a[href="/join"]').click();
         if (path === "/join") {
           await expect(page.locator('button[type="submit"]')).toBeDisabled();
+          await page.getByRole("button", { name: /^18/ }).click();
           await page.locator("#code").fill("TESTONLY");
         }
         await expect(page).toHaveURL(new RegExp((path === "details" ? "/join" : path) + "$"));
@@ -227,6 +230,7 @@ test.describe("guest entry", () => {
     await page.setViewportSize({ width: 320, height: 640 });
     await page.addInitScript(() => localStorage.setItem("family-chat:language", "ja"));
     await page.goto("/join");
+    await page.getByRole("button", { name: /^18/ }).click();
     await page.locator("#code").fill("TESTONLY");
     const artwork = page.waitForResponse(response =>
       new URL(response.url()).pathname === "/welcome-home-main.webp");
@@ -257,6 +261,7 @@ test.describe("guest entry", () => {
       await route.fulfill({ json: { ok: true } });
     });
     await page.goto("/join");
+    await page.getByRole("button", { name: /^18/ }).click();
     const code = page.getByLabel("家庭代码", { exact: true });
     await code.fill("TESTONLY");
     await code.press("Enter");
@@ -284,7 +289,7 @@ test.describe("guest entry", () => {
     await expect(role).toBeChecked();
     expect(requests).toBe(1);
     expect(app.count("resolve_join_family_state")).toBe(0);
-    expect(app.count("join_family")).toBe(0);
+    expect(app.count("join_family_with_consent")).toBe(0);
     await page.getByRole("link", { name: "返回首页" }).click();
     await expect(page).toHaveURL(/\/$/);
   });
@@ -309,6 +314,7 @@ test.describe("guest entry", () => {
       await page.getByRole("link", { name: /已有家庭代码/ }).click();
       const next = page.getByRole("button", { name: "继续填写" });
       await expect(next).toBeDisabled();
+      await page.getByRole("button", { name: /^18/ }).click();
       const code = page.locator("#code");
       await code.fill("BAD!");
       await code.blur();
@@ -385,6 +391,7 @@ test("guest keyboard flow respects IME and hides a revealed password on pagehide
 test("pasting a family code normalizes full-width characters and rejects overlong text without truncation", async ({ page }) => {
   await startAsGuest(page);
   await page.goto("/join");
+  await page.getByRole("button", { name: /^18/ }).click();
   const code = page.locator("#code");
   await code.focus();
   const paste = (text: string) => code.evaluate((node, value) => {
@@ -418,6 +425,10 @@ test("duplicate registration offers recovery, invalid reset links recover and pr
   await expect(page.getByRole("alert").filter({ hasText: "两次密码必须一致" })).toBeVisible();
   expect(submissions).toBe(0);
   await page.locator("#confirm-password").fill("Synthetic-2026");
+  await page.locator("form button[type=submit]").click();
+  await expect(page.locator("#adult-consent")).toBeFocused();
+  expect(submissions).toBe(0);
+  await page.locator("#adult-consent").check();
   await page.locator("form").evaluate((form: HTMLFormElement) => { form.requestSubmit(); form.requestSubmit(); });
   await expect(page.locator("form").getByRole("alert")).toContainText("这个邮箱已经注册");
   expect(submissions).toBe(1);
@@ -441,13 +452,14 @@ test("invalid family code and duplicate identity recover before joining exactly 
   await page.goto("/join");
   const submit = page.getByRole("button", { name: "加入家庭", exact: true });
   const nickname = page.locator("#nickname");
+  await page.getByRole("button", { name: /^18/ }).click();
   await page.locator("#code").fill("BADCODE");
   await page.locator("#code").press("Enter");
   await nickname.fill("合成重名");
   await page.getByRole("radio", { name: "爸爸" }).check();
   await submit.click();
   await expect(page.getByText("家庭代码不正确", { exact: true })).toBeVisible();
-  expect(app.count("join_family")).toBe(0);
+  expect(app.count("join_family_with_consent")).toBe(0);
   await expect(page.locator("#code")).toBeFocused();
   await page.locator("#code").fill(session.family_code);
   await page.locator("#code").press("Enter");
@@ -456,17 +468,17 @@ test("invalid family code and duplicate identity recover before joining exactly 
   await submit.click();
   await expect(page.getByRole("button", { name: "去登录", exact: true })).toBeVisible();
   await expect(page.getByRole("radiogroup")).toHaveCount(0);
-  expect(app.count("join_family")).toBe(0);
+  expect(app.count("join_family_with_consent")).toBe(0);
   await page.getByRole("button", { name: "改用其他昵称" }).click();
   await expect(nickname).toBeFocused();
   await nickname.fill(session.nickname);
-  const joined = page.waitForRequest(r => r.url().endsWith("/join_family") && r.method() === "POST");
+  const joined = page.waitForRequest(r => r.url().endsWith("/join_family_with_consent") && r.method() === "POST");
   await submit.evaluate((el: HTMLButtonElement) => { el.click(); el.click(); });
   expect((await joined).postDataJSON()).toMatchObject({
-    p_family_code: session.family_code, p_nickname: session.nickname, p_role: "father",
+    p_family_code: session.family_code, p_nickname: session.nickname, p_role: "father", p_age_band: "adult", p_policy_version: "family-safety-v1",
   });
   await expect(page.getByRole("log")).toBeVisible();
-  expect(app.count("join_family")).toBe(1);
+  expect(app.count("join_family_with_consent")).toBe(1);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("family-chat:session")!).is_admin)).toBe(false);
 });
 
@@ -522,6 +534,7 @@ test("verified guest retries the eligibility read, then creates the household on
   await page.locator("#nickname").fill(session.nickname);
   await expectFamilyPortraits(page);
   await page.getByRole("radio", { name: "爸爸" }).check();
+  await page.locator("#adult-consent").check();
   const created = page.waitForRequest(r => r.url() === base + "create-family");
   await page.locator("form").evaluate((form: HTMLFormElement) => { form.requestSubmit(); form.requestSubmit(); });
   expect((await created).postDataJSON()).toMatchObject({

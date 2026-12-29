@@ -11,6 +11,7 @@ import {
   validPassword,
 } from "@/lib/accountServer";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
+import { FAMILY_SAFETY_POLICY } from "@/lib/familySafety";
 import { isRegistrationAllowed } from "@/lib/registrationServer";
 
 export async function POST(req: NextRequest) {
@@ -20,6 +21,7 @@ export async function POST(req: NextRequest) {
     const body = (await readJsonBody(req)) as {
       email?: unknown;
       password?: unknown;
+      adultConsent?: unknown;
     } | null;
     const email = normalizeEmail(body?.email);
     const password = String(body?.password ?? "");
@@ -30,10 +32,13 @@ export async function POST(req: NextRequest) {
     if (!validPassword(password)) return jsonError("password_too_short");
     if (!isRegistrationAllowed(email)) return jsonError("registration_invite_required", 403);
 
+    if (body?.adultConsent !== FAMILY_SAFETY_POLICY) return jsonError("consent_required", 403);
+
     const { data, error } = await getSupabaseAdmin().auth.admin.createUser({
       email,
       password,
       email_confirm: true,
+      app_metadata: { adult_consent: FAMILY_SAFETY_POLICY, adult_consent_at: new Date().toISOString() },
       user_metadata: { source: "family-chat" },
     });
     if (error || !data.user) throw error ?? new Error("register_failed");

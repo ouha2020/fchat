@@ -223,6 +223,13 @@ body {
   .entry-form .entry-submit { margin-top: 0; }
 }
 
+@media (max-height: 740px) {
+  .register-page .entry-form { gap: 0.625rem; }
+  .register-page .label { margin-bottom: 0.25rem; }
+  .register-page .field { min-height: 3rem; padding-block: 0.5rem; }
+  .register-page .entry-header { margin-bottom: 0.5rem; }
+}
+
 @media (max-height: 700px) {
   .entry-form .role-option { @apply gap-1 pb-0 pt-1.5; }
   .entry-form .role-image { width: 44px; height: 44px; }

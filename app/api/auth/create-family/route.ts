@@ -3,12 +3,14 @@ import { NextRequest } from "next/server";
 
 import {
   apiError,
+  jsonError,
   jsonOk,
   normalizeFamilyCode,
   requireAuthUser,
   rowToSession,
 } from "@/lib/accountServer";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
+import { FAMILY_SAFETY_POLICY } from "@/lib/familySafety";
 import { isRegistrationAllowed } from "@/lib/registrationServer";
 import { randomUUID } from "crypto";
 
@@ -24,7 +26,17 @@ export async function POST(req: NextRequest) {
       nickname?: unknown;
       role?: unknown;
       deviceId?: unknown;
+      adultConsent?: unknown;
     } | null;
+    if (user.app_metadata?.adult_consent !== FAMILY_SAFETY_POLICY) {
+      if (body?.adultConsent !== FAMILY_SAFETY_POLICY) return jsonError("consent_required", 403);
+      // Legacy invited accounts have no registration receipt. Record the
+      // confirmation in server-controlled metadata before allowing creation.
+      const { error } = await getSupabaseAdmin().auth.admin.updateUserById(user.id, {
+        app_metadata: { adult_consent: FAMILY_SAFETY_POLICY, adult_consent_at: new Date().toISOString() },
+      });
+      if (error) return jsonError("consent_unavailable", 503);
+    }
     const compatibilityAdminPassword = `${randomUUID()}-${randomUUID()}`;
 
     const { data, error } = await getSupabaseAdmin().rpc(

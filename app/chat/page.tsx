@@ -3362,8 +3362,43 @@ function ChatContent() {
     }
   }
 
+  // Ask before reading location or uploading media. Resolve the policy only on
+  // this action, without persisting a child's age in the browser or roster.
+  const checkingMedia = useRef(false);
+  const mediaTarget = useRef(whisperTargetId);
+  useLayoutEffect(() => { mediaTarget.current = whisperTargetId; }, [whisperTargetId]);
+  async function confirmMedia(kind: "Photo" | "Voice" | "Location") {
+    if (!session || whisperUnavailable || !activeAudience(whisperTargetId)) return false;
+    const context = captureMessageCacheContext(session);
+    const current = () => !!sessionRef.current && isMessageContextCurrent(context) &&
+      mediaTarget.current === whisperTargetId && activeAudience(whisperTargetId);
+    if (session.is_admin) return current();
+    if (checkingMedia.current || !current()) return false;
+    checkingMedia.current = true;
+    try {
+      const { memberPrivacy } = await import("@/lib/memberPrivacy");
+      const { confirmMedia: required } = await memberPrivacy(session, "status");
+      if (!current()) return false;
+      if (!required) return true;
+      const ok = await dialog.confirm({
+        title: t("safetySend" + kind),
+        message: whisperTarget
+          ? t("safetySendPrivate", { name: whisperTarget.nickname })
+          : t("safetySendFamily"),
+        confirmLabel: t("safetySend"),
+      });
+      return ok && current();
+    } catch {
+      if (current() && kind === "Voice") throw new Error("consent_unavailable");
+      if (current()) toast.error(t("safetyUnavailable"));
+      return false;
+    } finally {
+      checkingMedia.current = false;
+    }
+  }
+
   async function handlePickImage(file: File) {
-    if (!session || whisperUnavailable || !activeAudience(whisperTargetId)) return;
+    if (!session || !await confirmMedia("Photo")) return;
     const tempId = `pending-image-${crypto.randomUUID()}`;
     const previewUrl = URL.createObjectURL(file);
     const recipientId = whisperTargetId;
@@ -3403,6 +3438,7 @@ function ChatContent() {
   async function handleSendAudio(result: RecordingResult) {
     if (!session || whisperUnavailable || !activeAudience(whisperTargetId)) throw new Error("recipient_unavailable");
     if (audioUploadRef.current) throw new Error("upload_in_progress");
+    if (!await confirmMedia("Voice")) return;
     const context = captureMessageCacheContext(session);
     if (!isMessageContextCurrent(context)) return;
     if (result.blob.size > 2 * 1024 * 1024) {
@@ -3447,7 +3483,7 @@ function ChatContent() {
   }
 
   async function handleSendLocation() {
-    if (!session || whisperUnavailable) return;
+    if (!session || !await confirmMedia("Location")) return;
     const context = captureMessageCacheContext(session);
     if (!isMessageContextCurrent(context)) return;
     setSending(true);

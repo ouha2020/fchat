@@ -36,7 +36,7 @@ export async function validateMember(
   return {
     family_id: row.family_id,
     family_name: row.family_name,
-    family_code: row.family_code,
+    family_code: row.is_admin === true ? row.family_code : "",
     member_id: row.member_id,
     member_token: memberToken,
     device_id: row.device_id ?? getOrCreateDeviceId(),

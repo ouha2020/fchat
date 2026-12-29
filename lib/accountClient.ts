@@ -2,6 +2,7 @@
 
 import type { LocalSession } from "@/lib/authLocal";
 import { getOrCreateDeviceId } from "@/lib/authLocal";
+import { FAMILY_SAFETY_POLICY } from "@/lib/familySafety";
 import type { FamilyRole } from "@/types/family";
 
 // A route prefetch or a public family-code lookup does not need the account
@@ -32,10 +33,11 @@ export interface CreateVerifiedFamilyInput {
   familyName: string;
   nickname: string;
   role: FamilyRole;
+  adultConsent?: typeof FAMILY_SAFETY_POLICY;
 }
 
-export async function registerAccount(email: string, password: string): Promise<void> {
-  await postPublic("/api/auth/register", { email, password });
+export async function registerAccount(email: string, password: string, adultConsent: typeof FAMILY_SAFETY_POLICY): Promise<void> {
+  await postPublic("/api/auth/register", { email, password, adultConsent });
 }
 
 export async function signInAccount(email: string, password: string): Promise<void> {

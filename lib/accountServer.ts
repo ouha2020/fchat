@@ -53,7 +53,7 @@ export function rowToSession(row: any): LocalSession {
   return {
     family_id: row.family_id,
     family_name: row.family_name,
-    family_code: row.family_code,
+    family_code: row.is_admin === true ? row.family_code : "",
     member_id: row.member_id,
     member_token: row.member_token,
     device_id: row.device_id ?? undefined,
@@ -265,6 +265,7 @@ export async function sendRecoveredFamilyCodeEmail(
 export function apiError(error: unknown) {
   if (error instanceof ApiRequestError) return badRequest(error);
   const message = error instanceof Error ? error.message : String(error);
+  if (message === "protected_identity") return jsonError("protected_identity", 403);
   if (message.includes("unauthorized")) return jsonError("unauthorized", 401);
   if (message.includes("rate_limited")) return jsonError("rate_limited", 429);
   if (message.includes("registration_invite_required")) return jsonError("registration_invite_required", 403);

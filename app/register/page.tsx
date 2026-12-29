@@ -7,6 +7,8 @@ import { useState } from "react";
 
 import { advanceEntryField, EmailField, PasswordField, useEntryForm } from "@/components/ui/AccountFields";
 import { EntryHeader, EntrySubmit } from "@/components/ui/EntryControls";
+import { AdultConsent } from "@/components/FamilySafety";
+import { FAMILY_SAFETY_POLICY } from "@/lib/familySafety";
 import EnvWarning from "@/components/EnvWarning";
 import { useLanguage } from "@/components/LanguageProvider";
 import { registerAccount, signInAccount } from "@/lib/accountClient";
@@ -15,6 +17,7 @@ import { humanizeError } from "@/lib/errors";
 export default function RegisterPage() {
   const router = useRouter();
   const { language, t } = useLanguage();
+  const [accepted, setAccepted] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -38,10 +41,12 @@ export default function RegisterPage() {
     if (password.length < 8) return reject("password", t("error_password_too_short"));
     if (password !== confirmPassword) return reject("confirm-password", t("authPasswordMismatch"));
 
+    if (!accepted) return reject("adult-consent", t("safetyOwnerRequired"));
+
     pending.current = true;
     setLoading(true);
     try {
-      await registerAccount(cleanEmail, password);
+      await registerAccount(cleanEmail, password, FAMILY_SAFETY_POLICY);
       await signInAccount(cleanEmail, password);
       router.replace("/verify-family-code?sent=1");
     } catch (err) {
@@ -59,7 +64,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <main className="app-page-narrow entry-page">
+    <main className="app-page-narrow entry-page register-page">
       <EntryHeader title={t("authRegisterTitle")} subtitle={t("authRegisterSubtitle")} step={1}>
         <Link href="/join" className="entry-link">
           <span>{t("registerJoinLink")}</span>
@@ -81,6 +86,8 @@ export default function RegisterPage() {
         <PasswordField id="confirm-password" label={t("authConfirmPasswordLabel")}
           value={confirmPassword} onChange={setConfirmPassword} error={fieldError("confirm-password")}
           disabled={loading} enterKeyHint="go" />
+
+        <AdultConsent accepted={accepted} onChange={setAccepted} disabled={loading} error={fieldError("adult-consent")} />
 
         {error ? (
           <div role="alert" className="error-note">

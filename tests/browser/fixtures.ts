@@ -123,7 +123,10 @@ export class AppFixture {
     switch (name) {
       case "resolve_join_family_state": return { data: [{ status:
         body.p_family_code === this.activeSession.family_code ? "can_join" : "invalid_family_code" }] };
-      case "join_family": return { data: [this.activeSession] };
+      case "join_family_with_consent": return { data: { ...this.activeSession, is_admin: false, family_code: "" } };
+      case "guardian_invite": return { data: body.p_cancel ? null : "ABCDEFGHJKLM" };
+      case "member_privacy": return { data: body.p_action === "withdraw"
+        ? { withdrawn: true } : { confirmMedia: true, pending: body.p_action === "request_deletion" } };
       case "validate_member": return { data: body.p_member_id === this.activeSession.member_id &&
         body.p_member_token === this.activeSession.member_token ? [this.activeSession] : [] };
       case "list_note_board": return { data: { topic: "", notes: [], inbox: [], shares: {} } };

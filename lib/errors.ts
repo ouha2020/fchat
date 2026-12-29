@@ -6,6 +6,11 @@ import {
 } from "@/lib/i18n";
 
 const ERROR_MAP: Record<string, TranslationKey> = {
+  consent_required: "safetyOwnerRequired",
+  consent_unavailable: "safetyUnavailable",
+  guardian_code_invalid: "safetyCodeError",
+  protected_identity: "safetyProtected",
+  join_family_failed: "safetyUnavailable",
   family_name_required: "error_family_name_required",
   admin_password_too_short: "error_admin_password_too_short",
   nickname_required: "error_nickname_required",

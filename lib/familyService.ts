@@ -1,6 +1,7 @@
 "use client";
 
 import { getSupabase } from "./supabaseClient";
+import { FAMILY_SAFETY_POLICY, type JoinAge } from "./familySafety";
 import type { FamilyRole } from "@/types/family";
 import { getOrCreateDeviceId, type LocalSession } from "./authLocal";
 import { familyCodeSchema, nicknameSchema, roleSchema } from "@/lib/validationClient";
@@ -11,6 +12,7 @@ interface JoinFamilyInput {
   familyCode: string;
   nickname: string;
   role: FamilyRole;
+  age: JoinAge;
 }
 
 interface ResolveJoinFamilyStateInput {
@@ -36,20 +38,27 @@ export async function joinFamily(
     deviceId: getOrCreateDeviceId(),
   };
   const sb = getSupabase();
-  const { data, error } = await sb.rpc("join_family", {
+  const { data, error } = await sb.rpc("join_family_with_consent", {
+    p_age_band: input.age,
+    p_policy_version: FAMILY_SAFETY_POLICY,
     p_family_code: parsed.familyCode,
     p_nickname: parsed.nickname,
     p_role: parsed.role,
     p_device_id: parsed.deviceId,
   });
-  if (error) throw error;
-  const row = Array.isArray(data) ? data[0] : data;
-  if (!row) throw new Error("join_family_failed");
+  if (error || data?.error) {
+    const reason = error?.message ?? data.error;
+    const known = ["invalid_family_code", "guardian_code_invalid", "nickname_taken", "nickname_required",
+      "invalid_role", "join_disabled", "rate_limited"];
+    throw new Error(known.includes(reason) ? reason : "consent_unavailable");
+  }
+  const row = data;
+  if (!row?.member_id || !row.member_token || row.is_admin !== false) throw new Error("join_family_failed");
 
   return {
     family_id: row.family_id,
     family_name: row.family_name,
-    family_code: row.family_code ?? parsed.familyCode,
+    family_code: "",
     member_id: row.member_id,
     member_token: row.member_token,
     device_id: parsed.deviceId,
@@ -88,7 +97,7 @@ export async function fetchFamilySettings(session: LocalSession) {
   return {
     id: row.family_id as string,
     name: row.family_name as string,
-    family_code: row.family_code as string,
+    family_code: session.is_admin ? row.family_code as string : "",
     join_enabled: row.join_enabled as boolean,
   };
 }

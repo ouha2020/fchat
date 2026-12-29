@@ -6,6 +6,8 @@ import { useEffect, useState } from "react";
 
 import FamilySetupStep from "@/components/ui/FamilySetupStep";
 import { advanceEntryField, FamilyCodeField, useEntryForm } from "@/components/ui/AccountFields";
+import { AdultConsent } from "@/components/FamilySafety";
+import { FAMILY_SAFETY_POLICY } from "@/lib/familySafety";
 import EnvWarning from "@/components/EnvWarning";
 import { useLanguage } from "@/components/LanguageProvider";
 import TextField from "@/components/ui/TextField";
@@ -20,6 +22,8 @@ export default function CreateFamilyPage() {
   const router = useRouter();
   const { language, t } = useLanguage();
   const { pending, reject, fieldError, clearIssue } = useEntryForm();
+  const [accepted, setAccepted] = useState(false);
+  const [needsConsent, setNeedsConsent] = useState(true);
   const [familyCode, setFamilyCode] = useState("");
   const [familyName, setFamilyName] = useState("");
   const [nickname, setNickname] = useState("");
@@ -42,6 +46,7 @@ export default function CreateFamilyPage() {
           return;
         }
 
+        setNeedsConsent(data.session.user.app_metadata?.adult_consent !== FAMILY_SAFETY_POLICY);
         const status = await ensureFamilyCode(false);
         if (cancelled) return;
 
@@ -83,6 +88,8 @@ export default function CreateFamilyPage() {
       return;
     }
 
+    if (needsConsent && !accepted) return reject("adult-consent", t("safetyOwnerRequired"));
+
     pending.current = true;
     setLoading(true);
     try {
@@ -91,6 +98,7 @@ export default function CreateFamilyPage() {
         familyName: familyName.trim(),
         nickname: nickname.trim(),
         role,
+        adultConsent: accepted ? FAMILY_SAFETY_POLICY : undefined,
       });
       saveSession(session);
       router.replace("/chat");
@@ -156,6 +164,8 @@ export default function CreateFamilyPage() {
         <div className="info-note">
           {t("authAdminNote")}
         </div>
+
+        {needsConsent && !checking && <AdultConsent accepted={accepted} onChange={setAccepted} disabled={loading} error={fieldError("adult-consent")} />}
 
         {error ? (
           <div role="alert" className="error-note">

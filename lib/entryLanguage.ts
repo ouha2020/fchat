@@ -27,7 +27,7 @@ export const ENTRY_ZH = {
   welcomePlans: "便签与日程",
   welcomePlansInfo: "用便签列出采购清单，用日程安排家庭活动。只有可见范围内的成员能查看相应内容。",
   welcomePrivacy: "隐私说明",
-  welcomePrivacyInfo: "验证前不展示家庭名称、成员名单或聊天内容。发送位置需要你主动操作。",
+  welcomePrivacyInfo: "免费邀请制，限 12 岁以上使用。12–17 岁需要监护人的专用邀请码。只有成年人能注册或创建家庭。\n\n验证前不展示家庭名称、成员名单或聊天内容。发送位置需要你主动操作。\n\n在家庭设置中可停止使用或申请删除数据。",
   authBackHome: "返回首页",
   commonLoading: "加载中…",
   welcomeCreate: "创建家庭",

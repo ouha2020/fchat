@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+import { JoinAgeChoice, SafetyNotice } from "@/components/FamilySafety";
+import { canJoin, type AgeChoice } from "@/lib/familySafety";
 import { FamilyCodeField } from "@/components/ui/AccountFields";
 import { EntrySubmit } from "@/components/ui/EntryControls";
 import TextField from "@/components/ui/TextField";
@@ -31,6 +33,7 @@ export type JoinDraft = {
   nickname: string;
   role: FamilyRole | null;
   details: boolean;
+  age?: AgeChoice;
 };
 
 export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLogin }: {
@@ -43,8 +46,10 @@ export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLo
   const { language, t } = useLanguage();
   const joining = useRef(false);
   const recovering = useRef(false);
-  const { code: familyCode, nickname, role, details } = draft;
+  const { code: familyCode, nickname, role, details, age = "" } = draft;
+  const teen = age === "teen";
   const parsed = familyCodeSchema.safeParse(familyCode);
+  const validCode = parsed.success && (!teen || parsed.data.length === 12);
   const focusStep = useRef(false);
   const [needsAdminPassword, setNeedsAdminPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -103,7 +108,7 @@ export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLo
 
   async function handleRecoverCode(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (joining.current || recovering.current) return;
+    if (joining.current || recovering.current || age !== "adult") return;
     setRecoverError(null);
     setRecoverNotice(null);
     const email = recoverEmail.trim().toLowerCase();
@@ -134,11 +139,11 @@ export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLo
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (recovering.current || joining.current) return;
+    if (recovering.current || joining.current || !canJoin(age)) return;
     setError(null);
 
     // Only validate the format here. No family lookup until final submission.
-    if (!parsed.success) {
+    if (!validCode) {
       setInvalidField("code");
       document.getElementById("code")?.focus();
       return;
@@ -165,7 +170,7 @@ export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLo
     setLoading(true);
     onBusyChange(true);
     try {
-      if (needsAdminPassword) {
+      if (!teen && needsAdminPassword) {
         const { data } = await getAccountSession();
         if (!data.session) {
           openOwnerLogin();
@@ -177,7 +182,8 @@ export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLo
         return;
       }
 
-      const state = await resolveJoinFamilyState({
+      // A guardian invitation is never sent to the shared-code lookup or recovery path.
+      const state = teen ? "can_join" : await resolveJoinFamilyState({
         familyCode: code,
         nickname: name,
       });
@@ -194,6 +200,7 @@ export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLo
         familyCode: code,
         nickname: name,
         role: role!,
+        age,
       });
       saveSession(session);
       router.replace("/chat");
@@ -202,7 +209,11 @@ export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLo
         err instanceof Error
           ? err.message
           : String((err as { message?: string })?.message ?? err);
-      if (!needsAdminPassword && message.includes("nickname_taken")) {
+      if (teen && (message.includes("guardian_code_invalid") || message.includes("nickname_taken"))) {
+        editCode();
+        setInvalidField("code");
+        setError(t("safetyCodeError"));
+      } else if (!teen && !needsAdminPassword && message.includes("nickname_taken")) {
         setNeedsAdminPassword(true);
       } else {
         if (message.includes("invalid_family_code")) {
@@ -225,10 +236,20 @@ export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLo
       <>
         <form id="recover-family-code" onSubmit={handleRecoverCode} />
         <form onSubmit={onSubmit} className="entry-form">
-          <FamilyCodeField id="code" label={t("homeFamilyCode")} value={familyCode}
-            enterKeyHint="next" autoComplete="off" placeholder={t("joinCodeFormat")}
-            hint={t("joinCodeHint")} error={invalidField === "code" ? error ?? t("joinBadCode") : null}
-            labelAction={
+          <JoinAgeChoice age={age} disabled={recoverLoading} onChange={(next) => {
+            setInvalidField(null);
+            setError(null);
+            setNeedsAdminPassword(false);
+            setRecoverOpen(false);
+            setRecoverEmail("");
+            setRecoverNotice(null);
+            setRecoverError(null);
+            onDraftChange({ code: "", nickname: "", role: null, details: false, age: next });
+          }} />
+          {canJoin(age) && <FamilyCodeField key={age} id="code" label={t(teen ? "safetyCode" : "homeFamilyCode")} value={familyCode}
+            enterKeyHint="next" autoComplete="off" placeholder={t(teen ? "safetyCodePlaceholder" : "joinCodeFormat")}
+            hint={t(teen ? "safetyCodeHint" : "joinCodeHint")} error={invalidField === "code" ? error ?? t(teen ? "safetyCodeError" : "joinBadCode") : null}
+            labelAction={!teen &&
               <button type="button" disabled={recoverLoading}
                 aria-expanded={recoverOpen} aria-controls={recoverOpen ? "recover-panel" : undefined}
                 className="entry-link" onClick={() => {
@@ -240,13 +261,13 @@ export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLo
               </button>
             }
             onBlur={() => {
-              if (familyCode && !parsed.success) setInvalidField("code");
+              if (familyCode && !validCode) setInvalidField("code");
             }}
             onChange={(code) => {
               setError(null);
               setInvalidField(null);
               onDraftChange({ ...draft, code });
-            }} />
+            }} />}
           {recoverOpen ? (
             <div id="recover-panel" role="region" aria-label={t("joinForgotCode")} className="section-card -mt-2">
               <label className="label" htmlFor="recover-email">
@@ -301,7 +322,8 @@ export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLo
             </div>
           ) : null}
 
-          <EntrySubmit loading={false} disabled={recoverLoading || !parsed.success}>
+          <SafetyNotice />
+          <EntrySubmit loading={false} disabled={recoverLoading || !canJoin(age) || !validCode}>
             {t("joinNext")}
           </EntrySubmit>
         </form>
@@ -312,8 +334,8 @@ export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLo
   return (
     <form onSubmit={onSubmit} aria-busy={loading} className="entry-form">
       <div className="flex flex-wrap items-center gap-x-3 text-sm text-stone-600">
-        <span>{t("homeFamilyCode")}</span>
-        <b className="font-mono text-ink" dir="ltr">{familyCode}</b>
+        <span>{t(teen ? "safetyCode" : "homeFamilyCode")}</span>
+        <b className="font-mono text-ink" dir="ltr">{teen ? "•••• " + familyCode.slice(-3) : familyCode}</b>
         <button type="button" className="entry-link ml-auto" disabled={loading} onClick={editCode}>
           {t("joinEditCode")}
         </button>
@@ -325,7 +347,7 @@ export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLo
         enterKeyHint="done"
         aria-required="true"
         error={invalidField === "nickname" ? fieldError : null}
-        placeholder={t("homeNicknamePlaceholder")}
+        placeholder={t(teen ? "safetyNickname" : "homeNicknamePlaceholder")}
         maxLength={20}
         value={nickname}
         onChange={(e) => {

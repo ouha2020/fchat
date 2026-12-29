@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 
 import AppLoading from "@/components/AppLoading";
 import { useLanguage } from "@/components/LanguageProvider";
+import { GuardianInvite, MemberSafetySettings } from "@/components/MemberSafetySettings";
 import { useDialog } from "@/components/Dialog";
 import { useToast } from "@/components/Toast";
 import {
@@ -495,6 +496,7 @@ export default function SettingsPage() {
                 <SoftButton disabled={!!busy} onClick={() => void handleCopy("code")}>{t("settingsCopyCode")}</SoftButton>
                 <SoftButton disabled={!!busy} onClick={() => void handleCopy("invite")}>{t("settingsCopyInvite")}</SoftButton>
               </div>
+              {joinOn && <GuardianInvite key={session.family_code} session={session} disabled={!!busy} />}
             </>
           ) : (
             <InfoPanel className="mt-3">
@@ -542,6 +544,10 @@ export default function SettingsPage() {
             </SettingsGroup>
           </SettingsSection>
         )}
+
+        <SettingsSection title={t("safetyTitle")}>
+          <MemberSafetySettings key={session.member_id} session={session} />
+        </SettingsSection>
 
         <SettingsSection title={t("settingsLanguage")}>
           <LanguagePicker />

@@ -69,27 +69,19 @@ async function rejoinMemberByOwner(
 
   const { data: rows, error: memberError } = await sb
     .from("family_members")
-    .select("id, nickname, role, is_admin, created_at")
+    .select("id, nickname, role, is_admin")
     .eq("family_id", family.id)
     .eq("nickname", name)
     .in("status", ["active", "removed"])
-    .order("is_admin", { ascending: false })
-    .order("created_at", { ascending: true })
-    .limit(1);
+    .limit(2);
   if (memberError) throw memberError;
+  // Do not remove a namesake before knowing whether recovery is allowed.
+  if (rows && rows.length > 1) throw new Error("protected_identity");
   const member = rows?.[0];
   if (!member) throw new Error("member_not_found");
 
   const token = randomUUID();
   const device = cleanText(deviceId, 80) || null;
-
-  await sb
-    .from("family_members")
-    .update({ status: "removed", updated_at: new Date().toISOString() })
-    .eq("family_id", family.id)
-    .eq("nickname", name)
-    .neq("id", member.id)
-    .eq("status", "active");
 
   const { error: updateError } = await sb
     .from("family_members")
@@ -103,6 +95,7 @@ async function rejoinMemberByOwner(
       updated_at: new Date().toISOString(),
     })
     .eq("id", member.id);
+  if (updateError?.message === "protected_identity") throw new Error("protected_identity");
   if (updateError) throw updateError;
 
   return rowToSession({

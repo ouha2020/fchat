@@ -165,7 +165,7 @@ export default function WelcomePage({ artwork, initialPanel }: {
             if (!busy) setPanel(undefined);
           }}>
           <Image src="/ui-icons/hometree.svg" width={34} height={36} unoptimized loading="eager" alt="" />
-          HomeTree
+          Family Chat
         </Link>
         <label className={styles.language}>
           <GlobeAltIcon aria-hidden="true" />

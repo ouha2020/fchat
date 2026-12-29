@@ -113,6 +113,7 @@ test.describe("guest entry", () => {
       await expect(picker).toHaveValue(language);
       await expect(page.locator('[aria-controls="entry-login"]')).toHaveAccessibleName(title);
       await expect(page.getByText(tagline, { exact: true })).toBeVisible();
+      await expect(page.locator("header a")).toHaveText("Family Chat");
       for (const [width, height] of [[360, 640], [390, 844], [430, 932], [740, 360]]) {
         await page.setViewportSize({ width, height });
         await expect.poll(() => controls.evaluateAll((items) =>

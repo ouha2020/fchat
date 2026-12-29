@@ -169,8 +169,8 @@ describe("shipped Service Worker notification paths", () => {
 
   it.each(["message", "schedule-reminder"])("uses a separate Android badge for %s", async type => {
     const app = worker();
-    await app.emit("push", { data: { json: () => ({ title: "HomeTree", type }) } });
-    expect(app.registration.showNotification).toHaveBeenCalledWith("HomeTree", expect.objectContaining({
+    await app.emit("push", { data: { json: () => ({ title: "Family Chat", type }) } });
+    expect(app.registration.showNotification).toHaveBeenCalledWith("Family Chat", expect.objectContaining({
       icon: "/icon.png",
       badge: "/ui-icons/notification-badge.png",
     }));

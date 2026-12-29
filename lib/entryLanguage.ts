@@ -13,7 +13,7 @@ export const ENTRY_ZH = {
   envBody:
     "请将 .env.local.example 复制为 .env.local，并填写 NEXT_PUBLIC_SUPABASE_URL 和 NEXT_PUBLIC_SUPABASE_ANON_KEY，再在 Supabase 后台执行 supabase/schema.sql。",
   welcomeExisting: "你已创建过家庭，正在进入家人聊天室。",
-  appTitle: "家人聊天室",
+  appTitle: "Family Chat",
   welcomeTagline: "让家人更近一点",
   welcomeChoose: "请选择进入方式",
   welcomeLogin: "邮箱登录",

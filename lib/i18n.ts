@@ -495,7 +495,7 @@ const ZH_DICTIONARY = {
   settingsPushDiagnosticsTestSuccess: "测试通知已发送，请查看通知栏",
   settingsPushDiagnosticsTestFailed: "测试通知发送失败",
   settingsPushDiagnosticsAndroidTip: "Android 锁屏通知排查",
-  settingsPushDiagnosticsAndroidTipText: "本机测试只检查通知显示。锁屏后收不到消息时，请在系统设置中检查 HomeTree 或浏览器的通知权限、后台流量和电池限制。",
+  settingsPushDiagnosticsAndroidTipText: "本机测试只检查通知显示。锁屏后收不到消息时，请在系统设置中检查 Family Chat 或浏览器的通知权限、后台流量和电池限制。",
   settingsPushIosGuideTitle: "iPhone 接收通知需要先添加到主屏幕",
   settingsPushIosGuide1: "用 Safari 打开这个页面",
   settingsPushIosGuide2: "点击共享按钮",

@@ -65,6 +65,7 @@
 - [x] P1：`/me` 审计：头像、个人看板、今日事项、长昵称和空态。完成：`docs/agent-reports/20260525-phase4-me-orchestrator.md`；页面头部、身份卡、头像操作、个人看板标题、事项卡片 meta chip、空态和私密锁标识完成最小布局/a11y 修复；临时 `/me-layout-smoke` 在 360px/390px/430px 验证无横向溢出，私密锁有屏幕阅读器标签，最小交互目标 36px；未改 avatar 上传、个人看板 RPC、日程跳转、Push、Service Worker、权限或数据库逻辑；临时 smoke route 已删除。
 - [x] P1：`/members` 审计：成员列表、角色、移除/守护入口、长昵称。完成：`docs/agent-reports/20260525-phase4-members-orchestrator.md`；成员行拆为身份区和操作区，360px/390px 保持上下布局、430px 起回到左右布局；长昵称、管家名、最近活跃文案和 badge 可收缩/换行；移除按钮提升到 `min-h-10`，守护/悄悄话入口保留可读标签；临时 `/members-layout-smoke` 在 360px/390px/430px 验证无横向溢出；未改成员 RPC、移除 API、owner Auth、Realtime、Push、Service Worker、权限或数据库逻辑；临时 smoke route 已删除。
 - [x] P2 账号入口方案 D。首页保留原家庭插画，登录和家庭代码加入原位展开，直达链接打开对应表单。加入流程分为填写代码、填写昵称和角色两步，保留找回、重名恢复与邀请制创建家庭。
+- [x] P2 应用显示名称统一为 Family Chat。入口、加载页、聊天页标题、设置说明和便签完成通知沿用手机桌面名称，保留本地化功能名。
 - [ ] P2：账号与家庭流程页面审计：`/`、`/verify-family-code`、`/create-family`、`/join`、`/login`、`/register`、`/forgot-password`、`/reset-password`。
 - [ ] P2：`/admin/system-health` 审计：保持运维清晰，summary 在 360px 不拥挤，但不要扩展为大面积企业 dashboard。
 - [x] P3：移除未接入的心情树原型、旧日程悬浮按钮样式和 9 张闲置图标，同步清理离线预缓存。

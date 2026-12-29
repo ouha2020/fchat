@@ -114,7 +114,7 @@ describe("notes", () => {
       expect(supportedPushURL(url)).toBe(false);
     }
     expect(JSON.parse(notePayload("n1","f1"))).toEqual({
-      type:"note-complete",title:"HomeTree",body:"一份共享清单已完成",familyId:"f1",url:"/notes?item=n1",tag:"note-n1",
+      type:"note-complete",title:"Family Chat",body:"一份共享清单已完成",familyId:"f1",url:"/notes?item=n1",tag:"note-n1",
     });
   });
 });

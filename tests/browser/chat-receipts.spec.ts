@@ -50,6 +50,7 @@ test("chat leaves notification audio to the system and still counts background m
   await page.getByRole("textbox").click();
   await expect.poll(() => app.channels.some(channel => channel.topic.includes("message_events:"))).toBe(true);
   const title = await page.title();
+  expect(title).toBe("Family Chat");
   app.makeMessages(2);
   app.messageEvent(app.messages[1].id);
   await expect(page.locator("[data-message-id]")).toHaveCount(2);

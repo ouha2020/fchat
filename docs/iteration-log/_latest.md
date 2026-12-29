@@ -1,5 +1,12 @@
 # UI Iteration Latest
 
+## 2026-12-29 · 应用显示名称统一为 Family Chat
+
+- **audit / select**　按 TASKS_UI.md 的 P2 入口文案任务，对照手机桌面名称，将中、日、英文界面里的品牌统一为 Family Chat。保留各语言的功能名称。
+- **implement**　仅更新 `app/WelcomePage.tsx`、`components/AppLoading.tsx`、`lib/entryLanguage.ts`、`lib/i18n.ts`、`lib/locales/{ja,en}.ts` 和 `lib/notes/pushServer.ts` 的显示文字，覆盖入口、加载页、聊天未读标题、通知设置和便签完成通知。同步设计规范与测试断言。
+- **validate / review**　提交拆分前，在包含其他待提交工作的本地环境中，`npm run lint`、`npm run typecheck`、`npm run test`（517 项）、`npm run build`、`git diff --check` 通过。Chromium 入口、聊天回执和模拟 Android 推送回归 41 项通过。360px 日文首页、390px 英文登录页、430px 中文加入页的品牌与语言按钮均在同一行，无横向溢出。
+- **风险与回滚**　未改图标、布局、登录、权限、存储、通知投递和点击跳转。按发布规则未执行检查。未发真机通知，发布后可复核便签完成通知标题。回滚只需还原品牌文案与对应断言。
+
 ## 2026-12-28 · 创建家庭与加入家庭统一人物头像
 
 - **audit / select**　按 TASKS_UI.md 的 P2 角色选择任务核对两个入口。加入家庭已使用首页三个人物，创建家庭仍通过 `RoleSelect` 的默认分支请求三个旧图标。

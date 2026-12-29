@@ -705,7 +705,7 @@ export const EN_DICTIONARY = {
   settingsPushDiagnosticsTestSuccess: "Test notification sent. Check your notification tray.",
   settingsPushDiagnosticsTestFailed: "Test notification failed to send.",
   settingsPushDiagnosticsAndroidTip: "Missing Android lock screen alerts",
-  settingsPushDiagnosticsAndroidTipText: "The local test only checks notification display. If messages are missing while locked, check notification permissions, background data and battery restrictions for HomeTree or your browser in Android settings.",
+  settingsPushDiagnosticsAndroidTipText: "The local test only checks notification display. If messages are missing while locked, check notification permissions, background data and battery restrictions for Family Chat or your browser in Android settings.",
   settingsPushIosGuideTitle: "To receive notifications on iPhone",
   settingsPushIosGuide1: "Open this page in Safari",
   settingsPushIosGuide2: "Tap the share button",

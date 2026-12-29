@@ -76,7 +76,7 @@ export default function AppLoading({
 
         <div className="mt-5 text-center">
           <p className="text-[28px] font-black tracking-normal text-slate-900">
-            HomeTree
+            Family Chat
           </p>
           <p className="mt-2 text-sm font-medium leading-6 text-slate-600">
             {displayMessage}

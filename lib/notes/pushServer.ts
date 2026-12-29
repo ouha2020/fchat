@@ -15,7 +15,7 @@ export function supportedPushURL(value: string) {
 
 export function notePayload(noteId: string, familyId: string) {
   return JSON.stringify({
-    type: "note-complete", title: "HomeTree", body: "一份共享清单已完成",
+    type: "note-complete", title: "Family Chat", body: "一份共享清单已完成",
     familyId, url: "/notes?item=" + encodeURIComponent(noteId), tag: "note-" + noteId,
   });
 }

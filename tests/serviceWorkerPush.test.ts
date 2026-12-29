@@ -35,7 +35,7 @@ describe("service worker push delivery", () => {
   it("routes a note deep link without initiating a chat or calendar jump", async () => {
     const worker = loadServiceWorker("visible");
     const url = "/notes?item=10000000-0000-4000-8000-100000000001";
-    await worker.dispatchPush({ familyId: "f1", type: "note-complete", url, title: "HomeTree" });
+    await worker.dispatchPush({ familyId: "f1", type: "note-complete", url, title: "Family Chat" });
     expect(worker.postMessage).toHaveBeenCalledWith({ type: "family-chat:notes-changed", familyId: "f1" });
     await worker.clickLastNotification();
     expect(worker.clients.openWindow).toHaveBeenCalledWith("https://hometree.example" + url);
@@ -116,7 +116,7 @@ function loadServiceWorker(visibilityState: "visible" | "hidden") {
       listener({
         data: {
           json: () => override ?? ({
-            title: "HomeTree",
+            title: "Family Chat",
             body: "New message",
             type: "message",
             url: "/chat",

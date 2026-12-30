@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { readLaunchReadiness } from "@/lib/admin/launchReadiness";
 import { buildSystemHealthReport } from "@/lib/admin/systemHealth";
 import {
   AdminRequestError,
@@ -78,7 +79,8 @@ export async function GET(request: Request) {
 
     const schemaCacheError = ping.error ? ping.error.message : null;
     return NextResponse.json(
-      buildSystemHealthReport(catalog ?? {}, schemaCacheError, environment),
+      buildSystemHealthReport(catalog ?? {}, schemaCacheError, { ...environment, launch: await readLaunchReadiness() }),
+      { headers: { "Cache-Control": "private, no-store" } },
     );
   } catch (error) {
     await auditSecurityEvent(request, {

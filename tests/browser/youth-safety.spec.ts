@@ -195,3 +195,19 @@ for (const lang of ["ja", "en"] as const) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }
+
+test("an ordinary member confirms a family location before sensor access and sends it once", async ({ page, app, context }) => {
+  app.activeSession = member;
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 0.1, longitude: 0.1 });
+  await page.goto("/chat");
+  await page.getByRole("button", { name: "更多操作", exact: true }).click();
+  await page.getByRole("menuitem", { name: "发送位置", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("发送当前的位置吗");
+  expect(app.count("send_message")).toBe(0);
+  await dialog.getByRole("button", { name: "确认发送" }).click();
+  await expect.poll(() => app.count("send_message")).toBe(1);
+  expect(app.messages.at(-1)).toMatchObject({ message_type: "location", latitude: 0.1, longitude: 0.1 });
+  expect(app.messages.at(-1)?.recipient_member_id ?? null).toBeNull();
+});

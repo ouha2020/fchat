@@ -43,7 +43,7 @@ test("bottom portrait opens one profile and legacy settings links focus its sett
     await page.goto("/settings" + suffix);
     await expect(page).toHaveURL(/\/me#settings$/);
     await expect(page.locator("#settings-heading")).toBeFocused();
-    await expect(page.locator("#settings-heading")).toBeInViewport();
+    await expect(page.locator("#settings > section").first()).toBeInViewport();
     await expect(header.getByRole("link", { name: /返回聊天/ })).toHaveAttribute("href", "/chat");
     await expect(header.getByRole("link")).toHaveCount(1);
     await expect(page.locator('a[href="/me"], a[href^="/settings"], a[href="/members"]')).toHaveCount(0);

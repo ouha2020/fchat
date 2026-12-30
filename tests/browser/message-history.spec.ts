@@ -176,10 +176,14 @@ test("another tab expiring the identity prevents a delayed sync from refilling n
   await expiration.arrived; expiration.release(); await expiration.finished;
   await expect.poll(() => other.evaluate(() => localStorage.getItem("family-chat:session"))).toBeNull();
   await expect.poll(() => cacheCounts(other)).toEqual({ messages: 0, states: 0 });
+  // A slow initial Realtime subscription may already have reconciled the first
+  // window. The stale sequence response must trigger no *new* fallback reads.
+  const initialDeltas = app.count("list_messages_delta");
+  expect(initialDeltas).toBeLessThanOrEqual(1);
   stale.release(); await stale.finished;
   await expect(page).toHaveURL(/\/$/);
   await expect.poll(() => cacheCounts(other)).toEqual({ messages: 0, states: 0 });
-  expect(app.count("list_messages_delta")).toBe(0);
+  expect(app.count("list_messages_delta")).toBe(initialDeltas);
 });
 
 test("same-identity relogin accepts new messages while an earlier tab response stays stale", async ({ page, app, context }) => {

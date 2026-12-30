@@ -116,6 +116,24 @@ describe("server-side administrator permissions", () => {
     expect((await GET(request("https://other.example.test"))).status).toBe(403);
     expect(db.getUser).not.toHaveBeenCalled();
   });
+  it("only checks public signup after authorization and never returns the settings response", async () => {
+    vi.stubEnv("SYSTEM_HEALTH_SECRET", "");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://synthetic.supabase.co");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_synthetic");
+    const fetchSettings = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
+      disable_signup: false, unrelated: "synthetic-private-field",
+    }));
+    expect((await health(request())).status).toBe(403);
+    expect(fetchSettings).not.toHaveBeenCalled();
+    profile = { ...active, role: "super_admin" };
+    db.rpc.mockResolvedValueOnce({ data: {} }).mockResolvedValueOnce({ data: true });
+    const response = await health(request());
+    expect(fetchSettings).toHaveBeenCalledTimes(1);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    const text = await response.text();
+    expect(text).toContain("launch:signup");
+    expect(text).not.toContain("synthetic-private-field");
+  });
   it("limits health diagnostics to authorized administrators and safe failure summaries", async () => {
     vi.stubEnv("SYSTEM_HEALTH_SECRET", "");
     expect((await health(request())).status).toBe(403);

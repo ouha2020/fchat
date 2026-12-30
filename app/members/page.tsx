@@ -230,7 +230,10 @@ function MembersContent() {
         </div>
       ) : (
         <div className="space-y-4">
-          <Link
+          {/* Start a fresh document for this one-shot address. A cached /chat
+              transition can restore the family composer while keeper=1 is
+              being consumed, changing the audience before the first send. */}
+          <a
             href="/chat?keeper=1"
             className="native-press flex min-w-0 items-center gap-3 rounded-[18px] bg-brand-100 px-4 py-3 text-brand-950 transition hover:bg-brand-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
             aria-label={t("keeperTalk")}
@@ -252,7 +255,7 @@ function MembersContent() {
                 <ChevronRightIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
               </span>
             </span>
-          </Link>
+          </a>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-bold text-ink" aria-live="polite">{t("membersCount", { count: visible.length })}</h2>

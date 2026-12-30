@@ -4,7 +4,7 @@ import ts from "typescript";
 import { vi } from "vitest";
 
 import * as options from "@/supabase/functions/_shared/delivery-options";
-import * as push from "@/lib/webPushServer";
+import * as notePush from "@/supabase/functions/_shared/note-push";
 
 type Row = Record<string, unknown>;
 
@@ -28,6 +28,10 @@ class Query {
     return this.messages.find(message => message.id === row.message_id)?.created_at;
   }
   eq(key: string, value: unknown) { return this.where(row => row[key] === value); }
+  match(key: Row) {
+    for (const [column, value] of Object.entries(key)) this.eq(column, value);
+    return this;
+  }
   is(key: string, value: null) { return this.eq(key, value); }
   not(key: string, op: "is", value: null) {
     if (op !== "is") throw new Error("Unexpected operator");
@@ -78,11 +82,13 @@ export function fixture() {
   const tables: Record<string, Row[]> = {
     messages: [message], family_members: members, message_recipients: [recipient],
     user_presence: [presence], push_delivery_logs: logs, push_subscriptions: subscriptions,
+    note_completions: [],
     family_schedule_items: [item], family_schedule_reminder_deliveries: [reminder],
   };
   const db = {
     from: (name: string) => new Query(tables[name], tables.messages),
-    rpc(name: string, args: { p_mode: string }) {
+    rpc(name: string, args: Row): { data?: Row[]; error: null | { message: string } } {
+      if (name === "claim_note_push") return { data: [], error: null };
       if (name === "ensure_overdue_schedule_reminders") return { error: null };
       if (name !== "claim_schedule_reminder_deliveries") throw new Error(name);
       if (args.p_mode !== "due" || reminder.status !== "pending") return { data: [], error: null };
@@ -92,7 +98,7 @@ export function fixture() {
     },
   };
   return { db, message, recipient, members, logs, subscriptions, presence, item, reminder,
-    messages: tables.messages, recipients: tables.message_recipients,
+    messages: tables.messages, recipients: tables.message_recipients, completions: tables.note_completions,
     sendNotification: vi.fn().mockResolvedValue({ statusCode: 201 }) };
 }
 
@@ -106,13 +112,15 @@ function transpileEdge(file: string) {
 type Worker = "schedule-reminders" | "message-push";
 type Handler = (request: Request) => Promise<Response>;
 const runtime = transpileEdge("_shared/runtime.ts");
+const webPush = transpileEdge("_shared/web-push.ts");
 
 // Run the real secret check and mode selection. Only the database and
 // notification transport are synthetic. No environment or network access.
 export function edgeHandler(name: Worker, state: ReturnType<typeof fixture>, secrets: Record<string, string>) {
   let handler: Handler;
   const variables: Record<string, string> = {
-    SUPABASE_URL: "https://fixture.invalid", SUPABASE_SERVICE_ROLE_KEY: "fixture", ...secrets,
+    SUPABASE_URL: "https://fixture.invalid", SUPABASE_SERVICE_ROLE_KEY: "fixture",
+    VAPID_PUBLIC_KEY: "fixture", VAPID_PRIVATE_KEY: "fixture", ...secrets,
   };
   const Deno = {
     env: { get: (key: string) => variables[key] },
@@ -126,14 +134,20 @@ export function edgeHandler(name: Worker, state: ReturnType<typeof fixture>, sec
       return { createClient: () => state.db };
     },
   });
+  const pushExports = {};
+  runInNewContext(webPush, {
+    Deno, exports: pushExports,
+    require: (id: string) => {
+      if (id !== "npm:web-push@3.6.7") throw new Error("Unexpected dependency " + id);
+      return { default: { setVapidDetails: vi.fn(), sendNotification: state.sendNotification } };
+    },
+  });
   const modules: Record<string, unknown> = {
     "jsr:@supabase/functions-js/edge-runtime.d.ts": {},
     "../_shared/delivery-options.ts": options,
+    "../_shared/note-push.ts": notePush,
     "../_shared/runtime.ts": runtimeExports,
-    "../_shared/web-push.ts": {
-      ...push, getWebPush: () => state, numericPushStatus: push.pushErrorStatus,
-      truncateError: () => "fixture",
-    },
+    "../_shared/web-push.ts": pushExports,
   };
   runInNewContext(transpileEdge(name + "/index.ts"), {
     Date, console, exports: {}, Deno,

@@ -1,6 +1,7 @@
 "use client";
 
 import { useLanguage } from "@/components/LanguageProvider";
+import PublicInfoLinks from "@/components/PublicInfoLinks";
 import type { AgeChoice } from "@/lib/familySafety";
 
 export function SafetyNotice() {
@@ -14,6 +15,7 @@ export function SafetyNotice() {
         <p className="whitespace-pre-line">{t("welcomePrivacyInfo")}</p>
         <p>{t("safetyData")}</p>
         <p>{t("safetyExit")}</p>
+        <PublicInfoLinks newWindow />
       </div>
     </details>
   );

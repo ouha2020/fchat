@@ -92,6 +92,12 @@ interface CatalogMigration {
 }
 
 export interface HealthEnvironment {
+  // Only the protected live endpoint can inspect these. SQL-only runs omit them.
+  launch?: {
+    signup: "closed" | "open" | "unknown";
+    operatorConfigured: boolean;
+    codeEmailConfigured: boolean;
+  };
   systemHealthSecretConfigured: boolean;
   pushFlushSecretConfigured: boolean;
   scheduleReminderSecretConfigured: boolean;
@@ -896,6 +902,48 @@ export function buildSystemHealthReport(
       ],
     },
   ];
+
+  const launch = environment?.launch;
+  if (launch) {
+    groups.unshift({
+      id: "launch",
+      label: "邀请制运营",
+      checks: [
+        check({
+          id: "launch:signup",
+          label: "Supabase 直接公共注册已关闭",
+          passed: launch.signup === "closed",
+          severity: "critical",
+          message: launch.signup === "open" ? "直接公共注册仍然开启。" : "暂时无法核实公共注册开关。",
+          impact: "公开注册开启时，仅靠网站邀请名单无法限制直接创建账号。",
+          suggestedFix: "在 Auth 核实公共注册开关，关闭后复验邀请注册、已有账号登录与密码重置。确认前暂停扩大邀请。",
+        }),
+        check({
+          id: "launch:operator",
+          label: "公开运营方名称、地址和客服邮箱",
+          passed: launch.operatorConfigured,
+          severity: "warning",
+          message: "公开资料不完整或客服邮箱格式无效。",
+          suggestedFix: "配置公开资料，法人按适用要求补代表人。检查帮助页并实际收发测试邮件。",
+        }),
+        check({
+          id: "launch:mail",
+          label: "家庭代码发信配置",
+          passed: launch.codeEmailConfigured,
+          severity: "warning",
+          message: "缺少家庭代码发信服务或发件地址配置。",
+          suggestedFix: "核实 Resend 配置。家庭代码与 Auth 密码重置邮件需要分别实测收件。",
+        }),
+        {
+          id: "launch:manual",
+          label: "上线前人工复核",
+          status: "info",
+          severity: "info",
+          message: "另行核实旧管理令牌已撤销、邀请名单、监护撤回、客服与删除处理、法律复核、真机和备份恢复。自动检查无法证明这些项目已完成。",
+        },
+      ],
+    });
+  }
 
   const allChecks = groups.flatMap((group) => group.checks);
   const failed = allChecks.filter((item) => item.status === "fail").length;

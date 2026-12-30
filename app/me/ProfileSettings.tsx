@@ -94,7 +94,9 @@ export default function ProfileSettings({ session, onSessionChange, profileReady
       if (hash !== "#settings" && hash !== "#chat-background") return;
       const wallpaper = hash === "#chat-background" ? document.getElementById("chat-background") : null;
       const target = wallpaper?.querySelector("button") ?? document.getElementById("settings-heading");
-      target?.scrollIntoView({ block: wallpaper ? "center" : "start" });
+      // The accessible heading is clipped. Scroll the actual settings group.
+      const anchor = wallpaper ? target : document.getElementById("settings");
+      anchor?.scrollIntoView({ block: wallpaper ? "center" : "start" });
       target?.focus({ preventScroll: true });
     }
     const frame = requestAnimationFrame(revealTarget);

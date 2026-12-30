@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 
 import { rejectMismatchedOrigin } from "@/lib/apiSecurity";
 import { flushPendingPushNotifications } from "@/lib/pushMessageServer";
+import { settlePushFlush } from "@/supabase/functions/_shared/note-push";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,18 +15,10 @@ export async function POST(request: Request) {
   const authError = requireFlushSecret(request);
   if (authError) return authError;
 
-  const [messages, delivery] = await Promise.allSettled([flushPendingPushNotifications(), flushNotePush()]);
-  const notes = delivery.status === "fulfilled"
-    ? { ok: delivery.value.retry === 0, ...delivery.value }
-    : { ok: false, error: "note_delivery_unavailable" };
-  if (!notes.ok) console.warn("[push flush-pending] notes", notes);
-  if (messages.status === "rejected") {
-    console.warn("[push flush-pending] push_flush_failed");
-    return NextResponse.json({ ok: false, error: "push_flush_failed", notes }, { status: 500 });
-  }
-  // Preserve the existing top-level message counters for the cron caller.
-  return NextResponse.json({ ...messages.value, ok: messages.value.ok && notes.ok, notes },
-    { status: notes.ok ? 200 : 503 });
+  const { body, status } = await settlePushFlush(flushPendingPushNotifications(), flushNotePush());
+  if (!body.notes.ok) console.warn("[push flush-pending] notes", body.notes);
+  if (status === 500) console.warn("[push flush-pending] push_flush_failed");
+  return NextResponse.json(body, { status });
 }
 
 function requireFlushSecret(request: Request): NextResponse | null {

@@ -5,8 +5,10 @@ import {
   messageRecoveryWindow,
   nextMessageRetryAt,
   messageDeliveryOptions,
+  WEB_PUSH_DELIVERY_OPTIONS,
   type MessageDeliveryOptions,
 } from "../_shared/delivery-options.ts";
+import { flushNotePush, settlePushFlush } from "../_shared/note-push.ts";
 import {
   getServiceClient,
   isPresent,
@@ -132,29 +134,32 @@ Deno.serve(async (request) => {
 
   const mode = await readMode(request, ["flush", "retry"], "flush");
 
+  let response: Response;
   try {
     const sb = getServiceClient();
-    const result =
-      mode === "retry"
-        ? await retryFailedPushNotifications(sb)
-        : await flushPendingPushNotifications(sb);
-
-    const response = jsonResponse(result);
-    response.headers.set("x-hometree-task", "message-push-" + mode);
-    return response;
-  } catch (error) {
-    console.warn(
-      "[message-push]",
-      error instanceof Error ? error.message : "message_push_failed",
-    );
-    return jsonResponse(
-      {
-        ok: false,
-        error: mode === "retry" ? "push_retry_failed" : "push_flush_failed",
-      },
-      500,
-    );
+    if (mode === "retry") {
+      response = jsonResponse(await retryFailedPushNotifications(sb));
+    } else {
+      const { body, status } = await settlePushFlush(
+        flushPendingPushNotifications(sb),
+        flushNotePush(sb, {
+          isGonePushError,
+          send: (sub, payload) => getWebPush().sendNotification(
+            toWebPushSubscription(sub), payload, WEB_PUSH_DELIVERY_OPTIONS,
+          ),
+        }),
+      );
+      if (!body.notes.ok) console.warn("[message-push] notes", body.notes);
+      if (status === 500) console.warn("[message-push] push_flush_failed");
+      response = jsonResponse(body, status);
+    }
+  } catch {
+    const error = mode === "retry" ? "push_retry_failed" : "push_flush_failed";
+    console.warn("[message-push]", error);
+    response = jsonResponse({ ok: false, error }, 500);
   }
+  response.headers.set("x-hometree-task", "message-push-" + mode);
+  return response;
 });
 
 async function flushPendingPushNotifications(

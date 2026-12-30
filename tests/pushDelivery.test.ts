@@ -19,6 +19,7 @@ const advance = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 100
 it.each(["flush", "retry"])("rejects %s without the dedicated message secret before reading data", async mode => {
   const state = fixture();
   const read = vi.spyOn(state.db, "from");
+  const claim = vi.spyOn(state.db, "rpc");
   const request = new Request("https://fixture.invalid/message-push?mode=" + mode, {
     method: "POST",
     headers: { authorization: "Bearer synthetic-gateway", "x-cron-secret": "synthetic-schedule" },
@@ -29,6 +30,7 @@ it.each(["flush", "retry"])("rejects %s without the dedicated message secret bef
   expect((await unconfigured(request)).status).toBe(503);
   expect((await configured(request)).status).toBe(401);
   expect(read).not.toHaveBeenCalled();
+  expect(claim).not.toHaveBeenCalled();
   expect(state.sendNotification).not.toHaveBeenCalled();
 });
 

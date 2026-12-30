@@ -634,3 +634,23 @@ test.describe("mobile touch input", () => {
     });
   }
 });
+
+test("confirming a protected recording as an ordinary member uploads and sends exactly once", async ({ page, app }) => {
+  app.activeSession = { ...session, is_admin: false, family_code: "" };
+  await installMicrophone(page);
+  await page.goto("/chat");
+  await page.getByRole("button", { name: "录制语音", exact: true }).press("Enter");
+  await expect.poll(async () => (await microphone(page)).requests).toBe(1);
+  await grant(page);
+  const bar = page.locator(".native-input-bar");
+  await expect(bar.getByRole("button", { name: "取消" })).toBeFocused();
+  await bar.getByRole("button", { name: "发送", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("发送这段语音吗");
+  expect(app.count("/api/upload/audio")).toBe(0);
+  await dialog.getByRole("button", { name: "确认发送" }).click();
+  await expect.poll(() => app.count("send_message")).toBe(1);
+  expect(app.count("/api/upload/audio")).toBe(1);
+  expect(app.messages.at(-1)?.message_type).toBe("audio");
+  expect(app.messages.at(-1)?.recipient_member_id ?? null).toBeNull();
+});

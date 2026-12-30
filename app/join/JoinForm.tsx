@@ -16,6 +16,7 @@ import {
   resendExistingFamilyCode,
 } from "@/lib/accountClient";
 import { clearSession, loadSession, saveSession } from "@/lib/authLocal";
+import { isMailRateLimit, useMailCooldown } from "@/lib/useMailCooldown";
 import { humanizeError } from "@/lib/errors";
 import {
   joinFamily,
@@ -44,6 +45,7 @@ export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLo
 }) {
   const router = useRouter();
   const { language, t } = useLanguage();
+  const { seconds, start: startCooldown } = useMailCooldown();
   const joining = useRef(false);
   const recovering = useRef(false);
   const { code: familyCode, nickname, role, details, age = "" } = draft;
@@ -108,7 +110,7 @@ export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLo
 
   async function handleRecoverCode(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (joining.current || recovering.current || age !== "adult") return;
+    if (joining.current || recovering.current || seconds > 0 || age !== "adult") return;
     setRecoverError(null);
     setRecoverNotice(null);
     const email = recoverEmail.trim().toLowerCase();
@@ -122,8 +124,10 @@ export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLo
     onBusyChange(true);
     try {
       await resendExistingFamilyCode(email);
+      startCooldown();
       setRecoverNotice(t("joinRecoverSent"));
     } catch (err) {
+      if (isMailRateLimit(err)) startCooldown();
       setRecoverError(humanizeError(err, language));
     } finally {
       recovering.current = false;
@@ -297,9 +301,9 @@ export default function JoinForm({ draft, onDraftChange, onBusyChange, onOwnerLo
                   type="submit" form="recover-family-code"
                   className="btn-secondary btn-lg"
                   aria-busy={recoverLoading}
-                  disabled={recoverLoading || loading}
+                  disabled={recoverLoading || loading || seconds > 0}
                 >
-                  {recoverLoading ? t("joinRecoverBusy") : t("joinRecoverSend")}
+                  {seconds > 0 ? t("authRetryIn", { seconds }) : recoverLoading ? t("joinRecoverBusy") : t("joinRecoverSend")}
                 </button>
               </div>
               <p id="recover-hint" className="field-hint">

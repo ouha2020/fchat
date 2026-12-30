@@ -398,6 +398,9 @@ test.describe("guest entry", () => {
     await expect(email).toBeFocused();
     await email.fill("fixture@example.invalid");
     await email.press("Enter");
+    await expect(page.locator('button[form="recover-family-code"]')).toBeDisabled();
+    await expect(page.locator('button[form="recover-family-code"]')).toContainText("秒后可重试");
+    await email.press("Enter");
     await page.getByRole("status").getByRole("button", { name: "家庭代码" }).click();
     await expect(recovery).toHaveAttribute("aria-expanded", "false");
     await expect(code).toBeFocused();
@@ -629,8 +632,12 @@ test("verified guest retries the eligibility read, then creates the household on
     creations++;
     await route.fulfill({ json: { session } });
   });
-  await page.goto("/verify-family-code");
+  await page.goto("/verify-family-code?sent=1");
   const code = page.locator("#family-code");
+  const resend = page.locator("form .btn-secondary");
+  await expect(resend).toContainText("秒后可重试");
+  await expect(resend).toBeDisabled();
+  await expect(code).toBeEditable();
   await code.fill("badcode");
   await code.press("Enter");
   await expect(page.locator("form").getByRole("alert")).toContainText("家庭代码不正确");

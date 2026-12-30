@@ -1,5 +1,6 @@
 -- Family Chat MVP schema for Supabase / PostgreSQL
--- Run this in the Supabase SQL editor in order from top to bottom.
+-- Reference snapshot. Historical sections are not in dependency order.
+-- For offline validation see tests/database/rehearsal. Apply only reviewed increments to live projects.
 
 create extension if not exists "pgcrypto";
 create extension if not exists pg_cron with schema extensions;
@@ -379,7 +380,7 @@ begin
   values (
     v_family_id,
     'system',
-    '瀹跺涵宸插垱寤猴紝娆㈣繋鏉ュ埌銆? || trim(p_family_name) || '�?
+    '家庭已创建，欢迎来到「' || trim(p_family_name) || '」'
   );
 
   return query
@@ -463,7 +464,7 @@ begin
   values (
     v_family.id,
     'system',
-    v_clean_nickname || ' 鍔犲叆浜嗗�?
+    v_clean_nickname || ' 加入了家庭'
   );
 
   return query
@@ -721,7 +722,7 @@ begin
    where id = v_family_id;
 
   insert into messages (family_id, message_type, content)
-  values (v_family_id, 'system', '瀹跺涵鍚嶇О宸叉洿鏂颁负銆? || trim(p_new_name) || '�?);
+  values (v_family_id, 'system', '家庭名称已更新为「' || trim(p_new_name) || '」');
 end;
 $$;
 
@@ -748,7 +749,7 @@ begin
    where id = v_family_id;
 
   insert into messages (family_id, message_type, content)
-  values (v_family_id, 'system', '瀹跺涵浠ｇ爜宸查噸缃?);
+  values (v_family_id, 'system', '家庭代码已重置');
 
   return v_new_code;
 end;
@@ -779,8 +780,8 @@ begin
   values (
     v_family_id,
     'system',
-    case when p_join_enabled then '绠＄悊鍛樺紑鍚簡鏂版垚鍛樺姞鍏?
-         else '绠＄悊鍛樺叧闂簡鏂版垚鍛樺姞鍏? end
+    case when p_join_enabled then '管理员开启了新成员加入'
+         else '管理员关闭了新成员加入' end
   );
 end;
 $$;
@@ -832,7 +833,7 @@ begin
   values (
     v_caller.family_id,
     'system',
-    v_target.nickname || ' 宸茶绉诲嚭瀹跺�?
+    v_target.nickname || ' 已被移出家庭'
   );
 end;
 $$;
@@ -881,7 +882,7 @@ begin
   values (
     v_member.family_id,
     'system',
-    v_member.nickname || ' 绂诲紑浜嗗�?
+    v_member.nickname || ' 离开了家庭'
   );
 end;
 $$;

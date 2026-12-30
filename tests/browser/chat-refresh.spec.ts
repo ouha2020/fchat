@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, otherMemberId, session, test } from "./fixtures";
+import { expect, otherMemberId, session, test, simulateDeviceLanguage } from "./fixtures";
 
 const messagesRpc = "list_messages_for_member";
 const unavailable = { status: 400, data: { message: "fixture-unavailable" } };
@@ -298,11 +298,7 @@ test("a failed cold read can be retried without losing the active identity", asy
 
 test("japanese locale cold chat validates and fetches messages only once", async ({ page, app }) => {
   app.makeMessages(3);
-  await page.addInitScript(() => {
-    if (location.origin === "http://127.0.0.1:3101") {
-      localStorage.setItem("family-chat:language", "ja");
-    }
-  });
+  await page.addInitScript(simulateDeviceLanguage, "ja-JP");
   await page.goto("/chat");
   await expect(page.locator("[data-message-id]")).toHaveCount(3);
   await expect(page.getByRole("textbox")).toBeEditable();

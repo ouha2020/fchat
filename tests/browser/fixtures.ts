@@ -365,18 +365,25 @@ export class AppFixture {
   }
 }
 
-export const test = base.extend<{ app: AppFixture; seedLanguage: boolean }>({
-  seedLanguage: [true, { option: true }],
-  app: [async ({ context, page, seedLanguage }, use) => {
+// Run via addInitScript before navigation or evaluate for an in-place OS language change.
+export function simulateDeviceLanguage(language: string) {
+  Object.defineProperties(navigator, {
+    language: { configurable: true, value: language },
+    languages: { configurable: true, value: [language] },
+  });
+  window.dispatchEvent(new Event("languagechange"));
+}
+
+export const test = base.extend<{ app: AppFixture }>({
+  app: [async ({ context, page }, use) => {
     const app = new AppFixture();
-    await context.addInitScript(({ local, seedLanguage }) => {
+    await context.addInitScript(local => {
       if (location.origin !== "http://127.0.0.1:3101") return;
       if (!localStorage.getItem("family-chat:browser-fixture-initialized")) {
         localStorage.setItem("family-chat:session", JSON.stringify(local));
         localStorage.setItem("family-chat:browser-fixture-initialized", "1");
       }
-      if (seedLanguage && !localStorage.getItem("family-chat:language")) localStorage.setItem("family-chat:language", "zh");
-    }, { local: session, seedLanguage });
+    }, session);
     await context.route("**/*", (route) => app.route(route));
     await context.routeWebSocket("ws://127.0.0.1:4319/**", (socket) => app.socket(socket));
     page.on("pageerror", (error) => app.unexpected.push(`pageerror:${error.message}`));

@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { summarizePushEndpoint } from "../../lib/pushEndpointServer";
-import { expect, session, test } from "./fixtures";
+import { expect, session, test, simulateDeviceLanguage } from "./fixtures";
 
 // Synthetic browser state only. This does not exercise Android Doze or a real push service.
 // Production registers after load. Registration and lookup must see the same fake device.
@@ -120,8 +120,8 @@ for (const width of [360, 390, 430]) {
 
 async function chatDevice(page: Page, language = "zh", permission: NotificationPermission = "default") {
   const endpoint = "https://push.example.test/chat-device";
-  await page.addInitScript(({ endpoint, language, permission }) => {
-    localStorage.setItem("family-chat:language", language);
+  await page.addInitScript(simulateDeviceLanguage, language);
+  await page.addInitScript(({ endpoint, permission }) => {
     // A real device retains permission and its browser subscription across navigations.
     const device = "fixture-chat-push";
     const saved = sessionStorage.getItem(device);
@@ -150,7 +150,7 @@ async function chatDevice(page: Page, language = "zh", permission: NotificationP
         getRegistration: async () => reg, register: async () => reg, ready: Promise.resolve(reg),
       }),
     });
-  }, { endpoint, language, permission });
+  }, { endpoint, permission });
 
   const saves: string[] = [];
   const stops: string[] = [];
@@ -262,6 +262,8 @@ for (const [width, language, label, enable, stop] of [
     await expect(turnOff).toBeEnabled();
     expect(saves).toEqual([endpoint, endpoint]);
     await page.keyboard.press("Escape");
+    await expect(bell).toHaveAttribute("aria-expanded", "false");
+    await expect(bell).toBeFocused();
     await page.goto("/me");
     const title = { ja: "家族設定", zh: "家庭设置", en: "Family settings" }[language];
     await expect(page.getByRole("heading", { name: title, level: 2 })).toBeVisible();

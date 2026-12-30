@@ -13,8 +13,6 @@ function FamilyIcon({ src, className }: IconProps & { src: string }) {
 
 export function HomeIcon(props: IconProps) { return <FamilyIcon src={icons.home} {...props} />; }
 export function CalendarDaysIcon(props: IconProps) { return <FamilyIcon src={icons.calendar} {...props} />; }
-export function UsersIcon(props: IconProps) { return <FamilyIcon src={icons.members} {...props} />; }
-export function UserIcon(props: IconProps) { return <FamilyIcon src={icons.profile} {...props} />; }
 export function PhotoIcon(props: IconProps) { return <FamilyIcon src={icons.photo} {...props} />; }
 export function MapPinIcon(props: IconProps) { return <FamilyIcon src={icons.location} {...props} />; }
 export function LockClosedIcon(props: IconProps) { return <FamilyIcon src={icons.whisper} {...props} />; }

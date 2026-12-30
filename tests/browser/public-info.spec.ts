@@ -1,12 +1,12 @@
 import type { Page } from "@playwright/test";
-import { test, expect, session } from "./fixtures";
+import { test, expect, session, simulateDeviceLanguage } from "./fixtures";
 
 async function guest(page: Page, language = "zh") {
-  await page.addInitScript(locale => {
+  await page.addInitScript(simulateDeviceLanguage, language);
+  await page.addInitScript(() => {
     localStorage.setItem("family-chat:browser-fixture-initialized", "1");
     localStorage.removeItem("family-chat:session");
-    localStorage.setItem("family-chat:language", locale);
-  }, language);
+  });
 }
 
 async function fits(page: Page) {
@@ -31,6 +31,8 @@ for (const [language, titles] of Object.entries(labels)) {
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(titles[index]);
       await expect(page.getByRole("link", { name: "support@example.test" })).toHaveAttribute("href", "mailto:support@example.test");
       await expect(page.getByText("Synthetic operator")).toBeVisible();
+      await expect(page.locator("main footer :is(button, select, [role=group])")).toHaveCount(0);
+      await expect(page.locator("main footer a")).toHaveCount(2);
       await expect(page.locator("main")).not.toContainText(session.family_name);
       expect(new URL(page.url()).search).toBe("");
       for (const width of [360, 390, 430]) {
@@ -58,7 +60,7 @@ test("the welcome privacy dialog opens the full policies without joining or subm
   await expect(page.getByText(/自己申告/)).toBeVisible();
   await page.locator("main header").getByRole("link", { name: "お問い合わせ" }).click();
   await expect(page.getByText(/受付時点ではまだ削除されません/)).toBeVisible();
-  await page.getByRole("button", { name: "English" }).click();
+  await page.evaluate(simulateDeviceLanguage, "fr-FR");
   await expect(page.locator("h1")).toHaveText("Contact & data requests");
   expect(app.count("member_privacy")).toBe(0);
 });

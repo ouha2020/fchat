@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, otherMemberId, session, test } from "./fixtures";
+import { expect, otherMemberId, session, test, simulateDeviceLanguage } from "./fixtures";
 
 async function openMembersFromChat(page: Page) {
   await page.getByRole("button", { name: /家庭菜单/ }).click();
@@ -13,7 +13,7 @@ for (const [width, language, title, photo, admin] of [
 ] as const) {
   test("profile shows identity and settings without calendar summaries or shortcuts in " + language, async ({ page, app }) => {
     await page.setViewportSize({ width, height: 780 });
-    await page.addInitScript(lang => localStorage.setItem("family-chat:language", lang), language);
+    await page.addInitScript(simulateDeviceLanguage, language);
     await page.goto("/me");
     await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
     const identity = page.getByRole("region").filter({ has: page.getByRole("heading", { name: session.nickname, exact: true }) });
@@ -100,7 +100,7 @@ test("clipboard rejection and missing clipboard never report success or reveal t
   await expect(page.getByText(session.family_code, { exact: false })).toHaveCount(0);
 });
 
-test("copy confirms only after a successful write and follows the selected language", async ({ page }) => {
+test("copy confirms only after a successful write and follows the device language", async ({ page }) => {
   await page.addInitScript(({ code, family }) => {
     Object.defineProperty(navigator, "clipboard", { value: {
       writeText: (text: string) => new Promise<void>((resolve, reject) => {
@@ -114,13 +114,10 @@ test("copy confirms only after a successful write and follows the selected langu
   await expect(page.getByText("家庭代码已复制")).toHaveCount(0);
   await page.evaluate(() => document.dispatchEvent(new Event("complete-test-write")));
   await expect(page.getByText("家庭代码已复制")).toBeVisible();
-  const entry = await page.context().newPage();
-  await entry.goto("/login");
-  await entry.getByRole("combobox").selectOption("ja");
+  await page.evaluate(simulateDeviceLanguage, "ja-JP");
   await expect(page.locator("html")).toHaveAttribute("lang", "ja");
   await expect(page.getByRole("button", { name: "招待文をコピー" })).toBeVisible();
-  await entry.getByRole("combobox").selectOption("en");
-  await entry.close();
+  await page.evaluate(simulateDeviceLanguage, "en-US");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await page.getByRole("button", { name: "Copy invitation" }).click();
   await page.evaluate(() => document.dispatchEvent(new Event("complete-test-write")));
@@ -543,8 +540,7 @@ test("album switches between timeline and calendar life views, links day cards a
     ["ja", "タイムライン", "カレンダー"],
     ["en", "Timeline", "Calendar"],
   ] as const) {
-    await page.evaluate((value) => localStorage.setItem("family-chat:language", value), lang);
-    await page.reload();
+    await page.evaluate(simulateDeviceLanguage, lang);
     await page.setViewportSize({ width: 360, height: 844 });
     await page.getByRole("button", { name: calendarLabel, exact: true }).click();
     await expect(page.getByRole("button", { name: timelineLabel, exact: true })).toHaveAttribute("aria-pressed", "false");

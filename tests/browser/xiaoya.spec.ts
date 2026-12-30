@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect, openChatSearch, otherMemberId, session } from "./fixtures";
+import { test, expect, openChatSearch, otherMemberId, session, simulateDeviceLanguage } from "./fixtures";
 
 const greet = "和小芽说话";
 const chatTools = ["图片", "位置", "悄悄话", "家庭助理"];
@@ -158,7 +158,7 @@ test("plus shortcuts share Xiaoya drafts and the private picker without sending 
 });
 
 test("plus menu keeps long labels and touch targets inside a narrow chat at larger font sizes", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("family-chat:language", "en"));
+  await page.addInitScript(simulateDeviceLanguage, "en-US");
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto("/chat");
   await page.getByRole("button", { name: "More actions" }).click();
@@ -835,7 +835,7 @@ for (const [width, language] of [[360, "ja"], [390, "en"], [430, "zh"]] as const
   test(`Xiaoya stays centered over the transparent chat at ${width}px and in landscape`, async ({ page, app }) => {
     app.activeSession = { ...session, family_name: "家族とFamily".repeat(10) };
     app.makeMessages(6);
-    await page.addInitScript(lang => localStorage.setItem("family-chat:language", lang), language);
+    await page.addInitScript(simulateDeviceLanguage, language);
     await page.setViewportSize({ width, height: 810 });
     await page.goto("/chat");
     const header = page.locator("header");

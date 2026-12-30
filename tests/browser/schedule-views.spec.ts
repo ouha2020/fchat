@@ -1,4 +1,4 @@
-import { expect, itemA, session, test } from "./fixtures";
+import { expect, itemA, session, test, simulateDeviceLanguage } from "./fixtures";
 
 const search = "search_schedule_items_for_member";
 const members = "list_family_members_for_member";
@@ -14,7 +14,7 @@ for (const [url, rpc] of [
   ["/settings", "get_family_settings_for_member"],
 ] as const) {
   test(`Japanese cold start at ${url} validates once before loading data`, async ({ app, page }) => {
-    await page.addInitScript(() => localStorage.setItem("family-chat:language", "ja"));
+    await page.addInitScript(simulateDeviceLanguage, "ja-JP");
     const validation = app.hold("validate_member");
     try {
       await page.goto(url);
@@ -100,7 +100,7 @@ for (const [language, width, heading, next] of [
 ] as const) {
   test("personal groups follow the calendar without a fourth tab in " + language, async ({ page, app }) => {
     await page.setViewportSize({ width, height: 760 });
-    await page.addInitScript(lang => localStorage.setItem("family-chat:language", lang), language);
+    await page.addInitScript(simulateDeviceLanguage, language);
     app.hold(dashboard, { data: { upcoming: [{ ...app.items[0], title: "接孩子放学", visibility: "private" }] } }).release();
     await page.goto(schedule);
     const tabs = page.locator(".view-switch");

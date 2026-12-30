@@ -1,14 +1,14 @@
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { resolveChatDraft, shouldClearTextAfterSend } from "@/lib/chatInputDraft";
-import { LANGUAGE_OPTIONS, loadLanguageDictionary, translate } from "@/lib/i18n";
+import { SUPPORTED_LANGUAGES, loadLanguageDictionary, translate } from "@/lib/i18n";
 
 beforeAll(async () => {
-  await Promise.all(LANGUAGE_OPTIONS.map(({ value }) => loadLanguageDictionary(value)));
+  await Promise.all(SUPPORTED_LANGUAGES.map(loadLanguageDictionary));
 });
 
 describe("ChatInput recipients", () => {
-  it.each(LANGUAGE_OPTIONS)("recognizes the displayed name in $value", ({ value }) => {
+  it.each(SUPPORTED_LANGUAGES)("recognizes the displayed name in %s", (value) => {
     const name = translate(value, "xiaoyaName");
     expect(resolveChatDraft("@" + name, null, false)).toEqual({ to: "assistant", text: "" });
     expect(resolveChatDraft("  ＠" + name + "：明早提醒我 ", null, true))

@@ -4,7 +4,6 @@ import Link from "next/link";
 import { ArrowLeftIcon } from "@heroicons/react/24/outline";
 import { useEntryLanguage } from "@/components/EntryLanguageProvider";
 import PublicInfoLinks, { infoLabels, type InfoPage } from "@/components/PublicInfoLinks";
-import LanguagePicker from "@/components/ui/LanguagePicker";
 import type { Language } from "@/lib/entryLanguage";
 import type { PublicOperator } from "@/lib/publicOperator";
 
@@ -34,7 +33,7 @@ const labels = {
 export default function Information({ page, copy, operator }: {
   page: InfoPage; copy: InformationCopy; operator: PublicOperator;
 }) {
-  const { language, t } = useEntryLanguage();
+  const { language, languageReady, t } = useEntryLanguage();
   const text = labels[language];
   const content = copy[language];
   const contact = (
@@ -52,7 +51,8 @@ export default function Information({ page, copy, operator }: {
   );
 
   return (
-    <main className="app-page !max-w-xl gap-5 [overflow-wrap:anywhere]">
+    <main aria-busy={!languageReady}
+      className="app-page !max-w-xl gap-5 [overflow-wrap:anywhere] [@media(scripting:enabled)]:aria-busy:invisible">
       <header>
         <div className="flex items-center justify-between gap-2 text-sm">
           <Link href="/" prefetch={false} className="back-link">
@@ -77,7 +77,6 @@ export default function Information({ page, copy, operator }: {
       {page !== "support" && contact}
       <footer className="border-t border-stone-200 pt-2">
         <PublicInfoLinks current={page} />
-        <LanguagePicker quiet />
       </footer>
     </main>
   );

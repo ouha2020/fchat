@@ -32,18 +32,18 @@ export default function RoleSelect({ value, onChange, labels, errorId, disabled 
       aria-invalid={Boolean(errorId)}
       aria-describedby={errorId}
     >
-      {ROLE_OPTIONS.map((opt) => {
-        const active = value === opt.value;
-        const label = labels?.[opt.value] ?? t(ROLE_KEYS[opt.value]);
+      {ROLE_OPTIONS.map((role) => {
+        const active = value === role;
+        const label = labels?.[role] ?? t(ROLE_KEYS[role]);
         return (
-          <label key={opt.value} className="relative min-w-0">
+          <label key={role} className="relative min-w-0">
             <input
               type="radio"
               name={name}
               disabled={disabled}
-              value={opt.value}
+              value={role}
               checked={active}
-              onChange={() => onChange(opt.value)}
+              onChange={() => onChange(role)}
               aria-describedby={errorId}
               className="peer absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
             />
@@ -56,7 +56,7 @@ export default function RoleSelect({ value, onChange, labels, errorId, disabled 
             >
               <span className="role-portrait shrink-0" aria-hidden="true">
                 <span className="role-image block h-11 w-11 min-[390px]:h-12 min-[390px]:w-12">
-                  <FamilyPortrait role={opt.value} />
+                  <FamilyPortrait role={role} />
                 </span>
                 {active && (
                   <span className="role-check absolute right-2 top-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-brand-500 text-brand-950 shadow-sm">

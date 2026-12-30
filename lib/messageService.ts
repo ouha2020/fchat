@@ -162,16 +162,6 @@ export async function markMessagesRead(
   if (error) throw error;
 }
 
-export async function getUnreadCount(session: LocalSession): Promise<number> {
-  const sb = getSupabase();
-  const { data, error } = await sb.rpc("get_unread_count_for_member", {
-    p_member_id: session.member_id,
-    p_member_token: session.member_token,
-  });
-  if (error) throw error;
-  return typeof data === "number" ? data : Number(data ?? 0);
-}
-
 interface SendMessageInput {
   type: MessageType;
   content?: string | null;

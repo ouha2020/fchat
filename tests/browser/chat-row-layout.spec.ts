@@ -1,4 +1,4 @@
-import { expect, otherMemberId, session, test } from "./fixtures";
+import { expect, otherMemberId, session, test, simulateDeviceLanguage } from "./fixtures";
 
 for (const [width, language] of [[360, "ja"], [390, "zh"], [430, "en"]] as const) {
   test(`message bylines keep the full time and the album target at ${width}px`, async ({ app, page }) => {
@@ -13,7 +13,7 @@ for (const [width, language] of [[360, "ja"], [390, "zh"], [430, "en"]] as const
     app.messages[4].recipient_member_id = otherMemberId;
     app.messages[5].recipient_member_id = session.member_id;
     await page.setViewportSize({ width, height: 760 });
-    await page.addInitScript(lang => localStorage.setItem("family-chat:language", lang), language);
+    await page.addInitScript(simulateDeviceLanguage, language);
     await page.goto("/chat");
     const log = page.getByRole("log");
     const rows = log.locator("[data-message-id]");

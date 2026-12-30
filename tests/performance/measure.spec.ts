@@ -35,7 +35,6 @@ test("sample local production with synthetic identities", async ({ browser }) =>
           await context.addInitScript(local => {
             if (location.origin !== "http://127.0.0.1:3101") return;
             localStorage.setItem("family-chat:session", JSON.stringify(local));
-            localStorage.setItem("family-chat:language", "zh");
           }, session);
         }
         await context.route("**/*", async route => {

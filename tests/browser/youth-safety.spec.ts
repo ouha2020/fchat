@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, otherMemberId, session, test, testPng } from "./fixtures";
+import { expect, otherMemberId, session, test, testPng, simulateDeviceLanguage } from "./fixtures";
 
 const member = { ...session, is_admin: false, family_code: "" };
 const pin = "ABCDEFGHJKLM";
@@ -178,7 +178,7 @@ test("missing privacy RPC does not silently upload a photo", async ({ page, app 
 
 for (const lang of ["ja", "en"] as const) {
   test(`guardian guidance and details reflow on a narrow screen in ${lang}`, async ({ page }) => {
-    await page.addInitScript(language => localStorage.setItem("family-chat:language", language), lang);
+    await page.addInitScript(simulateDeviceLanguage, lang);
     await page.goto("/me");
     await page.getByRole("button", { name: lang === "ja" ? /子どもを招待/ : /Invite a child/ }).click();
     const form = page.locator("form").filter({ has: page.locator("#guardian-name") });

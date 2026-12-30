@@ -14,7 +14,7 @@
   background: #f9f8f4;
 }
 
-.bar, .brand, .language, .hero, .trigger, .invitation {
+.bar, .brand, .hero, .trigger, .invitation {
   display: flex;
   align-items: center;
 }
@@ -22,7 +22,7 @@
 /* Keep the static artwork and layout while the initial locale is resolving.
    Subsequent changes keep the current copy and form fields in place. */
 @media (scripting: enabled) {
-  .page[aria-busy="true"] :is(.language, .hero > div:first-child, .card > *, .invitation, .footer button) {
+  .page[aria-busy="true"] :is(.hero > div:first-child, .card > *, .invitation, .footer button) {
     visibility: hidden;
   }
 }
@@ -30,9 +30,6 @@
 .bar {
   min-height: 66px;
   padding: calc(env(safe-area-inset-top) + 10px) var(--edge) 10px;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px;
   background: #fffefa;
   border-bottom: 1px solid #e7e8e0;
 }
@@ -45,28 +42,7 @@
   color: #263d2e;
 }
 
-.language {
-  position: relative;
-  min-height: 44px;
-  gap: 6px;
-  border-radius: 12px;
-  color: var(--green);
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
-.language svg:first-child { width: 20px; }
-.language svg:not(:first-child) { width: 16px; stroke-width: 2; }
-.language select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.language:focus-within, .brand:focus-visible, .trigger:focus-visible, .footer button:focus-visible {
+.brand:focus-visible, .trigger:focus-visible, .footer button:focus-visible {
   outline: 3px solid #52752d;
   outline-offset: 2px;
 }

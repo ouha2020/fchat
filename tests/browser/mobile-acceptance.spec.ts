@@ -65,8 +65,9 @@ test("language selection persists through settings, members and guest entry", as
     await page.goto("/settings?from=me");
     await expect(page.locator("html")).toHaveAttribute("lang", lang);
     await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
-    const safety = page.locator("#privacy-and-safety");
-    await expect(safety.getByRole("heading", { name: admin, exact: true, level: 4 })).toBeVisible();
+    const actions = page.getByRole("region", { name: admin, exact: true });
+    await expect(actions.getByRole("heading", { name: admin, exact: true, level: 3 })).toBeVisible();
+    await expect(page.locator("#settings > #admin-actions + #privacy-and-safety")).toBeVisible();
     await expect(page.getByRole("heading", { name: admin, exact: true })).toHaveCount(1);
     await expect(page.locator("#settings")).not.toContainText(/通知の配信状況|通知診断|メッセージと予定の通知/);
     await page.goto("/chat");

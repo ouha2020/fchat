@@ -243,8 +243,8 @@ export default function ProfileSettings({ session, onSessionChange, profileReady
   }
 
   return (
-    <section id="settings" className="mt-6" aria-labelledby="settings-heading">
-      <h2 id="settings-heading" tabIndex={-1} className="scroll-mt-4 text-lg font-bold text-ink">
+    <section id="settings" className="relative" aria-labelledby="settings-heading">
+      <h2 id="settings-heading" tabIndex={-1} className="sr-only scroll-mt-4">
         {t("settingsTitle")}
       </h2>
       {session.is_admin && (
@@ -314,42 +314,40 @@ export default function ProfileSettings({ session, onSessionChange, profileReady
         </SettingsSection>
       )}
 
+      {canManageFamily && (
+        <SettingsSection id="admin-actions" title={t("settingsAdminActions")}>
+          <SettingsGroup>
+            <ActionRow
+              label={t("settingsRenameFamily")}
+              disabled={!!busy}
+              onClick={handleRename}
+            />
+            <ActionRow
+              danger
+              label={t("settingsResetCode")}
+              disabled={!!busy}
+              onClick={handleResetCode}
+            />
+            <ActionRow
+              label={busy === "changeAccountPassword" ? t("commonLoading") : t("settingsChangeAccountPassword")}
+              disabled={!!busy}
+              onClick={handleChangeAccountPassword}
+            />
+            <ToggleRow
+              label={t("settingsAllowJoin")}
+              checked={joinOn === true}
+              disabled={!!busy}
+              onChange={handleToggleJoin}
+            />
+          </SettingsGroup>
+          <p className="mt-3 rounded-[18px] bg-sky-50/90 px-3.5 py-3 text-sm leading-6 text-sky-800 ring-1 ring-sky-100">
+            {t("settingsOwnerNote")}
+          </p>
+        </SettingsSection>
+      )}
+
       <SettingsSection id="privacy-and-safety" title={t("safetyTitle")}>
         <MemberSafetySettings key={session.member_id} session={session} />
-        {canManageFamily && (
-          <section className="mt-4" aria-labelledby="admin-actions-heading">
-            <h4 id="admin-actions-heading" className="mb-1 text-sm font-semibold text-brand-800">
-              {t("settingsAdminActions")}
-            </h4>
-            <SettingsGroup>
-              <ActionRow
-                label={t("settingsRenameFamily")}
-                disabled={!!busy}
-                onClick={handleRename}
-              />
-              <ActionRow
-                danger
-                label={t("settingsResetCode")}
-                disabled={!!busy}
-                onClick={handleResetCode}
-              />
-              <ActionRow
-                label={busy === "changeAccountPassword" ? t("commonLoading") : t("settingsChangeAccountPassword")}
-                disabled={!!busy}
-                onClick={handleChangeAccountPassword}
-              />
-              <ToggleRow
-                label={t("settingsAllowJoin")}
-                checked={joinOn === true}
-                disabled={!!busy}
-                onChange={handleToggleJoin}
-              />
-            </SettingsGroup>
-            <p className="mt-3 rounded-[18px] bg-sky-50/90 px-3.5 py-3 text-sm leading-6 text-sky-800 ring-1 ring-sky-100">
-              {t("settingsOwnerNote")}
-            </p>
-          </section>
-        )}
       </SettingsSection>
 
       <SettingsSection title={t("settingsSession")}>
@@ -381,10 +379,11 @@ function SettingsSection({
   description?: string;
   children: ReactNode;
 }) {
+  const headingId = id ? id + "-heading" : undefined;
   return (
-    <section id={id} className="section-card mt-3">
+    <section id={id} aria-labelledby={headingId} className="section-card mt-3">
       <div className="mb-3">
-        <h3 className="text-base font-semibold text-ink">{title}</h3>
+        <h3 id={headingId} className="text-base font-semibold text-ink">{title}</h3>
         {description && <p className="mt-1 text-sm leading-6 text-slate-600">{description}</p>}
       </div>
       {children}

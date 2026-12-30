@@ -193,9 +193,11 @@ for (const admin of [true, false]) {
     await expect(page.getByRole("heading", { name: "家庭设置", level: 2 })).toBeVisible();
     const safety = page.locator("#privacy-and-safety");
     await expect(safety.getByRole("button", { name: "管理我的数据" })).toBeVisible();
-    await expect(safety.getByRole("heading", { name: "管理员操作", level: 4 })).toHaveCount(admin ? 1 : 0);
-    await expect(page.getByRole("heading", { name: "管理员操作", level: 3 })).toHaveCount(0);
-    await expect(safety.getByRole("button", { name: "修改密码", exact: true })).toHaveCount(admin ? 1 : 0);
+    const actions = page.getByRole("region", { name: "管理员操作", exact: true });
+    await expect(actions).toHaveCount(admin ? 1 : 0);
+    await expect(actions.getByRole("button", { name: "修改密码", exact: true })).toHaveCount(admin ? 1 : 0);
+    await expect(safety.getByRole("heading", { name: "管理员操作" })).toHaveCount(0);
+    await expect(page.locator("#settings > #privacy-and-safety + section").getByRole("button", { name: /退出登录/ })).toBeVisible();
     await expect(safety.getByRole("button", { name: /退出登录/ })).toHaveCount(0);
     await expect(page.getByText(/消息与日程通知|通知诊断|本机通知|提醒健康|开启通知|停止通知|^语言$|跟随系统/)).toHaveCount(0);
     await expect(page.getByRole("group", { name: "语言" })).toHaveCount(0);

@@ -109,7 +109,7 @@ function ScheduleCard({
             {item.recurrence_rule && item.recurrence_rule !== "none" ? (
               <>
                 <span className="hidden">·</span>
-                <span className="rounded-full bg-emerald-50 px-2 py-1 font-medium text-emerald-700 ring-1 ring-emerald-100">
+                <span className="rounded-full bg-brand-50 px-2 py-1 font-medium text-brand-700 ring-1 ring-brand-100">
                   {recurrenceLabel(item.recurrence_rule, t)}
                 </span>
               </>

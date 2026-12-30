@@ -19,7 +19,7 @@ function useHealthLanguage() {
 }
 
 const STATUS_CLASS: Record<HealthStatus, string> = {
-  pass: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+  pass: "bg-brand-50 text-brand-700 ring-brand-200",
   fail: "bg-red-50 text-red-700 ring-red-200",
   warn: "bg-amber-50 text-amber-700 ring-amber-200",
   info: "bg-slate-100 text-slate-600 ring-slate-200",

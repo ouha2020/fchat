@@ -26,6 +26,121 @@ async function expectFamilyPortraits(page: Page) {
   await expect(group.locator("img")).toHaveCount(0);
 }
 
+test.describe("device language", () => {
+  test.use({ seedLanguage: false, locale: "ja-JP" });
+
+  test("first visit follows the device and changing language keeps the active join form", async ({ page }) => {
+    await startAsGuest(page);
+    await page.goto("/");
+    const picker = page.getByRole("combobox");
+    await expect(picker).toHaveValue("system");
+    await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+    await expect(page.locator("h1")).toHaveText("家族と、つながろう。");
+    await expect(page.locator("header label span")).toHaveText("日本語");
+    await page.getByRole("button", { name: "家族コードで参加", exact: true }).click();
+    await page.getByRole("button", { name: /^18/ }).click();
+    await page.locator("#code").fill("TESTONLY");
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "language", { configurable: true, value: "de-DE" });
+      Object.defineProperty(navigator, "languages", { configurable: true, value: ["de-DE", "ja-JP", "zh-CN"] });
+      window.dispatchEvent(new Event("languagechange"));
+    });
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.getByRole("button", { name: "Join with a code" })).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator("header label span")).toHaveText("English");
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "language", { configurable: true, value: "zh-Hant-TW" });
+      Object.defineProperty(navigator, "languages", { configurable: true, value: ["zh-Hant-TW"] });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(page.locator("h1")).toHaveText("让家人更近一点");
+    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await expect(page.locator("#code")).toHaveValue("TESTONLY");
+    expect(await page.evaluate(() => localStorage.getItem("family-chat:language"))).toBeNull();
+  });
+
+  test("manual choice survives reload until device language is restored", async ({ page }) => {
+    await startAsGuest(page);
+    await page.goto("/login");
+    const picker = page.getByRole("combobox");
+    await expect(picker).toHaveAccessibleName("言語");
+    await picker.selectOption("zh");
+    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await page.reload();
+    await expect(picker).toHaveValue("zh");
+    await page.evaluate(() => window.dispatchEvent(new Event("languagechange")));
+    await expect(page.locator("h1")).toHaveText("让家人更近一点");
+    await picker.selectOption({ label: "跟随系统" });
+    await expect(page.getByRole("button", { name: "ログイン", exact: true }).first()).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("family-chat:language"))).toBeNull();
+    await page.goto("/join");
+    await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+    await expect(picker).toHaveValue("system");
+  });
+
+  test("settings follows the device language without another picker or member validation", async ({ page, app }) => {
+    await page.goto("/settings");
+    const heading = page.locator("#settings-heading");
+    await expect(heading).toHaveText("家族設定");
+    await expect(page.getByRole("group", { name: "言語" })).toHaveCount(0);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "language", { configurable: true, value: "fr-FR" });
+      Object.defineProperty(navigator, "languages", { configurable: true, value: ["fr-FR", "ja-JP"] });
+      window.dispatchEvent(new Event("languagechange"));
+    });
+    await expect(heading).toHaveText("Family settings");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    expect(app.count("validate_member")).toBe(1);
+    expect(await page.evaluate(() => localStorage.getItem("family-chat:language"))).toBeNull();
+  });
+});
+
+test.describe("unsupported device language", () => {
+  test.use({ seedLanguage: false, locale: "ko-KR" });
+
+  for (const [path, title] of [["/settings", "My profile"], ["/me", "My profile"]]) {
+    test("uses English from the first loading message on " + path, async ({ page, app }) => {
+      const validation = app.hold("validate_member");
+      await page.addInitScript(() => {
+        new MutationObserver(() => {
+          const loader = document.querySelector(".app-loading-screen");
+          if (loader?.textContent?.match(/[\u4e00-\u9fff]/)) performance.mark("unexpected-loading-language");
+        }).observe(document, { childList: true, subtree: true, characterData: true });
+      });
+      try {
+        await page.goto(path);
+        await validation.arrived;
+        const loader = page.locator(".app-loading-screen");
+        await expect(loader).toHaveAttribute("aria-label", "Loading…");
+        const mascot = loader.locator('[data-pose="wave"] img');
+        await expect(mascot).toHaveAttribute("src", /xiaoya-(poses|christmas)\.webp$/);
+        await expect(mascot).toHaveJSProperty("naturalWidth", 864);
+        await expect(loader.locator(".app-loading-mark svg")).toHaveCount(0);
+      } finally {
+        validation.release();
+      }
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+      expect(await page.evaluate(() => performance.getEntriesByName("unexpected-loading-language"))).toHaveLength(0);
+      expect(app.count("validate_member")).toBe(1);
+    });
+  }
+
+  test("opens in English, honors a manual choice and restores English in device mode", async ({ page }) => {
+    await startAsGuest(page);
+    await page.goto("/login");
+    const picker = page.getByRole("combobox");
+    await expect(picker).toHaveAccessibleName("Language");
+    await expect(picker).toHaveValue("system");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await picker.selectOption("ja");
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+    await picker.selectOption("system");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    expect(await page.evaluate(() => localStorage.getItem("family-chat:language"))).toBeNull();
+  });
+});
+
 test.describe("guest entry", () => {
   test.beforeEach(({ page }) => startAsGuest(page));
 
@@ -77,7 +192,7 @@ test.describe("guest entry", () => {
     expect(targets).toEqual(["http://127.0.0.1:3101/reset-password"]);
   });
 
-  test("the original family illustration loads once, with inline icons for both paths", async ({ page }) => {
+  test("the Family Chat mark renders inline and the family illustration loads once", async ({ page }) => {
     const requests: string[] = [];
     page.on("request", request => {
       if (request.resourceType() === "image" && request.url().includes("welcome-home-main.webp")) {
@@ -85,6 +200,9 @@ test.describe("guest entry", () => {
       }
     });
     await page.goto("/");
+    const brand = page.locator("header a");
+    await expect(brand).toHaveText("Family Chat");
+    await expect(brand.locator('svg[aria-hidden="true"]')).toBeVisible();
     await expect(page.locator("h2 button > span:first-child svg")).toHaveCount(2);
     const image = page.locator(".welcome-family img");
     await expect(image).toHaveCount(1);

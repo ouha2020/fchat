@@ -118,7 +118,7 @@ function newestDayInMonth(group: MonthGroup | undefined): string | null {
 
 export default function AlbumPage() {
   return (
-    <Suspense fallback={<AppLoading tone="members" message="" />}>
+    <Suspense fallback={<AppLoading tone="album" message="" />}>
       <AlbumContent />
     </Suspense>
   );
@@ -357,7 +357,7 @@ function AlbumContent() {
   );
 
   if (loading) {
-    return <AppLoading tone="members" message={t("commonLoading")} />;
+    return <AppLoading tone="album" message={t("commonLoading")} />;
   }
 
   const title = isOwn
@@ -434,17 +434,12 @@ function AlbumContent() {
           <div
             role="group"
             aria-label={t("albumViewSwitchAria")}
-            className="grid min-h-11 grid-cols-2 gap-1 rounded-2xl bg-[#efede6] p-1"
+            className="view-switch grid-cols-2"
           >
             <button
               type="button"
               aria-pressed={viewMode === "timeline"}
               onClick={() => setViewMode("timeline")}
-              className={`min-h-10 rounded-xl px-2 text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 ${
-                viewMode === "timeline"
-                  ? "bg-brand-100 font-semibold text-brand-950 shadow-[0_1px_2px_rgba(41,48,41,0.06)] ring-1 ring-inset ring-brand-500/35"
-                  : "font-medium text-slate-600 hover:text-ink"
-              }`}
             >
               {t("albumViewTimeline")}
             </button>
@@ -452,11 +447,6 @@ function AlbumContent() {
               type="button"
               aria-pressed={viewMode === "calendar"}
               onClick={() => setViewMode("calendar")}
-              className={`min-h-10 rounded-xl px-2 text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 ${
-                viewMode === "calendar"
-                  ? "bg-brand-100 font-semibold text-brand-950 shadow-[0_1px_2px_rgba(41,48,41,0.06)] ring-1 ring-inset ring-brand-500/35"
-                  : "font-medium text-slate-600 hover:text-ink"
-              }`}
             >
               {t("albumViewCalendar")}
             </button>
@@ -739,7 +729,7 @@ const CalendarDayPhotoCell = memo(function CalendarDayPhotoCell({
       })}
       className={`group relative aspect-[4/5] min-h-11 transition duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2 ${
         selected
-          ? "z-10 -translate-y-0.5 rounded-[14px] bg-[#fffdf9] p-[2.5px] shadow-[0_6px_14px_rgba(41,61,29,0.16)] ring-[1.5px] ring-brand-700/80 motion-reduce:translate-y-0"
+          ? "z-10 -translate-y-0.5 rounded-[14px] bg-[#fffdf9] p-[2.5px] shadow-[0_6px_14px_rgba(41,61,29,0.16)] ring-2 ring-brand-500 motion-reduce:translate-y-0"
           : "rounded-xl p-0 hover:brightness-95"
       }`}
     >

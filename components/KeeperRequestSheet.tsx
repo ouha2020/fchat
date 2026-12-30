@@ -64,9 +64,9 @@ export default function KeeperRequestSheet({
   return (
     <div className="sheet-backdrop">
       <div className="sheet-panel">
-        <div className="flex items-center justify-between gap-3 border-b border-emerald-50 px-4 py-3">
+        <div className="flex items-center justify-between gap-3 border-b border-brand-50 px-4 py-3">
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-emerald-600">
+            <p className="text-xs font-semibold text-brand-600">
               {t("keeperName")}
             </p>
             <h2 className="truncate text-lg font-bold text-slate-900">
@@ -180,11 +180,11 @@ export default function KeeperRequestSheet({
             </label>
           </div>
 
-          <label className="flex min-h-12 items-center justify-between gap-3 rounded-2xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">
+          <label className="flex min-h-12 items-center justify-between gap-3 rounded-2xl bg-brand-50 px-3 py-2 text-sm font-semibold text-brand-800">
             <span>{t("keeperReminderEnabled")}</span>
             <input
               type="checkbox"
-              className="h-5 w-5 accent-emerald-500"
+              className="h-5 w-5 accent-brand-600"
               checked={reminderEnabled}
               onChange={(event) => setReminderEnabled(event.target.checked)}
               disabled={submitting}

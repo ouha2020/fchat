@@ -532,6 +532,12 @@ export default function ScheduleDetailPanel({
     return () => {
       if (restoreTarget?.isConnected) {
         restoreTarget.focus({ preventScroll: true });
+      } else if (restoreTarget?.dataset.personalEvent) {
+        // An event may have moved to Recently completed or left the summary.
+        const selector = '[data-personal-event="' + CSS.escape(restoreTarget.dataset.personalEvent) + '"]';
+        const target = document.querySelector<HTMLButtonElement>(selector) ??
+          document.querySelector<HTMLButtonElement>('.schedule-page .view-switch [aria-pressed="true"]');
+        target?.focus();
       }
     };
   }, [item.id]);
@@ -1091,7 +1097,7 @@ export default function ScheduleDetailPanel({
                                       isMine
                                         ? "rounded-br-md bg-brand-600 text-white ring-1 ring-white/20"
                                         : event.sender_type === "keeper"
-                                          ? "rounded-bl-md bg-white/95 text-slate-800 ring-1 ring-emerald-100/80"
+                                          ? "rounded-bl-md bg-white/95 text-slate-800 ring-1 ring-brand-100/80"
                                           : "rounded-bl-md bg-white/95 text-slate-800 ring-1 ring-white/80"
                                     }`
                               }
@@ -1435,9 +1441,9 @@ export default function ScheduleDetailPanel({
                 {canToggle ? (
                   <button
                     type="button"
-                    className="btn-secondary"
-                    disabled={itemBusy}
-                    onClick={onToggle}
+                    className="btn-secondary aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                    aria-disabled={itemBusy}
+                    onClick={() => { if (!itemBusy) onToggle(); }}
                   >
                     {item.status === "done"
                       ? t("scheduleRestore")
@@ -1476,7 +1482,7 @@ function ScheduleConversationAvatar({
 }) {
   const toneClass =
     tone === "keeper"
-      ? "bg-emerald-100 text-emerald-700 ring-emerald-50"
+      ? "bg-brand-100 text-brand-700 ring-brand-50"
       : tone === "mine"
         ? "bg-brand-600 text-white ring-white/30"
         : "bg-white/90 text-slate-700 ring-white/80";
@@ -1784,7 +1790,7 @@ function reminderDeliveryBadgeClass(value: string): string {
     return "rounded-full bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700 ring-1 ring-blue-100";
   }
   if (value === "sent") {
-    return "rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-100";
+    return "rounded-full bg-brand-50 px-2 py-1 text-xs font-semibold text-brand-700 ring-1 ring-brand-100";
   }
   if (value === "failed" || value === "gone") {
     return "rounded-full bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-700 ring-1 ring-rose-100";

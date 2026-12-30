@@ -1,7 +1,7 @@
 .page {
   --edge: 20px;
   --muted: #59675d;
-  --green: #39602c;
+  --green: theme('colors.brand.700');
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -17,6 +17,14 @@
 .bar, .brand, .language, .hero, .trigger, .invitation {
   display: flex;
   align-items: center;
+}
+
+/* Keep the static artwork and layout while the initial locale is resolving.
+   Subsequent changes keep the current copy and form fields in place. */
+@media (scripting: enabled) {
+  .page[aria-busy="true"] :is(.language, .hero > div:first-child, .card > *, .invitation, .footer button) {
+    visibility: hidden;
+  }
 }
 
 .bar {

@@ -1,7 +1,7 @@
 import { useId } from "react";
 import type { FamilyRole } from "@/types/family";
 
-export const WELCOME_ARTWORK = "/welcome-home-main.webp?v=p14";
+export const WELCOME_ARTWORK = "/welcome-home-main.webp";
 
 // Windows in the original 853 × 1844 illustration. The edge masks keep the
 // neighbouring faces and the phone out of the individual portraits.

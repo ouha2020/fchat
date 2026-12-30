@@ -197,7 +197,7 @@ function MembersContent() {
       <PageHeader title={t("membersTitle")} backHref={fromMe ? "/me" : "/chat"}
         backLabel={t(fromMe ? "settingsBackToMe" : "commonBackToChat")} subtitle={session?.family_name}
         action={!loadError && session?.is_admin ? (
-          <Link href={`/settings?${childOrigin}`} className="btn-primary !max-w-[42%]">{t("membersInvite")}</Link>
+          <Link href={`/me?${childOrigin}#settings`} className="btn-primary !max-w-[42%]">{t("membersInvite")}</Link>
         ) : null} />
 
       {loadError ? (

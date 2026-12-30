@@ -66,7 +66,7 @@ export function assigneeResponseLabel(
 
 export function responseBadgeClass(value: string): string {
   if (value === "accepted") {
-    return "rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-100";
+    return "rounded-full bg-brand-50 px-2 py-1 text-xs font-semibold text-brand-700 ring-1 ring-brand-100";
   }
   if (value === "declined") {
     return "rounded-full bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-700 ring-1 ring-rose-100";

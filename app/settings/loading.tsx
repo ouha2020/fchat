@@ -1,5 +1,5 @@
 import AppLoading from "@/components/AppLoading";
 
 export default function Loading() {
-  return <AppLoading tone="settings" />;
+  return <AppLoading tone="profile" />;
 }

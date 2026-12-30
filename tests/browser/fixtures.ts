@@ -130,12 +130,14 @@ export class AppFixture {
       case "validate_member": return { data: body.p_member_id === this.activeSession.member_id &&
         body.p_member_token === this.activeSession.member_token ? [this.activeSession] : [] };
       case "list_note_board": return { data: { topic: "", notes: [], inbox: [], shares: {} } };
-      case "list_family_members_for_member": return { data: this.members };
+      case "list_family_members_for_member": return { data: this.members.map(member =>
+        member.id === this.activeSession.member_id && this.avatar
+          ? { ...member, avatar_url: this.avatar } : member) };
       case "get_personal_dashboard_for_member": return { data: {
         profile: { ...session, avatar_url: this.avatar }, today_assigned: [], upcoming: [],
         created_by_me: [], recent_done: [],
       } };
-      case "get_family_settings_for_member": return { data: [{ family_name: session.family_name,
+      case "get_family_settings_for_member": return { data: [{ family_id: session.family_id, family_name: session.family_name,
         family_code: session.family_code, join_enabled: true }] };
       case "list_album_items": return { data: this.album.filter(item => item.owner_member_id === body.p_owner_member_id) };
       case "remove_album_item":
@@ -363,17 +365,18 @@ export class AppFixture {
   }
 }
 
-export const test = base.extend<{ app: AppFixture }>({
-  app: [async ({ context, page }, use) => {
+export const test = base.extend<{ app: AppFixture; seedLanguage: boolean }>({
+  seedLanguage: [true, { option: true }],
+  app: [async ({ context, page, seedLanguage }, use) => {
     const app = new AppFixture();
-    await context.addInitScript((local) => {
+    await context.addInitScript(({ local, seedLanguage }) => {
       if (location.origin !== "http://127.0.0.1:3101") return;
       if (!localStorage.getItem("family-chat:browser-fixture-initialized")) {
         localStorage.setItem("family-chat:session", JSON.stringify(local));
         localStorage.setItem("family-chat:browser-fixture-initialized", "1");
       }
-      if (!localStorage.getItem("family-chat:language")) localStorage.setItem("family-chat:language", "zh");
-    }, session);
+      if (seedLanguage && !localStorage.getItem("family-chat:language")) localStorage.setItem("family-chat:language", "zh");
+    }, { local: session, seedLanguage });
     await context.route("**/*", (route) => app.route(route));
     await context.routeWebSocket("ws://127.0.0.1:4319/**", (socket) => app.socket(socket));
     page.on("pageerror", (error) => app.unexpected.push(`pageerror:${error.message}`));
@@ -383,7 +386,7 @@ export const test = base.extend<{ app: AppFixture }>({
   }, { auto: true }],
 });
 export async function openChatSearch(page: Page, language: "zh" | "ja" | "en" = "zh") {
-  const name = { zh: "查找聊天记录", ja: "メッセージを検索", en: "Find messages" }[language];
+  const name = { zh: "查找聊天", ja: "メッセージを検索", en: "Find messages" }[language];
   await page.locator(".chat-family-trigger").click();
   const menu = page.getByRole("dialog");
   await menu.getByRole("button", { name, exact: true }).click();

@@ -112,11 +112,12 @@ test("a comment completed after switching details leaves the current draft untou
   await expect(panel.getByPlaceholder("写一条记录")).toHaveValue("B 的新草稿");
 });
 
-test("focus and visibility refreshes share one personal dashboard read", async ({ page, app }) => {
+test("focus and visibility refreshes share one profile read", async ({ page, app }) => {
   await page.goto("/me");
   await expect(page.getByRole("heading", { name: "个人页", exact: true })).toBeVisible();
-  const initial = app.count("get_personal_dashboard_for_member");
-  const held = app.hold("get_personal_dashboard_for_member");
+  await expect(page.getByRole("button", { name: "上传头像", exact: true })).toBeEnabled();
+  const initial = app.count("list_family_members_for_member");
+  const held = app.hold("list_family_members_for_member");
   await page.evaluate(() => {
     window.dispatchEvent(new Event("focus"));
     document.dispatchEvent(new Event("visibilitychange"));
@@ -125,19 +126,19 @@ test("focus and visibility refreshes share one personal dashboard read", async (
   await held.arrived;
   // A frame barrier lets all three event handlers run before counting requests.
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-  expect(app.count("get_personal_dashboard_for_member")).toBe(initial + 1);
+  expect(app.count("list_family_members_for_member")).toBe(initial + 1);
   held.release();
   await held.finished;
   await flushUpdates(page);
   await expect(page.getByRole("heading", { name: "个人页", exact: true })).toBeVisible();
 });
 
-test("stale dashboard cannot restore a removed avatar; Dialog traps and restores focus", async ({ page, app }) => {
+test("stale profile cannot restore a removed avatar; Dialog traps and restores focus", async ({ page, app }) => {
   app.avatar = avatarRef;
   await page.goto("/me");
   const remove = page.getByRole("button", { name: "删除头像", exact: true });
   await expect(remove).toBeVisible();
-  const held = app.hold("get_personal_dashboard_for_member");
+  const held = app.hold("list_family_members_for_member");
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await held.arrived;
   await remove.click();
@@ -185,10 +186,11 @@ test("leaving an avatar upload aborts XHR and does not save the profile", async 
   expect(app.count("update_member_avatar")).toBe(0);
 });
 
-test("a dashboard error arriving after navigation cannot show a stale toast", async ({ page, app }) => {
+test("a profile error arriving after navigation cannot show a stale toast", async ({ page, app }) => {
   await page.goto("/me");
   await expect(page.getByRole("heading", { name: "个人页", exact: true })).toBeVisible();
-  const held = app.hold("get_personal_dashboard_for_member", { status: 500, data: { message: "late-dashboard-fixture-error" } });
+  await expect(page.getByRole("button", { name: "上传头像", exact: true })).toBeEnabled();
+  const held = app.hold("list_family_members_for_member", { status: 500, data: { message: "late-profile-fixture-error" } });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await held.arrived;
   await page.getByRole("link", { name: /返回聊天/ }).click();
@@ -196,7 +198,7 @@ test("a dashboard error arriving after navigation cannot show a stale toast", as
   held.release();
   await held.finished;
   await flushUpdates(page);
-  await expect(page.getByText("late-dashboard-fixture-error", { exact: false })).toHaveCount(0);
+  await expect(page.getByText("late-profile-fixture-error", { exact: false })).toHaveCount(0);
 });
 
 for (const width of [360, 390, 430]) {

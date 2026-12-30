@@ -39,7 +39,7 @@ async function enter(path: EntryPath = "/chat") {
   return restoreEntryMember(path, session, captureMessageCacheContext(session));
 }
 
-it.each(["/", "/chat", "/schedule", "/album", "/me", "/members", "/settings"] as const)("validates %s before mount only once and never reuses a previous visit", async path => {
+it.each(["/", "/chat", "/schedule", "/album", "/me", "/members"] as const)("validates %s before mount only once and never reuses a previous visit", async path => {
   location.pathname = path;
   rpc.mockResolvedValueOnce({ data: [session] });
   await start();
@@ -51,11 +51,12 @@ it.each(["/", "/chat", "/schedule", "/album", "/me", "/members", "/settings"] as
   expect(rpc).toHaveBeenCalledTimes(2);
 });
 
-it.each(["guest", "other page", "background", "offline", "invalid storage", "unavailable storage", "already mounted"])(
+it.each(["guest", "other page", "settings redirect", "background", "offline", "invalid storage", "unavailable storage", "already mounted"])(
   "skips the early request for %s", async reason => {
     if (reason === "guest") local.setSession(null);
     if (reason === "offline") vi.stubGlobal("navigator", { onLine: false });
     if (reason === "other page") location.pathname = "/login";
+    if (reason === "settings redirect") location.pathname = "/settings";
     if (reason === "background") Object.assign(document, { visibilityState: "hidden" });
     if (reason === "invalid storage") local.data.set("family-chat:session", "{}");
     if (reason === "unavailable storage") local.localStorage.getItem.mockImplementation(() => { throw Error("disabled"); });

@@ -11,6 +11,7 @@ import { useLanguage } from "@/components/LanguageProvider";
 import { useToast } from "@/components/Toast";
 import { ensureFamilyCode, verifyFamilyCode } from "@/lib/accountClient";
 import { saveSession } from "@/lib/authLocal";
+import { isMailRateLimit, useMailCooldown } from "@/lib/useMailCooldown";
 import { humanizeError } from "@/lib/errors";
 import { getSupabaseAuth } from "@/lib/supabaseAuthClient";
 
@@ -18,6 +19,7 @@ export default function VerifyFamilyCodePage() {
   const router = useRouter();
   const toast = useToast();
   const { language, t } = useLanguage();
+  const { seconds, start: startCooldown } = useMailCooldown();
   const { pending, reject, fieldError, clearIssue } = useEntryForm();
   const [familyCode, setFamilyCode] = useState("");
   const [checking, setChecking] = useState(true);
@@ -53,9 +55,13 @@ export default function VerifyFamilyCodePage() {
           setError(t("error_family_code_expired"));
           return;
         }
+        if (status.status === "sent" || (status.status === "pending" && new URLSearchParams(window.location.search).get("sent") === "1")) {
+          startCooldown();
+        }
         setNotice(t("authCodeSentNotice"));
       } catch (err) {
         if (cancelled) return;
+        if (isMailRateLimit(err)) startCooldown();
         setError(humanizeError(err, language));
       } finally {
         if (!cancelled) setChecking(false);
@@ -65,7 +71,7 @@ export default function VerifyFamilyCodePage() {
     return () => {
       cancelled = true;
     };
-  }, [language, router, t]);
+  }, [language, router, startCooldown, t]);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -92,7 +98,7 @@ export default function VerifyFamilyCodePage() {
   }
 
   async function handleResend() {
-    if (checking || pending.current) return;
+    if (checking || pending.current || seconds > 0) return;
     clearIssue();
     setNotice(null);
     setResending(true);
@@ -106,10 +112,12 @@ export default function VerifyFamilyCodePage() {
         router.replace("/chat");
         return;
       }
+      startCooldown();
       const alreadyVerified = result.status === "verified";
       setVerified(alreadyVerified);
       setNotice(t(alreadyVerified ? "authCodeVerifiedNotice" : "authCodeResent"));
     } catch (err) {
+      if (isMailRateLimit(err)) startCooldown();
       setError(humanizeError(err, language));
     } finally {
       pending.current = false;
@@ -157,10 +165,10 @@ export default function VerifyFamilyCodePage() {
         <button
           type="button"
           className="btn-secondary"
-          disabled={loading || checking}
+          disabled={loading || checking || seconds > 0}
           onClick={handleResend}
         >
-          {resending ? t("authSendResetBusy") : t("authResendButton")}
+          {seconds > 0 ? t("authRetryIn", { seconds }) : resending ? t("authSendResetBusy") : t("authResendButton")}
         </button>
       </form>
     </div>

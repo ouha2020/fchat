@@ -239,7 +239,13 @@ export default function WelcomePage({ artwork, initialPanel }: {
       <footer className={styles.footer}>
         {topics.map(({ title, message, Icon }) => (
           <button key={title} type="button" disabled={!ready || !languageReady} aria-haspopup="dialog" onClick={() => {
-            void dialog.alert({ title: t(title), message: t(message) });
+            const info = { title: t(title), message: t(message) };
+            if (title === "welcomePrivacy") {
+              void dialog.confirm({ ...info, confirmLabel: t("welcomePolicies"), cancelLabel: t("dialogGotIt") })
+                .then(open => { if (open && active.current) router.push("/privacy"); });
+            } else {
+              void dialog.alert(info);
+            }
           }}>
             <Icon aria-hidden="true" />{t(title)}
           </button>

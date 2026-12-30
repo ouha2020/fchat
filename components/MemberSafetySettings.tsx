@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useDialog } from "@/components/Dialog";
 import { SafetyNotice } from "@/components/FamilySafety";
 import { useLanguage } from "@/components/LanguageProvider";
+import PublicInfoLinks from "@/components/PublicInfoLinks";
 import TextField from "@/components/ui/TextField";
 import { clearSession, type LocalSession } from "@/lib/authLocal";
 import { humanizeError } from "@/lib/errors";
@@ -162,6 +163,7 @@ export function MemberSafetySettings({ session }: { session: LocalSession }) {
       </button>
       {open && <div className="grid gap-2 pb-2 text-sm leading-relaxed">
         <p>{t("safetyDeleteWarning")}</p>
+        <PublicInfoLinks />
         {requested ? <p role="status" className="info-note">{t("safetyPending")}</p> :
           <button type="button" disabled={busy} className="btn-secondary" onClick={() => void run("request_deletion")}>{t("safetyDelete")}</button>}
         {!session.is_admin && <button type="button" disabled={busy} className="btn-ghost !text-rose-700" onClick={() => void run("withdraw")}>{t("safetyLeave")}</button>}

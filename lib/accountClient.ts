@@ -58,6 +58,9 @@ export async function resetPasswordEmail(email: string): Promise<void> {
   const { error } = await auth.resetPasswordForEmail(email, {
     redirectTo,
   });
+  if (error?.status === 429 || error?.code === "over_email_send_rate_limit" || error?.code === "over_request_rate_limit") {
+    throw new Error("rate_limited");
+  }
   if (error) throw new Error(mapAuthError(error.message));
 }
 
@@ -182,6 +185,7 @@ async function parseApiResponse(res: Response): Promise<any> {
   const payload = (await res.json().catch(() => null)) as {
     error?: string;
   } | null;
+  if (res.status === 429) throw new Error("rate_limited");
   if (!res.ok) {
     // Error codes pass through untranslated; render with humanizeError so
     // the message follows the viewer's language.

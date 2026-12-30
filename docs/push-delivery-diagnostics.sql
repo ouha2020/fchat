@@ -79,7 +79,7 @@ left join cron.job_run_details d on d.jobid = j.jobid and d.start_time > now() -
 group by e.jobname, j.jobid, j.active, j.schedule
 order by e.jobname;
 
--- 6. 只识别消息函数成功响应中的任务标记，未标记的超时和网关错误无法直接归因。
+-- 6. 识别消息函数通过鉴权后返回的任务标记，未标记的超时和网关错误无法直接归因。
 select case when headers ->> 'x-hometree-task' in ('message-push-flush', 'message-push-retry')
             then headers ->> 'x-hometree-task' else 'unattributed' end as task,
        status_code, timed_out, count(*) as responses
@@ -87,3 +87,47 @@ from net._http_response
 where created > now() - interval '30 minutes'
 group by 1, status_code, timed_out
 order by responses desc;
+
+-- 7. 过去 24 小时内完成的便签，按期次和收件人统计当前状态。只读，不调用领取 RPC。
+-- processed_24h 包含前台静默、没有可用设备等已处理项，不能推算实际送达率。
+-- 待处理条件与 claim_note_push 一致。ready_to_claim = never_claimed + lease_expired。
+with completions as (
+  select c.pushed_at, c.claimed_at,
+         c.completed_at > now() - interval '20 minutes' as in_window,
+         c.pushed_at is null and c.active and c.read_at is null and c.actor_id <> c.member_id
+           and n.notify and n.completed_at is not null
+           and m.status = 'active' and a.status = 'active' and owner.status = 'active'
+           and (m.id = n.author_id or n.audience is null or m.id = any(n.audience)) as pending
+  from public.note_completions c
+  join public.family_notes n on n.id = c.note_id
+  join public.family_members m on m.id = c.member_id and m.family_id = n.family_id
+  join public.family_members a on a.id = c.actor_id and a.family_id = n.family_id
+  join public.family_members owner on owner.id = n.author_id and owner.family_id = n.family_id
+  where c.completed_at between now() - interval '24 hours' and now()
+)
+select count(*) as completions_24h,
+       count(*) filter (where pushed_at is not null) as processed_24h,
+       count(*) filter (where pending and in_window
+                         and (claimed_at is null or claimed_at < now() - interval '90 seconds')) as ready_to_claim,
+       count(*) filter (where pending and in_window and claimed_at is null) as never_claimed,
+       count(*) filter (where pending and in_window and claimed_at < now() - interval '90 seconds') as lease_expired,
+       count(*) filter (where pending and in_window and claimed_at >= now() - interval '90 seconds') as leased,
+       count(*) filter (where pending and not in_window) as expired_window
+from completions;
+
+-- 8. 可选，需 PostgreSQL 16+ 与 pg_net。只汇总近 30 分钟仍保留的 Edge flush 响应。
+-- 不包含网站即时发送。按领取次数累计，同一收件人重新领取可重复计数。
+-- samples 为 0 时各投递总数为空，旧函数、超时或缺失响应都无法证明没有发送。
+with flush as (
+  select case when pg_input_is_valid(content, 'jsonb') then content::jsonb -> 'notes' end as notes
+  from net._http_response
+  where created > now() - interval '30 minutes'
+    and headers ->> 'x-hometree-task' = 'message-push-flush'
+)
+select count(*) filter (where notes ? 'claimed') as samples,
+       count(*) filter (where notes ->> 'error' = 'note_delivery_unavailable') as claim_errors,
+       sum((notes ->> 'claimed')::int) filter (where notes ->> 'claimed' ~ '^[0-9]{1,3}$') as claimed,
+       sum((notes ->> 'sent')::int) filter (where notes ->> 'sent' ~ '^[0-9]{1,3}$') as accepted,
+       sum((notes ->> 'skipped')::int) filter (where notes ->> 'skipped' ~ '^[0-9]{1,3}$') as skipped,
+       sum((notes ->> 'retry')::int) filter (where notes ->> 'retry' ~ '^[0-9]{1,3}$') as retry
+from flush;

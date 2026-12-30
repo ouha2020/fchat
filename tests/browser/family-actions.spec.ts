@@ -290,7 +290,8 @@ test("invitation returns through members to the original entry and rejects ambig
     if (!fromProfile) await openMembersFromChat(page);
     await page.getByRole("link", { name: "邀请家人" }).click();
     await expect(page).toHaveURL(/\/me\?from=members.*#settings$/);
-    await expect(page.locator("#settings-heading")).toBeInViewport();
+    await expect(page.locator("#settings-heading")).toBeFocused();
+    await expect(page.locator("#settings > section").first()).toBeInViewport();
     await expect(page.getByRole("button", { name: "复制家庭代码" })).toBeInViewport();
     await page.getByRole("link", { name: "返回成员页" }).click();
     await page.locator("[data-page-back]").click();

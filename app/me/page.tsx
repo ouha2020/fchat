@@ -6,10 +6,7 @@ import PageHeader from "@/components/ui/PageHeader";
 import { pageOrigin } from "@/lib/pageOrigin";
 import ProfileSettings from "./ProfileSettings";
 
-import {
-  CheckCircleIcon,
-  TrashIcon,
-} from "@heroicons/react/24/outline";
+import { CameraIcon, TrashIcon } from "@heroicons/react/24/outline";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
@@ -276,6 +273,9 @@ function ProfilePage() {
   }
 
   const profile = member ?? { nickname: session.nickname, role: session.role, avatar_url: null };
+  const avatarAction = t(profile.avatar_url ? "meAvatarChange" : "meAvatarUpload");
+  const role = roleLabel(profile.role, t);
+  const showRole = profile.nickname.trim().toLocaleLowerCase() !== role.trim().toLocaleLowerCase();
 
   return (
     <div className="app-page">
@@ -285,49 +285,53 @@ function ProfilePage() {
         backHref={origin.source === "members" ? origin.href : "/chat"}
       />
 
-      <section className="mb-4 rounded-[22px] bg-brand-50 p-4 ring-1 ring-brand-100">
-        <div className="flex min-w-0 items-center gap-4">
-          <div className="shrink-0">
-            <button
-              type="button"
-              className="native-press flex w-20 flex-col items-center gap-1.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
-              disabled={avatarBusy || !member}
-              onClick={() => avatarInputRef.current?.click()}
-              aria-label={profile.avatar_url ? t("meAvatarChange") : t("meAvatarUpload")}
-              title={profile.avatar_url ? t("meAvatarChange") : t("meAvatarUpload")}
-            >
-              <MemberAvatarCircle
-                session={session}
-                avatarRef={profile.avatar_url}
-                name={profile.nickname}
-                className="h-16 w-16 rounded-full bg-white text-2xl font-bold text-brand-700 ring-1 ring-brand-200"
-              />
-              <span className="text-xs font-semibold leading-5 text-brand-700">
-                {profile.avatar_url ? t("meAvatarChange") : t("meAvatarUpload")}
-              </span>
-            </button>
-          </div>
+      <section aria-label={t("meIdentity")} className="rounded-[18px] bg-brand-50 p-4 ring-1 ring-brand-100">
+        <div className="flex min-w-0 items-center gap-3">
+          <button
+            type="button"
+            className="native-press relative shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"
+            disabled={avatarBusy || !member}
+            onClick={() => avatarInputRef.current?.click()}
+            aria-label={avatarAction}
+            title={avatarAction}
+          >
+            <MemberAvatarCircle
+              session={session}
+              avatarRef={profile.avatar_url}
+              name={profile.nickname}
+              ariaHidden
+              className="h-16 w-16 bg-white text-2xl font-bold text-brand-700 ring-1 ring-brand-100"
+            />
+            <span className="absolute bottom-0 right-0 grid h-6 w-6 place-items-center rounded-full bg-brand-700 text-white ring-2 ring-brand-50">
+              <CameraIcon className="h-4 w-4" aria-hidden="true" />
+            </span>
+          </button>
 
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-brand-800 [overflow-wrap:anywhere]">
-              <span className="sr-only">{t("meIdentity")} </span>
-              {session.family_name}
-            </p>
-            <h2 className="mt-1 break-words text-2xl font-bold leading-tight text-slate-950">
-              {profile.nickname}
-            </h2>
-            <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
-              {profile.nickname.trim().toLocaleLowerCase() !==
-              roleLabel(profile.role, t).trim().toLocaleLowerCase() ? (
-                <span className="tone-chip tone-chip-success">
-                  {roleLabel(profile.role, t)}
-                </span>
-              ) : null}
-              <span className="tone-chip tone-chip-muted">
+          <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <h2 className="min-w-0 text-xl font-bold leading-tight text-ink">{profile.nickname}</h2>
+              <span className="max-w-full rounded-full bg-white px-2 py-1 text-xs font-semibold text-brand-800">
                 {session.is_admin ? t("commonAdmin") : t("meMember")}
               </span>
             </div>
+            <p className="mt-1 text-sm leading-5 text-slate-600">
+              {session.family_name}
+              {showRole && <> · {role}</>}
+            </p>
           </div>
+
+          {profile.avatar_url && (
+            <button
+              type="button"
+              className="tool-icon-button !bg-transparent !text-rose-700 hover:!bg-rose-50"
+              disabled={avatarBusy}
+              aria-label={t("meAvatarRemove")}
+              title={t("meAvatarRemove")}
+              onClick={() => void handleRemoveAvatar()}
+            >
+              <TrashIcon className="h-5 w-5" aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         {avatarBusy && <p role="status" className="mt-2 text-sm text-brand-800">{t("meUploading")}</p>}
@@ -340,36 +344,10 @@ function ProfilePage() {
             void handleAvatarFile(event.target.files?.[0] ?? null);
           }}
         />
-
-        <div
-          className={profile.avatar_url ? "mt-3 grid grid-cols-1 gap-2" : "hidden"}
-        >
-          {profile.avatar_url ? (
-            <button
-              type="button"
-              className="btn-ghost min-w-0 gap-2 px-3 text-sm !text-rose-700 hover:!bg-rose-50"
-              disabled={avatarBusy}
-              onClick={() => {
-                void handleRemoveAvatar();
-              }}
-            >
-              <TrashIcon className="h-4 w-4" aria-hidden="true" />
-              {t("meAvatarRemove")}
-            </button>
-          ) : null}
-        </div>
-
-        <div className="mt-3 flex min-w-0 items-start gap-2 border-t border-brand-200 pt-2 text-xs leading-5 text-slate-600">
-          <CheckCircleIcon
-            className="mt-0.5 h-4 w-4 shrink-0 text-brand-700"
-            aria-hidden="true"
-          />
-          <p className="min-w-0 break-words">{t(session.is_admin ? "meIdentitySaved" : "settingsIdentityNote")}</p>
-        </div>
       </section>
 
       {loadError ? (
-        <div role="alert" className="section-card text-center">
+        <div role="alert" className="section-card mt-4 text-center">
           <p className="text-sm leading-6 text-slate-600">{loadError}</p>
           <button type="button" className="btn-secondary mt-3" onClick={() => {
             setLoadError(null);

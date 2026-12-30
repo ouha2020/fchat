@@ -6,14 +6,21 @@ async function openMembersFromChat(page: Page) {
   await page.getByRole("dialog").getByRole("link", { name: "家庭成员", exact: true }).click();
 }
 
-for (const [width, language, title] of [
-  [360, "ja", "マイページ"], [390, "zh", "个人页"], [430, "en", "My profile"],
+for (const [width, language, title, photo, admin] of [
+  [360, "ja", "マイページ", "写真を追加", "管理者"],
+  [390, "zh", "个人页", "上传头像", "管理员"],
+  [430, "en", "My profile", "Add photo", "Admin"],
 ] as const) {
   test("profile shows identity and settings without calendar summaries or shortcuts in " + language, async ({ page, app }) => {
     await page.setViewportSize({ width, height: 780 });
     await page.addInitScript(lang => localStorage.setItem("family-chat:language", lang), language);
     await page.goto("/me");
     await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
+    const identity = page.getByRole("region").filter({ has: page.getByRole("heading", { name: session.nickname, exact: true }) });
+    await expect(identity.getByRole("button", { name: photo, exact: true })).toBeEnabled();
+    await expect(identity.getByText(admin, { exact: true })).toBeVisible();
+    await expect(identity).toContainText(session.family_name);
+    await expect(identity).not.toContainText(/このブラウザ|身份保存在|saved in this browser/);
     await expect(page.locator("#settings-heading")).toBeVisible();
     await expect(page.locator('a[href^="/settings"], a[href="/me"]')).toHaveCount(0);
     await expect(page.locator("header a")).toHaveCount(1);
@@ -123,9 +130,15 @@ test("copy confirms only after a successful write and follows the selected langu
 test("non-admin does not get copy, unmask or remove actions", async ({ page, app }) => {
   app.activeSession = { ...session, is_admin: false };
   await page.goto("/settings");
-  await expect(page.getByText(/身份保存在此浏览器中/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /退出登录/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /复制|显示家庭代码/ })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "管理员操作" })).toHaveCount(0);
+  await expect(page.getByText(/身份保存在此浏览器中/)).toHaveCount(0);
+  await page.getByRole("button", { name: /退出登录/ }).click();
+  const confirmation = page.getByRole("dialog");
+  await expect(confirmation).toContainText("受保护的身份无法按昵称恢复");
+  await confirmation.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(confirmation).toHaveCount(0);
   expect(app.count("get_family_settings_for_member")).toBe(0);
   await page.goto("/members");
   await expect(page.getByRole("link", { name: /悄悄话/ })).toBeVisible();

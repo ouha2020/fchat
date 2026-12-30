@@ -29,7 +29,7 @@ test("opening the password dialog still requires an admin and a signed-in owner 
   await expect(page.getByRole("dialog")).toHaveCount(0);
   app.activeSession = { ...app.activeSession, is_admin: false };
   await page.goto("/me");
-  await expect(page.getByText(/身份保存在此浏览器中/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /退出登录/ })).toBeVisible();
   await expect(change).toHaveCount(0);
 });
 

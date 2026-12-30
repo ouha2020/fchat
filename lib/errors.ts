@@ -1,5 +1,5 @@
 import {
-  getStoredLanguage,
+  detectBrowserLanguage,
   translate,
   type Language,
   type TranslationKey,
@@ -159,7 +159,7 @@ export function isNetworkError(error: unknown): boolean {
 }
 
 export function humanizeError(message: unknown, language?: Language): string {
-  const lang = language ?? getStoredLanguage();
+  const lang = language ?? detectBrowserLanguage();
   if (!message) return translate(lang, "errorFallback");
   if (isNetworkError(message)) return NETWORK_ERROR_MESSAGES[lang];
   const raw = getErrorMessage(message);

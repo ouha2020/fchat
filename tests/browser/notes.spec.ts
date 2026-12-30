@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test, session, itemA, otherMemberId, itemB, testPng } from "./fixtures";
+import { expect, test, session, itemA, otherMemberId, itemB, testPng, simulateDeviceLanguage } from "./fixtures";
 import type { Note, NoteBoard } from "@/lib/notes/model";
 
 const sample = (): Note => ({
@@ -199,7 +199,7 @@ test("Xiaoya uses a private preview in chat, only saves on explicit confirmation
 
 for (const [language,width] of [["zh",360],["ja",390],["en",430]] as const) {
   test("board, editor and keyboard viewport at "+width,async({page})=>{
-    await page.addInitScript(lang=>localStorage.setItem("family-chat:language",lang),language);
+    await page.addInitScript(simulateDeviceLanguage, language);
     await page.setViewportSize({width,height:700});
     const n = sample();
     const other = {...n,id:itemB,title:"A".repeat(90),kind:"text" as const,body:"B".repeat(120),items:[],sticker:"cat" as const,color:1};

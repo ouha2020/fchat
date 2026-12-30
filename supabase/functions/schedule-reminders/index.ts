@@ -12,6 +12,7 @@ import {
 import {
   getWebPush,
   isGonePushError,
+  supportedPushURL,
   pushErrorStatus,
   toWebPushSubscription,
   truncateError,
@@ -364,7 +365,7 @@ async function fetchSubscriptions(
     .eq("enabled", true)
     .eq("messages_enabled", true);
   if (error) throw error;
-  return (data ?? []) as PushSubscriptionRow[];
+  return ((data ?? []) as PushSubscriptionRow[]).filter(sub => supportedPushURL(sub.endpoint));
 }
 
 async function recentPresence(

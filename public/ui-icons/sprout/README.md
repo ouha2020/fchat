@@ -20,12 +20,8 @@ Edit the provided HomeTree UI icon. Preserve exact silhouette, layout, transpare
 
 - home: coral pink roof, warm cream walls, pale lavender door, tiny leaf pale fresh green
 - calendar: buttery yellow top binding, dusty peach rings, warm cream body, lilac purple date marker
-- members: three figures in distinct pastel sky blue, peach pink, and lavender clothing; warm cream faces, soft cocoa brown hair; no green faces
-- profile: a soft periwinkle blue head and pale lavender shoulders, warm blush reflected highlights; no green
 
-个人图标另经内置 Imagegen 去除棋盘格背景，保留蓝紫主体，输出真实 RGBA；四张最终图均验证含透明 alpha。
-
-最初的四张透明 PNG 由内置 Imagegen 生成。当前 9 张图标统一导出为 160 × 160 透明 PNG，用 `node scripts/generate-family-icons.mjs` 导出按钮使用的 64 × 64 内嵌 WebP。需要重新导出时，可从 Git 提交 `87501f4` 取回 1254 × 1254 的原图。小尺寸操作图标继续使用 Heroicons。
+当前 7 张图标统一导出为 160 × 160 透明 PNG，用 `node scripts/generate-family-icons.mjs` 导出按钮使用的 64 × 64 内嵌 WebP。需要重新导出时，可从 Git 提交 `87501f4` 取回 1254 × 1254 的原图。小尺寸操作图标继续使用 Heroicons。
 
 ## 生成提示词
 
@@ -33,5 +29,3 @@ Use case: stylized-concept. Asset type: one production UI icon for HomeTree fami
 
 - home.png: a friendly small house with a sprout-green roof and cream body, deep olive doorway, one tiny sprout leaf on roof; family home assistant
 - calendar.png: a cream calendar with sprout-green top binding and two olive rings, a single large green circular date marker; no numbers
-- members.png: three simple rounded human bust silhouettes grouped closely, central pale green figure slightly larger, two cream figures behind, olive edge details; family members
-- profile.png: one simple rounded human head and shoulder bust in sprout green with subtle cream highlights; no face, no enclosing circle; personal profile

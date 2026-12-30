@@ -15,15 +15,6 @@ body {
   @apply bg-canvas text-ink antialiased;
 }
 
-.no-scrollbar {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-
 .native-scroll {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;
@@ -556,10 +547,6 @@ body {
 
 .tone-chip {
   @apply inline-flex min-h-6 max-w-full items-center rounded-full px-2.5 py-1 text-xs font-semibold ring-1;
-}
-
-.tone-chip-muted {
-  @apply bg-slate-100 text-slate-600 ring-slate-200;
 }
 
 .tone-chip-success {

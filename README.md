@@ -31,7 +31,8 @@
 2. 准备 Supabase
 
    - 在 [supabase.com](https://supabase.com) 新建一个项目
-   - 新数据库按 [`supabase/schema.sql`](./supabase/schema.sql) 初始化（包含表、RLS、RPC、Realtime 发布、Storage Bucket）
+   - 新数据库依据 [`supabase/schema.sql`](./supabase/schema.sql) 核对目标结构。该快照包含历史片段，初始化时须按依赖顺序应用。可参考[隔离演练](./tests/database/rehearsal/README.md)核对顺序，演练用的模拟平台和测试数据只用于本地。
+   - 新建和升级环境都应启用成员表行级安全，撤销客户端角色的直接表权限，通过授权接口访问成员资料。核对 [成员表权限迁移](./supabase/migrations/20261230_member_table_privileges.sql) 和 [监护与隐私迁移](./supabase/migrations/20261229_youth_safety.sql) 的生效状态。
    - 已有数据库按 `supabase/migrations/` 增量迁移，不用全文 schema 替代生产迁移
    - 从项目 API 设置获取 `URL` 与 publishable key（兼容 legacy anon key）
 

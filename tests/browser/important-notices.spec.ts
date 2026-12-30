@@ -1,4 +1,4 @@
-import { test, expect, openChatSearch, otherMemberId, type AppFixture } from "./fixtures";
+import { test, expect, openChatSearch, otherMemberId, type AppFixture, simulateDeviceLanguage } from "./fixtures";
 
 function mark(app: AppFixture, count: number) {
   app.notices = app.messages.slice(0, count).map((message, i) => ({
@@ -13,7 +13,7 @@ for (const [width, language] of [[360, "ja"], [390, "zh"], [430, "en"]] as const
     app.members[1].nickname = "家族Family".repeat(9);
     app.messages[1].content = "长文本Testing".repeat(20);
     mark(app, 14);
-    await page.addInitScript(lang => localStorage.setItem("family-chat:language", lang), language);
+    await page.addInitScript(simulateDeviceLanguage, language);
     await page.setViewportSize({ width, height: 820 });
     await page.goto("/chat");
     const bell = page.locator(".chat-notice-trigger");

@@ -11,6 +11,12 @@ begin
     or (select count(*) from messages)<>5 or (select count(*) from album_items)<>1
     or (select count(*) from family_notes)<>1 then raise exception 'incomplete isolated dataset';end if;
   select array_agg(id order by nickname) into ids from family_members;
+  if not (select relrowsecurity from pg_class where oid='public.family_members'::regclass)
+    or exists (select from pg_policies where schemaname='public' and tablename='family_members'
+               and policyname='members are readable by anon')
+    or has_table_privilege('anon','public.family_members','SELECT,INSERT,UPDATE,DELETE')
+    or has_table_privilege('authenticated','public.family_members','SELECT,INSERT,UPDATE,DELETE')
+    then raise exception 'member table must require authorized access'; end if;
   select id into strict photo from messages where image_url like '%/private.png';
   select id,schedule_item_id into strict activity,meeting from family_context_events where audio_url like '%/comment.webm';
   select id into strict note_id from family_notes;

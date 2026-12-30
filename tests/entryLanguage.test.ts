@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  detectBrowserLanguage, getLanguagePreference, getStoredLanguage, normalizeLanguage, saveLanguage,
-} from "@/lib/entryLanguage";
+import { detectBrowserLanguage, normalizeLanguage } from "@/lib/entryLanguage";
+import { humanizeError } from "@/lib/errors";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -25,26 +24,17 @@ describe("device language", () => {
     expect(detectBrowserLanguage()).toBe(expected);
   });
 
-  it("ignores invalid preferences and does not pin a detected locale", () => {
-    const store = new Map([["family-chat:language", "invalid"]]);
-    vi.stubGlobal("window", { localStorage: {
-      getItem: store.get.bind(store), setItem: store.set.bind(store), removeItem: store.delete.bind(store),
-    } });
+  it("ignores legacy language choices, including for error messages", () => {
+    const getItem = vi.fn(() => "zh");
+    vi.stubGlobal("window", { localStorage: { getItem } });
     vi.stubGlobal("navigator", { language: "ja-JP" });
-    expect(getLanguagePreference()).toBe("system");
-    expect(getStoredLanguage()).toBe("ja");
-    saveLanguage("en");
-    expect(getStoredLanguage()).toBe("en");
-    saveLanguage("system");
-    expect(getStoredLanguage()).toBe("ja");
-    expect(store.size).toBe(0);
+    expect(detectBrowserLanguage()).toBe("ja");
+    expect(humanizeError("upload_failed")).toBe(humanizeError("upload_failed", "ja"));
+    expect(getItem).not.toHaveBeenCalled();
   });
 
-  it("can still detect a language without access to storage", () => {
-    vi.stubGlobal("window", { get localStorage() { throw new Error("blocked"); } });
-    vi.stubGlobal("navigator", { language: "en-US" });
-    expect(getStoredLanguage()).toBe("en");
-    expect(() => saveLanguage("system")).not.toThrow();
-    expect(() => saveLanguage("zh")).not.toThrow();
+  it("falls back to English without a browser language", () => {
+    vi.stubGlobal("navigator", undefined);
+    expect(detectBrowserLanguage()).toBe("en");
   });
 });

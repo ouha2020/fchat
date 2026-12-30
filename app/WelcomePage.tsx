@@ -2,7 +2,7 @@
 
 import {
   CalendarDaysIcon, ChatBubbleLeftRightIcon, ChevronDownIcon, ChevronRightIcon,
-  GlobeAltIcon, ShieldCheckIcon, UserIcon, UsersIcon,
+  ShieldCheckIcon, UserIcon, UsersIcon,
 } from "@heroicons/react/24/outline";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -15,7 +15,6 @@ import EnvWarning from "@/components/EnvWarning";
 import { useToast } from "@/components/Toast";
 import FamilyChatMark from "@/components/ui/FamilyChatMark";
 import { clearSession, loadSession, saveSession } from "@/lib/authLocal";
-import { LANGUAGE_OPTIONS } from "@/lib/entryLanguage";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
 import { isSupabaseConfigured } from "@/lib/supabaseConfig";
 import type { JoinDraft } from "./join/JoinForm";
@@ -52,8 +51,7 @@ export default function WelcomePage({ artwork, initialPanel }: {
   artwork: ReactNode;
   initialPanel?: EntryPanel;
 }) {
-  const { t, language, languageReady, preference, setLanguage } = useEntryLanguage();
-  const languageLabel = LANGUAGE_OPTIONS.find(option => option.value === language)?.label;
+  const { t, languageReady } = useEntryLanguage();
   const router = useRouter();
   const toast = useToast();
   const dialog = useDialog();
@@ -169,22 +167,6 @@ export default function WelcomePage({ artwork, initialPanel }: {
           <FamilyChatMark width={34} height={36} />
           Family Chat
         </Link>
-        <label className={styles.language}>
-          <GlobeAltIcon aria-hidden="true" />
-          <span aria-hidden="true">{languageLabel}</span>
-          <ChevronDownIcon aria-hidden="true" />
-          <select aria-label={t("settingsLanguage")} value={preference} disabled={!ready || !languageReady}
-            onChange={event => {
-              if (event.target.value === "system") return setLanguage("system");
-              const option = LANGUAGE_OPTIONS.find(item => item.value === event.target.value);
-              if (option) setLanguage(option.value);
-            }}>
-            <option value="system">{t("languageSystem")}{preference === "system" ? ` · ${languageLabel}` : ""}</option>
-            {LANGUAGE_OPTIONS.map(({ value, label }) => (
-              <option key={value} value={value} lang={value}>{label}</option>
-            ))}
-          </select>
-        </label>
       </header>
 
       <div className={styles.body}>

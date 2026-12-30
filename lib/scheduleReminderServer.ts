@@ -5,6 +5,7 @@ import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import {
   getWebPush,
   isGonePushError,
+  supportedPushURL,
   pushErrorStatus,
   toWebPushSubscription,
   WEB_PUSH_DELIVERY_OPTIONS,
@@ -302,7 +303,7 @@ async function fetchSubscriptions(
     .eq("enabled", true)
     .eq("messages_enabled", true);
   if (error) throw error;
-  return (data ?? []) as PushSubscriptionRow[];
+  return ((data ?? []) as PushSubscriptionRow[]).filter(sub => supportedPushURL(sub.endpoint));
 }
 
 async function recentPresence(

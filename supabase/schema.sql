@@ -4299,11 +4299,10 @@ create policy "messages require RPC"
   to anon, authenticated
   using (false);
 
-drop policy if exists "members are readable by anon" on family_members;
-create policy "members are readable by anon"
-  on family_members for select
-  to anon, authenticated
-  using (true);
+-- 20261230_member_table_privileges
+-- Member data is exposed only through authorized RPCs and server routes.
+drop policy if exists "members are readable by anon" on public.family_members;
+revoke all on table public.family_members from public, anon, authenticated;
 
 drop policy if exists "important notifications are readable by anon" on important_notifications;
 drop policy if exists "important notifications require RPC" on important_notifications;

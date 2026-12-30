@@ -1,13 +1,5 @@
-export type Language = "zh" | "ja" | "en";
-export type LanguagePreference = Language | "system";
-
-export const LANGUAGE_OPTIONS: { value: Language; label: string }[] = [
-  { value: "zh", label: "中文" },
-  { value: "ja", label: "日本語" },
-  { value: "en", label: "English" },
-];
-
-export const LANGUAGE_STORAGE_KEY = "family-chat:language";
+export const SUPPORTED_LANGUAGES = ["zh", "ja", "en"] as const;
+export type Language = typeof SUPPORTED_LANGUAGES[number];
 
 export const ENTRY_ZH = {
   envTitle: "尚未配置 Supabase",
@@ -41,8 +33,6 @@ export const ENTRY_ZH = {
   joinTitle: "加入家庭",
   authLoginButton: "登录",
   authForgotLink: "忘记密码",
-  settingsLanguage: "语言",
-  languageSystem: "跟随系统",
   toastDismiss: "关闭提示 {message}",
   scheduleReminderForegroundToast: "日程时间到了，请查看家庭日程。",
   dialogChangeAdmin: "修改管理密码",
@@ -88,7 +78,7 @@ export function loadEntryLanguage(language: Language): Promise<Record<string, st
 
 export function normalizeLanguage(value: string | null | undefined): Language | null {
   const base = value?.trim().toLowerCase().split(/[-_]/, 1)[0];
-  return base === "zh" || base === "ja" || base === "en" ? base : null;
+  return SUPPORTED_LANGUAGES.find(language => language === base) ?? null;
 }
 
 export function detectBrowserLanguage(): Language {
@@ -96,32 +86,6 @@ export function detectBrowserLanguage(): Language {
   // A secondary locale must not override an unsupported current language.
   const current = navigator.language?.trim() || navigator.languages?.[0];
   return normalizeLanguage(current) ?? "en";
-}
-
-export function getLanguagePreference(): LanguagePreference {
-  if (typeof window === "undefined") return "system";
-  try {
-    return normalizeLanguage(window.localStorage.getItem(LANGUAGE_STORAGE_KEY)) ?? "system";
-  } catch {
-    return "system";
-  }
-}
-
-export function getStoredLanguage(): Language {
-  if (typeof window === "undefined") return "en";
-  const preference = getLanguagePreference();
-  return preference === "system" ? detectBrowserLanguage() : preference;
-}
-
-export function saveLanguage(preference: LanguagePreference): void {
-  if (typeof window === "undefined") return;
-  try {
-    // Only explicit choices persist. A detected locale must not pin the device.
-    if (preference === "system") window.localStorage.removeItem(LANGUAGE_STORAGE_KEY);
-    else window.localStorage.setItem(LANGUAGE_STORAGE_KEY, preference);
-  } catch {
-    // Storage may be blocked. The provider still holds this tab's choice.
-  }
 }
 
 export function translateWithFallback(

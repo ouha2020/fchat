@@ -146,7 +146,7 @@
 - `warning-note`：需要注意的恢复、兼容、环境或风险提示，使用 `amber`。
 - `success-note`：成功完成、已发送、已保存等结果，使用 `brand-50` 浅底配 `brand-700` 深字。
 - `error-note`：错误、失败、危险或权限拒绝，使用 `rose`，必要时配合 `role="alert"`。
-- `tone-chip` 可搭配 `tone-chip-muted`、`tone-chip-success`、`tone-chip-warning` 或 `tone-chip-private` 展示类型、隐私和提醒属性。角色标签沿用 `RoleBadge` 的角色配色。
+- `tone-chip` 可搭配 `tone-chip-success`、`tone-chip-warning` 或 `tone-chip-private` 展示类型、隐私和提醒属性。角色标签沿用 `RoleBadge` 的角色配色。
 - `status-badge` 搭配 `status-badge-success` 或 `status-badge-muted` 展示已确认的成员状态。状态必须有可读文字。
 - note 文案可以换行；chip/badge 文案必须短，长成员名、长错误、长设备指纹应使用 note 或行内文本，不塞进 pill。
 
@@ -174,8 +174,8 @@
 
 ### 当前资产范围
 
-- `public/ui-icons/sprout/` 下的 9 个透明 PNG 为设计源图。替换后运行 `node scripts/generate-family-icons.mjs`，将产物 `components/ui/familyIconSources.ts` 与源图同步更新。仅包含公开图标。
-- `FamilyIcons` 统一使用 64 × 64 内嵌 WebP，通常显示为 32px。成员页随组件加载。访客入口使用 Heroicons 的单人、多人和展开箭头，欢迎页页头使用内联的 `FamilyChatMark`。无需在各页配置图标预加载、等待网络缩图或延迟显示按钮文字。
+- `public/ui-icons/sprout/` 下的 7 个透明 PNG 为设计源图。替换后运行 `node scripts/generate-family-icons.mjs`，将产物 `components/ui/familyIconSources.ts` 与源图同步更新。仅包含公开图标。
+- `FamilyIcons` 统一使用 64 × 64 内嵌 WebP，通常显示为 32px。成员图标和个人图标使用 Heroicons。访客入口使用 Heroicons 的单人、多人和展开箭头，欢迎页页头使用内联的 `FamilyChatMark`。无需在各页配置图标预加载、等待网络缩图或延迟显示按钮文字。
 - 重要通知的 `location.png` 和 `voice.png` 位于 `public/ui-icons/`，原图为 96 × 96，显示为 24px。组件直接请求预缓存的 URL。替换图片时同步更新 `public/sw.js` 的缓存版本，改名时也要更新预缓存清单。
 - 系统通知的 `badge` 使用 `public/ui-icons/notification-badge.png`，96 × 96 透明底白色气泡，双人轮廓镂空。Android 按透明度着色，须在 16px 和 24px 下检查轮廓。彩色大图标 `icon` 沿用 `/icon.png`，通知标题和安全摘要独立可读。
 - 加入家庭和创建家庭都通过 `RoleSelect` 使用 `FamilyPortrait`，从首页原图 `public/welcome-home-main.webp` 取爸爸、妈妈和孩子三个头像。取景和遮罩使用原图 853 × 1844 坐标，换图后需复核三个头像的面部和相邻人物边缘。两页都支持点击头像和名称，并保留原生单选与键盘焦点。
@@ -215,7 +215,7 @@
 - `app-page`、`app-page-narrow`、`app-header`、`app-header-stack`、`back-link`、`page-title`、`page-subtitle`：继续作为页面壳、页面头部和标题语义。
 - `section-card`、`empty-state` 用于内容分区和空状态，避免整页堆叠卡片。
 - `status-note`、`error-note`、`success-note`：继续作为中性、错误、成功提示；长文本必须可换行。
-- `no-scrollbar`、`native-scroll`：继续作为低层滚动辅助类，不能承载业务状态含义。
+- `native-scroll` 用于滚动容器，不承载业务状态含义。
 
 ### narrow scope
 
@@ -330,9 +330,9 @@
 ## 页面基线
 
 - Family Chat 品牌标识使用绿色对话气泡与暖黄色孩子图案。欢迎页页头使用 `FamilyChatMark`，旁边的品牌文字保留为可读文本。欢迎插画沿用原人物和头像裁切区域。等待页复用小芽挥手姿势和本地化提示，图片不可用时保留品牌文字和进度点。
-- `/`、`/login` 和 `/join` 共用 Family Chat 入口。品牌标识可返回首页，右上角切换语言。首页展示原版家庭插画，登录和家庭代码入口整行可点。展开其一时收起另一个，插画换为小芽，表单就地显示。两条直达链接默认展开对应表单。日文登录标题使用「ログイン」。
-- 入口右上角显示实际使用的语言。手动选择中文、日语或英语后，当前设备使用该选择。「跟随系统」为默认选项，选回后清除固定偏好。按浏览器当前语言识别中、日、英及对应地区变体，其他语言显示英语，忽略次选语言。系统语言改变或应用回到前台时重新匹配。
-- `/privacy`、`/terms`、`/support` 是免登录的三语公开说明。沿用 `app-page`、分节标题、联系卡和语言选择器。表单里的说明链接另开窗口，保留原草稿，不携带参数和来源。客服邮箱未配置时只显示说明。
+- `/`、`/login` 和 `/join` 共用 Family Chat 入口。品牌标识可返回首页。首页展示原版家庭插画，登录和家庭代码入口整行可点。展开其一时收起另一个，插画换为小芽，表单就地显示。两条直达链接默认展开对应表单。日文登录标题使用「ログイン」。
+- 所有页面跟随浏览器报告的当前设备语言，识别中文、日语、英语及其地区变体。其他语言直接显示英语。忽略次选语言和旧版手动选择，不提供语言切换按钮。设备语言改变或应用回到前台时重新匹配，保留正在填写的内容。
+- `/privacy`、`/terms`、`/support` 是免登录的三语公开说明。沿用 `app-page`、分节标题和联系卡，页尾保留其他说明的链接。表单里的说明链接另开窗口，保留原草稿，不携带参数和来源。客服邮箱未配置时只显示说明。
 - 登录使用邮箱和密码，忘记密码入口紧邻密码标签。关闭面板清除密码。受邀邮箱创建家庭入口独立放在两张卡片下方。页底三个按钮显示功能和隐私说明，隐私弹窗可继续阅读完整文档。访客看不到成员数据。
 - 加入家庭先输入 6–12 位字母数字代码，支持粘贴和创建者找回。继续时只检查格式，第二步显示输入的代码、修改入口、昵称和角色，最终提交才核验家庭。切换面板或修改代码保留本次昵称和角色。角色使用原生单选、勾选和焦点提示，空间不足时改为单列。
 - 登录、加入和注册复用 `entry-form`、`EntrySubmit` 与账号输入控件，输入与主按钮至少 52px 高。注册页保留 `EntryHeader`、步骤提示和密码要求。邀请注册、验证码验证、创建家庭、找回和重设密码沿用独立页面。

@@ -216,7 +216,7 @@ async function visibleMessageRefs(familyId: string, memberId: string, ids: strin
     sb.from("message_recipients").select("message_id")
       .eq("family_id", familyId).eq("member_id", memberId).in("message_id", ids),
     sb.from("messages").select("id,image_url,audio_url")
-      .eq("family_id", familyId).in("id", ids),
+      .eq("family_id", familyId).is("deleted_at", null).in("id", ids),
   ]);
   if (recipients.error || messages.error) throw new ApiRequestError("media_sign_failed", 500);
   const received = new Set((recipients.data ?? []).map(row => row.message_id));

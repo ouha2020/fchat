@@ -25,15 +25,7 @@ export function getWebPush() {
   return webPush;
 }
 
-export function toWebPushSubscription(sub: StoredPushSubscription) {
-  return {
-    endpoint: sub.endpoint,
-    keys: {
-      p256dh: sub.p256dh,
-      auth: sub.auth,
-    },
-  };
-}
+export { supportedPushURL, toWebPushSubscription } from "./push-endpoint.js";
 
 export function pushErrorStatus(error: unknown): number | string {
   const statusCode = (error as { statusCode?: number } | null)?.statusCode;

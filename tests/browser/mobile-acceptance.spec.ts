@@ -1,4 +1,4 @@
-import { test, expect, itemA, openChatSearch, otherMemberId, session } from "./fixtures";
+import { test, expect, itemA, openChatSearch, otherMemberId, session, simulateDeviceLanguage } from "./fixtures";
 
 test("destructive actions identify the operation, meet AA and keep cancel safe", async ({ page, app }) => {
   for (const [route, action] of [
@@ -52,36 +52,39 @@ test("bottom portrait opens one profile and legacy settings links focus its sett
   await expect(page).toHaveURL(/\/chat$/);
 });
 
-test("language selection persists through settings, members and guest entry", async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 844 });
-  for (const [preference, lang, title, admin, members, join] of [
-    ["ja", "ja", "家族設定", "管理者操作", "家族メンバー", "家族コードで参加"],
-    ["en", "en", "Family settings", "Admin actions", "Family members", "Join with a code"],
-    ["zh", "zh-CN", "家庭设置", "管理员操作", "家庭成员", "用家庭代码加入"],
-  ]) {
-    await page.goto("/login");
-    await page.getByRole("combobox").selectOption(preference);
-    await expect(page.locator("html")).toHaveAttribute("lang", lang);
-    await page.goto("/settings?from=me");
-    await expect(page.locator("html")).toHaveAttribute("lang", lang);
-    await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
-    const actions = page.getByRole("region", { name: admin, exact: true });
-    await expect(actions.getByRole("heading", { name: admin, exact: true, level: 3 })).toBeVisible();
-    await expect(page.locator("#settings > #admin-actions + #privacy-and-safety")).toBeVisible();
-    await expect(page.getByRole("heading", { name: admin, exact: true })).toHaveCount(1);
-    await expect(page.locator("#settings")).not.toContainText(/通知の配信状況|通知診断|メッセージと予定の通知/);
-    await page.goto("/chat");
-    await page.locator(".chat-family-trigger").click();
-    await page.getByRole("dialog").getByRole("link", { name: members, exact: true }).click();
-    await expect(page.getByRole("heading", { name: members, exact: true })).toBeVisible();
-    await expect(page.locator("html")).toHaveAttribute("lang", lang);
-    await page.evaluate(() => localStorage.removeItem("family-chat:session"));
-    await page.goto("/join");
-    await expect(page.getByRole("button", { name: join, exact: true })).toHaveAttribute("aria-expanded", "true");
-    await page.evaluate((local) => localStorage.setItem("family-chat:session", JSON.stringify(local)), session);
-    await expect(page.locator("html")).toHaveAttribute("lang", lang);
-  }
-});
+for (const [locale, lang, title, admin, members, join] of [
+  ["ja-JP", "ja", "家族設定", "管理者操作", "家族メンバー", "家族コードで参加"],
+  ["en-GB", "en", "Family settings", "Admin actions", "Family members", "Join with a code"],
+  ["zh-HK", "zh-CN", "家庭设置", "管理员操作", "家庭成员", "用家庭代码加入"],
+]) {
+  test.describe("device language " + locale, () => {
+    test.use({ locale });
+    test("follows the device through settings, members and guest entry", async ({ page }) => {
+      await page.setViewportSize({ width: 360, height: 844 });
+      await page.goto("/login");
+      await expect(page.getByRole("combobox")).toHaveCount(0);
+      await expect(page.locator("html")).toHaveAttribute("lang", lang);
+      await page.goto("/settings?from=me");
+      await expect(page.locator("html")).toHaveAttribute("lang", lang);
+      await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+      const actions = page.getByRole("region", { name: admin, exact: true });
+      await expect(actions.getByRole("heading", { name: admin, exact: true, level: 3 })).toBeVisible();
+      await expect(page.locator("#settings > #admin-actions + #privacy-and-safety")).toBeVisible();
+      await expect(page.getByRole("heading", { name: admin, exact: true })).toHaveCount(1);
+      await expect(page.locator("#privacy-and-safety")).not.toContainText(/跟随系统|端末に合わせる|Device language|日本語|中文|English/);
+      await expect(page.locator("#settings")).not.toContainText(/通知の配信状況|通知診断|メッセージと予定の通知/);
+      await page.goto("/chat");
+      await page.locator(".chat-family-trigger").click();
+      await page.getByRole("dialog").getByRole("link", { name: members, exact: true }).click();
+      await expect(page.getByRole("heading", { name: members, exact: true })).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("lang", lang);
+      await page.evaluate(() => localStorage.removeItem("family-chat:session"));
+      await page.goto("/join");
+      await expect(page.getByRole("button", { name: join, exact: true })).toHaveAttribute("aria-expanded", "true");
+      await expect(page.locator("html")).toHaveAttribute("lang", lang);
+    });
+  });
+}
 
 test("assistant cancellation never creates a schedule and a whisper stays ordinary text", async ({ page, app }) => {
   app.makeMessages(1);
@@ -149,7 +152,7 @@ for (const [width, language] of [[360, "ja"], [390, "en"], [430, "zh"]] as const
     app.members[1].nickname = "家族の長い名前Family".repeat(4);
     app.makeMessages(8);
     app.messages[7].content = "あLongText".repeat(120);
-    await page.addInitScript(lang => localStorage.setItem("family-chat:language", lang), language);
+    await page.addInitScript(simulateDeviceLanguage, language);
     await page.setViewportSize({ width, height: 780 });
     await page.goto("/chat?whisper=" + otherMemberId);
     const composer = page.locator(".native-input-bar");

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test, session } from "./fixtures";
+import { expect, test, session, simulateDeviceLanguage } from "./fixtures";
 
 // Compile the destination outside the guest browser. On first compilation
 // webpack Fast Refresh can otherwise reload a pending sign-in instead of navigating.
@@ -27,16 +27,15 @@ async function expectFamilyPortraits(page: Page) {
 }
 
 test.describe("device language", () => {
-  test.use({ seedLanguage: false, locale: "ja-JP" });
+  test.use({ locale: "ja-JP" });
 
   test("first visit follows the device and changing language keeps the active join form", async ({ page }) => {
     await startAsGuest(page);
     await page.goto("/");
-    const picker = page.getByRole("combobox");
-    await expect(picker).toHaveValue("system");
+    await expect(page.getByRole("combobox")).toHaveCount(0);
     await expect(page.locator("html")).toHaveAttribute("lang", "ja");
     await expect(page.locator("h1")).toHaveText("家族と、つながろう。");
-    await expect(page.locator("header label span")).toHaveText("日本語");
+    await expect(page.locator("header :is(button,select)")).toHaveCount(0);
     await page.getByRole("button", { name: "家族コードで参加", exact: true }).click();
     await page.getByRole("button", { name: /^18/ }).click();
     await page.locator("#code").fill("TESTONLY");
@@ -47,7 +46,7 @@ test.describe("device language", () => {
     });
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect(page.getByRole("button", { name: "Join with a code" })).toHaveAttribute("aria-expanded", "true");
-    await expect(page.locator("header label span")).toHaveText("English");
+    await expect(page.locator("h1")).toHaveText("Closer to family");
     await page.evaluate(() => {
       Object.defineProperty(navigator, "language", { configurable: true, value: "zh-Hant-TW" });
       Object.defineProperty(navigator, "languages", { configurable: true, value: ["zh-Hant-TW"] });
@@ -59,23 +58,24 @@ test.describe("device language", () => {
     expect(await page.evaluate(() => localStorage.getItem("family-chat:language"))).toBeNull();
   });
 
-  test("manual choice survives reload until device language is restored", async ({ page }) => {
+  test("old choices cannot override the device on sign-in, reload, joining or public pages", async ({ page }) => {
     await startAsGuest(page);
+    await page.addInitScript(() => localStorage.setItem("family-chat:language", "zh"));
     await page.goto("/login");
-    const picker = page.getByRole("combobox");
-    await expect(picker).toHaveAccessibleName("言語");
-    await picker.selectOption("zh");
-    await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+    await expect(page.getByRole("combobox")).toHaveCount(0);
     await page.reload();
-    await expect(picker).toHaveValue("zh");
-    await page.evaluate(() => window.dispatchEvent(new Event("languagechange")));
-    await expect(page.locator("h1")).toHaveText("让家人更近一点");
-    await picker.selectOption({ label: "跟随系统" });
     await expect(page.getByRole("button", { name: "ログイン", exact: true }).first()).toBeVisible();
-    expect(await page.evaluate(() => localStorage.getItem("family-chat:language"))).toBeNull();
     await page.goto("/join");
     await expect(page.locator("html")).toHaveAttribute("lang", "ja");
-    await expect(picker).toHaveValue("system");
+    await expect(page.locator("header select")).toHaveCount(0);
+    await page.goto("/privacy");
+    await expect(page.locator("h1")).toHaveText("プライバシーポリシー");
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "language", { configurable: true, value: "en-GB" });
+      window.dispatchEvent(new Event("pageshow"));
+    });
+    await expect(page.locator("h1")).toHaveText("Privacy policy");
   });
 
   test("settings follows the device language without another picker or member validation", async ({ page, app }) => {
@@ -96,7 +96,7 @@ test.describe("device language", () => {
 });
 
 test.describe("unsupported device language", () => {
-  test.use({ seedLanguage: false, locale: "ko-KR" });
+  test.use({ locale: "ko-KR" });
 
   for (const [path, title] of [["/settings", "My profile"], ["/me", "My profile"]]) {
     test("uses English from the first loading message on " + path, async ({ page, app }) => {
@@ -125,19 +125,16 @@ test.describe("unsupported device language", () => {
     });
   }
 
-  test("opens in English, honors a manual choice and restores English in device mode", async ({ page }) => {
+  test("unsupported languages always open in English, including after a reload", async ({ page }) => {
     await startAsGuest(page);
     await page.goto("/login");
-    const picker = page.getByRole("combobox");
-    await expect(picker).toHaveAccessibleName("Language");
-    await expect(picker).toHaveValue("system");
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
-    await picker.selectOption("ja");
+    await expect(page.locator("h1")).toHaveText("Closer to family");
+    await page.evaluate(() => localStorage.setItem("family-chat:language", "ja"));
     await page.reload();
-    await expect(page.locator("html")).toHaveAttribute("lang", "ja");
-    await picker.selectOption("system");
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
-    expect(await page.evaluate(() => localStorage.getItem("family-chat:language"))).toBeNull();
+    await expect(page.locator("header select")).toHaveCount(0);
+    await expect(page.locator('[aria-controls="entry-login"]')).toHaveAccessibleName("Sign in with email");
   });
 });
 
@@ -220,15 +217,14 @@ test.describe("guest entry", () => {
   test("welcome copy follows language and all entry controls fit on mobile", async ({ page }) => {
     await page.goto("/");
     const controls = page.locator("main :is(a,button,select)");
-    await expect(controls).toHaveCount(8);
+    await expect(controls).toHaveCount(7);
     for (const [language, tagline, title] of [
       ["ja", "家族と、つながろう。", "ログイン"],
       ["en", "Closer to family", "Sign in with email"],
       ["zh", "让家人更近一点", "邮箱登录"],
     ]) {
-      const picker = page.getByRole("combobox");
-      await picker.selectOption(language);
-      await expect(picker).toHaveValue(language);
+      await page.evaluate(simulateDeviceLanguage, language);
+      await expect(page.locator("header select")).toHaveCount(0);
       await expect(page.locator('[aria-controls="entry-login"]')).toHaveAccessibleName(title);
       await expect(page.getByText(tagline, { exact: true })).toBeVisible();
       await expect(page.locator("header a")).toHaveText("Family Chat");
@@ -302,7 +298,7 @@ test.describe("guest entry", () => {
 
   for (const language of ["ja", "en", "zh"]) {
     test(`registration, join and login reflow with larger text in ${language}`, async ({ page }) => {
-      await page.addInitScript((lang) => localStorage.setItem("family-chat:language", lang), language);
+      await page.addInitScript(simulateDeviceLanguage, language);
       await page.goto("/register");
       await expect(page.locator("html")).toHaveAttribute("lang", language === "zh" ? "zh-CN" : language);
       const progress = page.getByRole("progressbar");
@@ -346,7 +342,7 @@ test.describe("guest entry", () => {
 
   test("role portraits fit a narrow phone and stack at double text size", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });
-    await page.addInitScript(() => localStorage.setItem("family-chat:language", "ja"));
+    await page.addInitScript(simulateDeviceLanguage, "ja-JP");
     await page.goto("/join");
     await page.getByRole("button", { name: /^18/ }).click();
     await page.locator("#code").fill("TESTONLY");

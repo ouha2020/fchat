@@ -62,10 +62,6 @@ export function getJapanHoliday(date: Date): JapanHoliday | null {
   return JAPAN_HOLIDAYS[toLocalDateKey(date)] ?? null;
 }
 
-export function isJapanHoliday(date: Date): boolean {
-  return Boolean(getJapanHoliday(date));
-}
-
 export function toLocalDateKey(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");

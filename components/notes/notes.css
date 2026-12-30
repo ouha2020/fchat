@@ -145,7 +145,6 @@
 .nt-summary small, .nt-summary strong { display: block; }
 .nt-summary small, .nt-hint { color: #596555; font-size: .875rem; margin-top: .25rem; }
 .nt-summary .nt-art { width: 48px; height: 48px; }
-.nt-event[data-unread=true] { background: #eff6e6; border-radius: 16px; }
 .nt-footer {
   padding-block: .75rem max(.75rem, env(safe-area-inset-bottom));
 }

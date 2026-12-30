@@ -79,6 +79,18 @@ describe("media signing server authorization", () => {
     expect(mocks.sign).toHaveBeenCalledOnce();
   });
 
+  it("accepts only image-bucket avatars, including in mixed batches", async () => {
+    const photo = `storage://chat-images/avatars/${family}/${a}/photo.png`;
+    const other = photo.replace("chat-images", "chat-audios");
+    expect((await request(b, { ref: photo })).status).toBe(200);
+    mocks.sign.mockClear();
+    expect((await request(b, { ref: other })).status).toBe(400);
+    expect(mocks.sign).not.toHaveBeenCalled();
+    const response = await request(b, { items: [{ ref: photo }, { ref: other }] });
+    expect((await response.json()).results).toEqual([{ url: "https://media.test/fixture" }, { url: null }]);
+    expect(mocks.sign).toHaveBeenCalledOnce();
+  });
+
   it("denies an ordinary family member absent from the recipient list", async () => {
     rows.message_recipients = [];
     expect((await request(b)).status).toBe(403);

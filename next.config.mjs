@@ -14,6 +14,23 @@ const nextConfig = {
         headers: [
           { key: "Referrer-Policy", value: "no-referrer" },
           { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "DENY" },
+          {
+            key: "Content-Security-Policy",
+            // Static App Router pages use inline hydration scripts.
+            value: [
+              "frame-ancestors 'none'",
+              "object-src 'none'",
+              "base-uri 'none'",
+              "form-action 'self'",
+              "script-src-attr 'none'",
+              "worker-src 'self' blob:",
+            ].join("; "),
+          },
+          {
+            key: "Permissions-Policy",
+            value: "microphone=(self), geolocation=(self), camera=(self), payment=(), usb=()",
+          },
         ],
       },
       {

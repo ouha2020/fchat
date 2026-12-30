@@ -40,6 +40,12 @@ const signMediaSchema = z.object({
   message: "invalid_media_ref",
 });
 
+function resolveSigningRef(ref: string) {
+  const media = resolveStorageMediaRef(ref);
+  if (media?.path.startsWith("avatars/") && media.bucket !== "chat-images") return null;
+  return media;
+}
+
 export async function POST(request: Request) {
   const originError = rejectMismatchedOrigin(request);
   if (originError) return originError;
@@ -51,7 +57,7 @@ export async function POST(request: Request) {
     }
 
     const ref = input.ref!;
-    const media = resolveStorageMediaRef(ref);
+    const media = resolveSigningRef(ref);
     if (!media) throw new ApiRequestError("invalid_media_ref", 400);
     const storageRef = createStorageMediaRef(media.bucket, media.path);
     const acceptedRefs = Array.from(new Set([ref, storageRef]));
@@ -112,7 +118,7 @@ async function handleBatchSign(
   if (!member) throw new ApiRequestError("unauthorized", 401);
 
   const parsed = items.map((item) => {
-    const media = resolveStorageMediaRef(item.ref);
+    const media = resolveSigningRef(item.ref);
     if (!media) return { item, media: null, acceptedRefs: [] as string[] };
     const storageRef = createStorageMediaRef(media.bucket, media.path);
     return { item, media, acceptedRefs: Array.from(new Set([item.ref, storageRef])) };

@@ -2,23 +2,22 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { advanceEntryField, PasswordField, useEntryForm } from "@/components/ui/AccountFields";
 import EnvWarning from "@/components/EnvWarning";
 import { useLanguage } from "@/components/LanguageProvider";
-import { updateAccountPassword } from "@/lib/accountClient";
+import { updatePasswordWithAuth } from "@/lib/accountClient";
 import { humanizeError } from "@/lib/errors";
-import { getSupabaseAuth } from "@/lib/supabaseAuthClient";
+import { createRecoveryAuth } from "@/lib/supabaseAuthClient";
 
-// The recovery link lands here with the token in the URL hash; creating the
-// auth client parses it (detectSessionInUrl) and getSession waits for that.
 type LinkState = "checking" | "ready" | "invalid";
 
 export default function ResetPasswordPage() {
   const router = useRouter();
   const { language, t } = useLanguage();
   const [linkState, setLinkState] = useState<LinkState>("checking");
+  const recovery = useRef<ReturnType<typeof createRecoveryAuth> | null>(null);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const { pending, reject, fieldError, clearIssue } = useEntryForm();
@@ -26,27 +25,25 @@ export default function ResetPasswordPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
     try {
-      getSupabaseAuth()
-        .auth.getSession()
-        .then(({ data }) => {
-          if (!cancelled) setLinkState(data.session ? "ready" : "invalid");
-        })
-        .catch(() => {
-          if (!cancelled) setLinkState("invalid");
-        });
+      const auth = recovery.current ??= createRecoveryAuth();
+      const { data: { subscription } } = auth.onAuthStateChange((event, session) => {
+        // INITIAL_SESSION can arrive just before PASSWORD_RECOVERY.
+        if (event === "PASSWORD_RECOVERY" && session) {
+          setLinkState("ready");
+        } else if (event === "INITIAL_SESSION" && !session) {
+          setLinkState("invalid");
+        }
+      });
+      return () => subscription.unsubscribe();
     } catch {
       setLinkState("invalid");
     }
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (pending.current || linkState !== "ready") return;
+    if (pending.current || linkState !== "ready" || !recovery.current) return;
     clearIssue();
     setError(null);
     if (password.length < 8) return reject("password", t("error_password_too_short"));
@@ -54,7 +51,10 @@ export default function ResetPasswordPage() {
     pending.current = true;
     setLoading(true);
     try {
-      await updateAccountPassword(password);
+      await updatePasswordWithAuth(recovery.current, password);
+      recovery.current = null;
+      setPassword("");
+      setConfirmPassword("");
       router.replace("/login?reset=1");
     } catch (err) {
       setError(

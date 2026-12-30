@@ -270,7 +270,7 @@ from cron.job
 where jobname in ('hometree-message-push-flush', 'hometree-message-push-retry');
 ```
 
-如 Supabase Cron 或 Edge Function 暂时不可用，可以临时恢复 `vercel.json` 的旧 `crons` 配置，或手动调用现有 Next.js API Route。恢复前必须确认这会重新触发 Vercel Cron/Function 计费。
+如 Supabase Cron 或 Edge Function 暂时不可用，先确认原任务已暂停，再通过授权的 POST 请求手动调用对应的 Next.js 路由。消息任务使用 PUSH_FLUSH_SECRET，日程任务使用 SCHEDULE_REMINDER_SECRET（未设置时使用 CRON_SECRET）。旧版 Vercel Cron 发起 GET 请求，无法再触发这些任务。手动调用仍可能产生 Vercel Functions 费用。
 
 旧计划任务名可用以下 SQL 停用：
 

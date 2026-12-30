@@ -189,6 +189,76 @@ test.describe("guest entry", () => {
     expect(targets).toEqual(["http://127.0.0.1:3101/reset-password"]);
   });
 
+  test("an expired recovery callback clears the URL and never enables password updates", async ({ page }) => {
+    const methods: string[] = [];
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    await page.route("http://127.0.0.1:4319/auth/v1/user**", async route => {
+      methods.push(route.request().method());
+      await pending;
+      await route.fulfill({ status: 401, json: { message: "Expired fixture", code: "bad_jwt" } });
+    });
+    try {
+      await page.goto("/reset-password#access_token=synthetic-expired&refresh_token=synthetic-link&expires_in=3600&token_type=bearer&type=recovery");
+      await expect.poll(() => methods).toEqual(["GET"]);
+      await expect(page).toHaveURL(/\/reset-password$/);
+      await expect(page.locator("#password")).toBeDisabled();
+    } finally {
+      finish();
+    }
+    await expect(page.getByRole("heading", { name: "链接无效或已过期" })).toBeVisible();
+    await expect(page.locator("#password")).toHaveCount(0);
+    await expect(page).toHaveURL(/\/reset-password$/);
+    expect(methods).toEqual(["GET"]);
+  });
+
+  test("only the isolated recovery callback can reset a password on a shared device", async ({ page }) => {
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem("owner-seeded")) return;
+      sessionStorage.setItem("owner-seeded", "1");
+      localStorage.setItem("family-chat:auth", JSON.stringify({
+        access_token: "synthetic-owner", refresh_token: "synthetic-refresh",
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        user: { id: "80000000-0000-4000-8000-000000000001", email: "owner@example.invalid" },
+      }));
+    });
+    const calls: string[] = [];
+    await page.route("http://127.0.0.1:4319/auth/v1/user**", async route => {
+      const req = route.request();
+      calls.push(req.method());
+      expect(req.headers().authorization).toBe("Bearer synthetic-recovery");
+      await route.fulfill({ json: {
+        id: "80000000-0000-4000-8000-000000000002", email: "recovering@example.invalid",
+      } });
+    });
+    const callback = "/reset-password#access_token=synthetic-recovery&refresh_token=synthetic-link&expires_in=3600&token_type=bearer&type=";
+    for (const path of ["/reset-password", callback + "signup"]) {
+      // Opening an email loads a new document, even when only the fragment differs.
+      await page.goto("/forgot-password");
+      await page.goto(path);
+      await expect(page.getByRole("heading", { name: "链接无效或已过期" })).toBeVisible();
+      await expect(page.locator("#password")).toHaveCount(0);
+      await expect(page).toHaveURL(/\/reset-password$/);
+    }
+    expect(calls).toEqual([]);
+
+    await page.goto("/forgot-password");
+    await page.goto(callback + "recovery");
+    await expect(page.locator("#password")).toBeEnabled();
+    await expect(page).toHaveURL(url => url.pathname === "/reset-password" && !url.hash && !url.search);
+    await page.locator("#password").fill("Synthetic-2026");
+    await page.locator("#confirm-password").fill("Synthetic-2026");
+    await page.locator('form button[type="submit"]').click();
+    await expect(page).toHaveURL(/\/login\?reset=1$/);
+    expect(calls).toEqual(["GET", "PUT"]);
+    expect(await page.evaluate(() => {
+      const original = JSON.parse(localStorage.getItem("family-chat:auth") || "{}");
+      return original.access_token === "synthetic-owner" && !localStorage.getItem("family-chat:recovery");
+    })).toBe(true);
+    await page.goto("/reset-password");
+    await expect(page.getByRole("heading", { name: "链接无效或已过期" })).toBeVisible();
+  });
+
   test("the Family Chat mark renders inline and the family illustration loads once", async ({ page }) => {
     const requests: string[] = [];
     page.on("request", request => {

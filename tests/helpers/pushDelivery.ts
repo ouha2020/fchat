@@ -3,6 +3,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { vi } from "vitest";
 
+import * as cronSecret from "@/supabase/functions/_shared/cron-secret";
 import * as options from "@/supabase/functions/_shared/delivery-options";
 import * as endpoints from "@/supabase/functions/_shared/push-endpoint.js";
 import * as notePush from "@/supabase/functions/_shared/note-push";
@@ -132,6 +133,7 @@ export function edgeHandler(name: Worker, state: ReturnType<typeof fixture>, sec
   runInNewContext(runtime, {
     Date, Deno, Response, URL, exports: runtimeExports,
     require: (id: string) => {
+      if (id === "./cron-secret.ts") return cronSecret;
       if (id !== "npm:@supabase/supabase-js@2") throw new Error("Unexpected dependency " + id);
       return { createClient: () => state.db };
     },

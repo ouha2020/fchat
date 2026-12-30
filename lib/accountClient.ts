@@ -69,7 +69,10 @@ export async function resendExistingFamilyCode(email: string): Promise<void> {
 }
 
 export async function updateAccountPassword(password: string): Promise<void> {
-  const auth = await accountAuth();
+  await updatePasswordWithAuth(await accountAuth(), password);
+}
+
+export async function updatePasswordWithAuth(auth: Awaited<ReturnType<typeof accountAuth>>, password: string) {
   const { error } = await auth.updateUser({ password });
   if (error) throw new Error(mapAuthError(error.message));
 }

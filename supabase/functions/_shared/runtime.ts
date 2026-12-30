@@ -1,3 +1,4 @@
+import { matchesCronSecret } from "./cron-secret.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 export function jsonResponse(body: unknown, status = 200): Response {
@@ -28,6 +29,11 @@ export function requireCronSecret(
   request: Request,
   secretNames: string[],
 ): Response | null {
+  if (request.method !== "POST") {
+    const response = jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+    response.headers.set("Allow", "POST");
+    return response;
+  }
   const expectedSecret = secretNames
     .map((name) => Deno.env.get(name))
     .find((value): value is string => Boolean(value));
@@ -42,7 +48,9 @@ export function requireCronSecret(
     ? bearer.slice("Bearer ".length)
     : "";
 
-  if (headerSecret !== expectedSecret && bearerSecret !== expectedSecret) {
+  const validHeader = matchesCronSecret(headerSecret, expectedSecret);
+  const validBearer = matchesCronSecret(bearerSecret, expectedSecret);
+  if (!validHeader && !validBearer) {
     return jsonResponse({ ok: false, error: "unauthorized" }, 401);
   }
 

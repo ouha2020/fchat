@@ -13,6 +13,9 @@ function worker(origin = "https://family.test") {
   const clients = { matchAll: vi.fn(async () => windows), openWindow: vi.fn(async (url: string) => url), claim: vi.fn() };
   const cacheNames = new Set<string>();
   const precached: string[] = [];
+  const addAll = vi.fn(async (requests: Request[]) => {
+    precached.push(...requests.map(request => new URL(request.url).pathname));
+  });
   const runtime = new Map<string, Response>();
   const key = (request: Request | string) => typeof request === "string" ? request : request.url;
   const fetch = vi.fn(async () => new Response("fixture", { headers: { "content-type": "image/webp" } }));
@@ -23,6 +26,7 @@ function worker(origin = "https://family.test") {
     open: async (name: string) => {
       cacheNames.add(name);
       return {
+        addAll,
         add: async (request: Request) => precached.push(new URL(request.url).pathname),
         keys: async () => [...runtime.keys()],
         delete: async (name: string) => runtime.delete(name),
@@ -40,7 +44,7 @@ function worker(origin = "https://family.test") {
     fetch, caches, clients, self: { location: { origin }, clients, registration, skipWaiting,
       addEventListener: (name: string, handler: (event: Record<string, unknown>) => void) => handlers.set(name, handler) } });
   return {
-    clients, registration, notifications, cacheNames, precached, skipWaiting, runtime, fetch,
+    clients, registration, notifications, cacheNames, precached, skipWaiting, runtime, fetch, addAll,
     async asset(path: string, init?: RequestInit) {
       const request = new WorkerRequest(path, init);
       let reply: Promise<Response> | undefined;
@@ -61,6 +65,14 @@ function worker(origin = "https://family.test") {
   };
 }
 
+it("requires both offline resources before installing an updated worker", async () => {
+  const app = worker();
+  app.addAll.mockRejectedValueOnce(new Error("connection interrupted"));
+  await expect(app.emit("install", {})).rejects.toThrow("connection interrupted");
+  const [requests] = app.addAll.mock.calls[0];
+  expect(requests.map(req => new URL(req.url).pathname)).toEqual(["/offline", "/offline-reload.js"]);
+});
+
 it("precaches the offline page and active icons, retiring only old worker caches", async () => {
   const app = worker();
   app.cacheNames.add("family-chat-precache-v19");
@@ -71,18 +83,26 @@ it("precaches the offline page and active icons, retiring only old worker caches
   await app.emit("install", {});
   expect(app.skipWaiting).not.toHaveBeenCalled();
   expect(app.precached.sort()).toEqual([
-    "/apple-icon.png", "/icon.png", "/offline", "/ui-icons/location.png",
+    "/apple-icon.png", "/icon.png", "/offline", "/offline-reload.js", "/ui-icons/location.png",
     "/ui-icons/notification-badge.png", "/ui-icons/voice.png",
   ]);
   app.cacheNames.add("family-chat-runtime-v18");
   app.cacheNames.add("family-chat-runtime-v19");
   await app.emit("activate", {});
   expect(app.cacheNames).toEqual(new Set([
-    "family-chat-precache-v20", "family-chat-runtime-v19", "family-chat-media-v3", "unrelated",
+    "family-chat-precache-v21", "family-chat-runtime-v19", "family-chat-media-v3", "unrelated",
   ]));
 });
 
 describe("public static runtime cache", () => {
+  it("serves the offline recovery script from cache using its exact public URL", async () => {
+    const app = worker();
+    expect((await app.asset("/offline-reload.js"))?.ok).toBe(true);
+    expect((await app.asset("/offline-reload.js"))?.ok).toBe(true);
+    expect(await app.asset("/offline-reload.js?other=1")).toBeUndefined();
+    expect(app.fetch).toHaveBeenCalledOnce();
+  });
+
   const optimized = "/_next/image?url=%2Fwelcome-home-main.webp%3Fv%3Dp14&w=640&q=75";
 
   it("allows only local public art and bounded optimizer parameters", async () => {

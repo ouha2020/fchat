@@ -38,6 +38,19 @@ export async function readJsonBody<T>(
     throw new ApiRequestError("request_too_large", 413);
   }
 
+  const body = await readBoundedBytes(request, maxBytes);
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)) as T;
+  } catch {
+    throw new ApiRequestError("invalid_json", 400);
+  }
+}
+
+export async function readBoundedBytes(
+  request: Request,
+  maxBytes: number,
+  sizeError = "request_too_large",
+) {
   // Enforce the limit while reading: Content-Length can be absent or forged.
   const reader = request.body?.getReader();
   const chunks: Uint8Array[] = [];
@@ -50,7 +63,7 @@ export async function readJsonBody<T>(
         bytes += value.byteLength;
         if (bytes > maxBytes) {
           void reader.cancel().catch(() => undefined);
-          throw new ApiRequestError("request_too_large", 413);
+          throw new ApiRequestError(sizeError, 413);
         }
         chunks.push(value);
       }
@@ -64,12 +77,7 @@ export async function readJsonBody<T>(
     body.set(chunk, offset);
     offset += chunk.byteLength;
   }
-
-  try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)) as T;
-  } catch {
-    throw new ApiRequestError("invalid_json", 400);
-  }
+  return body;
 }
 
 export function badRequest(error: unknown, fallback = "invalid_request") {

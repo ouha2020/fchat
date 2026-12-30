@@ -1,4 +1,4 @@
-const PRECACHE = "family-chat-precache-v20";
+const PRECACHE = "family-chat-precache-v21";
 const RUNTIME = "family-chat-runtime-v19";
 
 const MAX_RUNTIME_ENTRIES = 80;
@@ -15,8 +15,8 @@ const CLOSE_NOTIFICATIONS = "family-chat:close-notifications";
 // Android tints the badge's alpha mask. The full-color app icon is opaque.
 const NOTIFICATION_BADGE = "/ui-icons/notification-badge.png";
 
-const PRECACHE_URLS = [
-  "/offline",
+const OFFLINE_URLS = ["/offline", "/offline-reload.js"];
+const ICON_URLS = [
   "/icon.png",
   "/apple-icon.png",
   NOTIFICATION_BADGE,
@@ -30,13 +30,14 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(PRECACHE)
-      .then((cache) =>
-        Promise.allSettled(
-          PRECACHE_URLS.map((url) =>
-            cache.add(new Request(url, { cache: "reload" })),
-          ),
-        ),
-      ),
+      .then((cache) => {
+        const reload = (url) => new Request(url, { cache: "reload" });
+        // Keep the previous worker if either half of offline recovery fails.
+        return Promise.all([
+          cache.addAll(OFFLINE_URLS.map(reload)),
+          Promise.allSettled(ICON_URLS.map((url) => cache.add(reload(url)))),
+        ]);
+      }),
   );
 });
 
@@ -244,6 +245,7 @@ function isStaticAsset(url) {
       /^[1-9]\d{0,3}$/.test(params.get("w")) &&
       /^(?:[1-9]\d?|100)$/.test(params.get("q"));
   }
+  if (url.pathname === "/offline-reload.js" && !url.search) return true;
   if (PUBLIC_ART.has(url.pathname + url.search)) return true;
   if (url.pathname === "/icon.png" || url.pathname === "/apple-icon.png") {
     return !url.search || /^\?[a-zA-Z0-9._-]+$/.test(url.search);

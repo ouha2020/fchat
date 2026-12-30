@@ -85,3 +85,4 @@
 20261227_mixed_notes.sql
 20261227_notes_paging.sql
 20261229_youth_safety.sql
+20261230_member_table_privileges.sql

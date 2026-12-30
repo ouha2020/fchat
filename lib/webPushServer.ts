@@ -1,5 +1,5 @@
 import webPush from "web-push";
-import type { PushSubscription, RequestOptions } from "web-push";
+import type { RequestOptions } from "web-push";
 import { WEB_PUSH_DELIVERY_OPTIONS as deliveryOptions } from "@/supabase/functions/_shared/delivery-options";
 import type { MessageType } from "@/types/message";
 
@@ -28,17 +28,7 @@ export function getWebPush() {
   return webPush;
 }
 
-export function toWebPushSubscription(
-  sub: StoredPushSubscription,
-): PushSubscription {
-  return {
-    endpoint: sub.endpoint,
-    keys: {
-      p256dh: sub.p256dh,
-      auth: sub.auth,
-    },
-  };
-}
+export { supportedPushURL, toWebPushSubscription } from "@/supabase/functions/_shared/push-endpoint.js";
 
 export function buildMessagePushBody(
   senderName: string,

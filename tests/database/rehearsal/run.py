@@ -95,6 +95,19 @@ def exercise(tmp):
         raise RuntimeError("rollback incomplete")
     sql(src, before + (HERE / "check-legacy.sql").read_text() + "\nrollback;")
     sql(src, "begin;\n" + upgrade + "\ncommit;")
+    guard = (ROOT / "supabase/migrations/20261230_member_table_privileges.sql").read_text()
+    # Rehearse an older bootstrap's default grants in the empty, offline cluster.
+    sql(src, """begin;
+      grant select on public.family_members to anon, authenticated, service_role;
+      create policy "members are readable by anon" on public.family_members for select
+        to anon, authenticated using (true);
+    """ + guard + "\n" + guard + """
+      do $$ begin
+        if not has_table_privilege('service_role','public.family_members','SELECT') then
+          raise exception 'service access removed';
+        end if;
+      end $$;
+      commit;""")
     print("rollback, legacy session and incremental upgrade pass")
     sql(src, (HERE / "seed.sql").read_text())
     validate(src)

@@ -7,7 +7,7 @@ vi.mock("@/lib/supabaseAdmin", () => ({ getSupabaseAdmin: () => ({ from: mocks.f
 import { POST } from "@/app/api/push/subscribe/route";
 
 const member = { member_id: "22222222-2222-4222-8222-222222222222", family_id: "11111111-1111-4111-8111-111111111111" };
-const endpoint = "https://push.example.test/shared-endpoint";
+const endpoint = "https://fcm.googleapis.com/shared-endpoint";
 const validSubscription = {
   endpoint,
   keys: {
@@ -58,6 +58,24 @@ beforeEach(() => {
 });
 
 describe("push subscribe endpoint isolation", () => {
+  it.each([
+    "https://unsupported.example.test/fixture",
+    "http://fcm.googleapis.com/fixture",
+    "https://web.push.apple.com:8443/fixture",
+    "https://not-fcm.googleapis.com/fixture",
+    "https://web.push.apple.com/fixture#fragment",
+    "https://fcm.googleapis.com/" + "a".repeat(2048),
+    null,
+  ])("rejects unsupported subscription %$ before changing any device", async endpoint => {
+    const response = await request({
+      memberId: member.member_id, memberToken: "synthetic-token",
+      subscription: { ...validSubscription, endpoint },
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_subscription" });
+    expect(mocks.from).not.toHaveBeenCalled();
+  });
+
   it("upserts the current member subscription and disables other members sharing the same endpoint", async () => {
     const response = await request({
       memberId: member.member_id,

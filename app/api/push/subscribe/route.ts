@@ -9,11 +9,11 @@ import {
 import { validateMemberCredentials } from "@/lib/memberAuthServer";
 import {
   isBase64UrlLike,
-  isSafeHttpUrl,
   isUuid,
   truncateText,
 } from "@/lib/security";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
+import { supportedPushURL } from "@/supabase/functions/_shared/push-endpoint.js";
 
 export const runtime = "nodejs";
 
@@ -60,7 +60,7 @@ export async function POST(request: Request) {
     const p256dh = body.subscription?.keys?.p256dh;
     const auth = body.subscription?.keys?.auth;
     if (
-      !isSafeHttpUrl(endpoint) ||
+      !supportedPushURL(endpoint) ||
       !isBase64UrlLike(p256dh, 32, 512) ||
       !isBase64UrlLike(auth, 16, 256)
     ) {

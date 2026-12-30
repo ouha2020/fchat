@@ -4,6 +4,7 @@ import ts from "typescript";
 import { vi } from "vitest";
 
 import * as options from "@/supabase/functions/_shared/delivery-options";
+import * as endpoints from "@/supabase/functions/_shared/push-endpoint.js";
 import * as notePush from "@/supabase/functions/_shared/note-push";
 
 type Row = Record<string, unknown>;
@@ -68,7 +69,7 @@ export function fixture() {
     message_type: "text", created_at: now, deleted_at: null as string | null, push_requested_at: null };
   const recipient = { ...target, message_id: "msg", delivery_state: "pending", read_at: null,
     delivered_at: null as string | null, notified_at: null, created_at: now };
-  const subscription = { ...target, id: "phone", endpoint: "https://push.example.test/phone",
+  const subscription = { ...target, id: "phone", endpoint: "https://fcm.googleapis.com/phone",
     enabled: true, messages_enabled: true, location_enabled: true, auth: "fixture", p256dh: "fixture" };
   const presence = { ...target, current_page: "chat", is_active: false,
     last_seen_at: new Date(Date.now() - 5_000).toISOString() };
@@ -82,7 +83,7 @@ export function fixture() {
   const tables: Record<string, Row[]> = {
     messages: [message], family_members: members, message_recipients: [recipient],
     user_presence: [presence], push_delivery_logs: logs, push_subscriptions: subscriptions,
-    note_completions: [],
+    note_completions: [], family_context_events: [],
     family_schedule_items: [item], family_schedule_reminder_deliveries: [reminder],
   };
   const db = {
@@ -99,6 +100,7 @@ export function fixture() {
   };
   return { db, message, recipient, members, logs, subscriptions, presence, item, reminder,
     messages: tables.messages, recipients: tables.message_recipients, completions: tables.note_completions,
+    contextEvents: tables.family_context_events,
     sendNotification: vi.fn().mockResolvedValue({ statusCode: 201 }) };
 }
 
@@ -138,6 +140,7 @@ export function edgeHandler(name: Worker, state: ReturnType<typeof fixture>, sec
   runInNewContext(webPush, {
     Deno, exports: pushExports,
     require: (id: string) => {
+      if (id === "./push-endpoint.js") return endpoints;
       if (id !== "npm:web-push@3.6.7") throw new Error("Unexpected dependency " + id);
       return { default: { setVapidDetails: vi.fn(), sendNotification: state.sendNotification } };
     },

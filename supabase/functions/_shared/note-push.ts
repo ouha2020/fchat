@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
+import { supportedPushURL } from "./push-endpoint.js";
 
 // Node and Deno use different Web Push clients and secret stores.
 interface Transport {
@@ -7,16 +8,6 @@ interface Transport {
 }
 
 interface Lease { member_id: string; family_id: string; note_id: string; claimed_at: string }
-
-// Subscription endpoints originate on a client. Limit outbound requests to
-// the HTTPS push providers used by the supported browsers.
-export function supportedPushURL(value: string) {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && !url.port && !url.username && !url.password &&
-      /^(?:fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|(?:[a-z0-9-]+\.)?push\.apple\.com|(?:[a-z0-9-]+\.)?notify\.windows\.com)$/.test(url.hostname);
-  } catch { return false; }
-}
 
 export function notePayload(noteId: string, familyId: string) {
   return JSON.stringify({

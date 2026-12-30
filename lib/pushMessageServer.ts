@@ -5,6 +5,7 @@ import {
   buildMessagePushBody,
   getWebPush,
   isGonePushError,
+  supportedPushURL,
   pushErrorStatus,
   toWebPushSubscription,
   type StoredPushSubscription,
@@ -681,6 +682,7 @@ function subscriptionSkipReason(
   messageType: MessageType,
 ): string | null {
   if (!sub.enabled || sub.disabled_at || sub.disabled_reason) return "subscription_disabled";
+  if (!supportedPushURL(sub.endpoint)) return "unsupported_endpoint";
   if (!sub.messages_enabled) return "messages_disabled";
   if (messageType === "location" && !sub.location_enabled) return "location_disabled";
   return null;
@@ -809,7 +811,7 @@ async function insertDeliveryLogs(
       message_id: message.id,
       subscription_id: sub?.id ?? null,
       member_id: sub?.member_id ?? memberId,
-      endpoint: sub?.endpoint ?? null,
+      endpoint: sub && supportedPushURL(sub.endpoint) ? sub.endpoint : null,
       status,
       attempt_source: attemptSource,
       skip_reason: status === "skipped" ? skipReason ?? null : null,

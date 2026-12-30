@@ -24,6 +24,7 @@ function query(table: string) {
   const builder = {
     select: (_columns: string) => builder,
     eq: (key: string, value: unknown) => { found = found.filter((row) => row[key] === value); return builder; },
+    is: (key: string, value: null) => { found = found.filter((row) => row[key] === value); return builder; },
     in: (key: string, values: unknown[]) => { found = found.filter((row) => values.includes(row[key])); return builder; },
     limit: (limit: number) => { found = found.slice(0, limit); return builder; },
     maybeSingle: async () => ({ data: found[0] ?? null, error: null }),
@@ -45,7 +46,7 @@ describe("media signing server authorization", () => {
     mocks.sign.mockResolvedValue({ data: { signedUrl: "https://media.test/fixture" }, error: null });
     rows = {
       message_recipients: [a, b].map((member_id) => ({ family_id: family, member_id, message_id: messageId })),
-      messages: [{ id: messageId, family_id: family, image_url: ref, audio_url: null }],
+      messages: [{ id: messageId, family_id: family, image_url: ref, audio_url: null, deleted_at: null }],
       family_context_event_recipients: [a, b].map((member_id) => ({ family_id: family, member_id, event_id: eventId })),
       family_context_events: [{ id: eventId, family_id: family, audio_url: audioRef }], album_items: [],
     };
@@ -57,6 +58,27 @@ describe("media signing server authorization", () => {
     expect(response.headers.get("cache-control")).toContain("no-store");
     expect(mocks.sign).toHaveBeenCalledWith(`family/${family}/fixture.png`, 300);
   });
+  it.each([ref, audioRef])("stops issuing message URLs after recall for %s", async media => {
+    const message = rows.messages[0];
+    message.image_url = media === ref ? media : null;
+    message.audio_url = media === audioRef ? media : null;
+    expect((await request(b, { ref: media, messageId })).status).toBe(200);
+    message.deleted_at = "2026-12-30T10:00:00Z";
+    mocks.sign.mockClear();
+    for (const member of [a, b]) {
+      expect((await request(member, { ref: media, messageId })).status).toBe(403);
+    }
+    expect(mocks.sign).not.toHaveBeenCalled();
+  });
+
+  it("isolates a recalled message in a batch even when the album separately authorizes the photo", async () => {
+    rows.messages[0].deleted_at = "2026-12-30T10:00:00Z";
+    rows.album_items.push({ family_id: family, image_ref: ref });
+    const response = await request(b, { items: [{ ref, messageId }, { ref }] });
+    expect((await response.json()).results).toEqual([{ url: null }, { url: "https://media.test/fixture" }]);
+    expect(mocks.sign).toHaveBeenCalledOnce();
+  });
+
   it("denies an ordinary family member absent from the recipient list", async () => {
     rows.message_recipients = [];
     expect((await request(b)).status).toBe(403);
@@ -136,7 +158,7 @@ describe("media signing server authorization", () => {
       const id = messageId.slice(0, -2) + String(index + 10);
       const image = ref.replace("fixture", "photo-" + index);
       rows.message_recipients.push({ family_id: family, member_id: a, message_id: id });
-      rows.messages.push({ family_id: family, id, image_url: image });
+      rows.messages.push({ family_id: family, id, image_url: image, deleted_at: null });
       return { messageId: id, ref: image };
     });
     // The original message is a whisper to b only. Even a valid album

@@ -10,6 +10,7 @@ import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import {
   getWebPush,
   isGonePushError,
+  supportedPushURL,
   toWebPushSubscription,
   WEB_PUSH_DELIVERY_OPTIONS,
   type StoredPushSubscription,
@@ -349,7 +350,7 @@ async function fetchSubscriptions(
     .eq("messages_enabled", true)
     .in("member_id", unique(memberIds));
   if (error) throw error;
-  return (data ?? []) as PushSubscriptionRow[];
+  return ((data ?? []) as PushSubscriptionRow[]).filter(sub => supportedPushURL(sub.endpoint));
 }
 
 async function fetchActiveMembers(

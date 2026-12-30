@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { flushPendingPushNotifications, retryFailedPushNotifications, sendImmediateMessageNotification } from "@/lib/pushMessageServer";
 import { flushDueScheduleReminders } from "@/lib/scheduleReminderServer";
+import { sendScheduleCollaborationPush } from "@/lib/scheduleCollaborationPushServer";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { getWebPush, WEB_PUSH_DELIVERY_OPTIONS } from "@/lib/webPushServer";
 import { edgeHandler, edgeWorker, fixture } from "./helpers/pushDelivery";
@@ -60,7 +61,64 @@ describe.each(["Next", "Edge"])("%s notification delivery", runtime => {
   });
   afterEach(() => vi.useRealTimers());
 
+  it("skips an unsupported stored subscription for chat and reminders", async () => {
+    state.subscriptions[0].endpoint = "https://unsupported.example.test/fixture";
+    advance(61);
+    await flush();
+    await reminders();
+    expect(state.sendNotification).not.toHaveBeenCalled();
+    expect(state.logs).toMatchObject([{ status: "skipped", skip_reason: "unsupported_endpoint", endpoint: null }]);
+    expect(state.reminder).toMatchObject({ status: "skipped" });
+  });
+
+  it("checks the current provider before retrying an earlier delivery", async () => {
+    state.sendNotification.mockRejectedValueOnce({ statusCode: 503 });
+    await immediate();
+    expect(state.sendNotification).toHaveBeenCalledOnce();
+    state.subscriptions[0].endpoint = "https://unsupported.example.test/fixture";
+    advance(300);
+    await retry();
+    expect(state.sendNotification).toHaveBeenCalledOnce();
+    expect(state.logs[0]).toMatchObject({ status: "skipped", skip_reason: "unsupported_endpoint" });
+  });
+
+  it("keeps other supported devices when a stale subscription is ignored", async () => {
+    state.subscriptions.push({ ...state.subscriptions[0], id: "stale", endpoint: "https://unsupported.example.test/stale" });
+    advance(61);
+    await flush();
+    await reminders();
+    expect(state.sendNotification).toHaveBeenCalledTimes(2);
+    for (const [sub] of state.sendNotification.mock.calls) expect(sub.endpoint).toBe(state.subscriptions[0].endpoint);
+  });
+
   if (runtime === "Next") {
+    it("skips a stale device on immediate delivery without scheduling a retry", async () => {
+      state.subscriptions[0].endpoint = "https://unsupported.example.test/fixture";
+      await immediate();
+      expect(state.sendNotification).not.toHaveBeenCalled();
+      expect(state.logs).toMatchObject([{ status: "skipped", next_retry_at: null }]);
+    });
+
+    it.each([true, false])("applies the provider policy to private schedule comments (supported=%s)", async supported => {
+      if (!supported) state.subscriptions[0].endpoint = "https://unsupported.example.test/fixture";
+      state.contextEvents.push({
+        id: "comment", event_type: "text", schedule_item_id: state.item.id, family_id: state.item.family_id,
+        visibility: "private", sender_member_id: "parent", recipient_member_id: "child",
+        deleted_at: null, created_at: new Date().toISOString(),
+      });
+      const claim = { insert: () => claim, select: () => claim, single: () => ({ data: { id: "claim" } }) };
+      vi.mocked(getSupabaseAdmin).mockReturnValue({
+        from: (table: string) => table === "family_schedule_collaboration_push_claims" ? claim : state.db.from(table),
+        rpc: () => ({ data: [{ ...state.item, creator_member_id: "parent" }] }),
+      } as unknown as ReturnType<typeof getSupabaseAdmin>);
+      const result = await sendScheduleCollaborationPush({
+        memberId: "parent", memberToken: "fixture", scheduleItemId: state.item.id,
+        eventType: "commented", contextEventId: "comment",
+      });
+      expect(result).toMatchObject({ sent: supported ? 1 : 0, skipped: supported ? 0 : 1, failed: 0 });
+      expect(state.sendNotification).toHaveBeenCalledTimes(supported ? 1 : 0);
+    });
+
     it("does not claim an expired immediate request after a long device suspension", async () => {
       advance(3601);
       await expect(immediate()).resolves.toMatchObject({ skippedReason: "message_expired" });
@@ -220,7 +278,7 @@ describe.each(["Next", "Edge"])("%s notification delivery", runtime => {
   });
 
   it.each([404, 410])("stops expired devices on HTTP %s without affecting other devices", async statusCode => {
-    state.subscriptions.push({ ...state.subscriptions[0], id: "other", endpoint: "https://push.example.test/other" });
+    state.subscriptions.push({ ...state.subscriptions[0], id: "other", endpoint: "https://web.push.apple.com/other" });
     state.sendNotification.mockRejectedValueOnce({ statusCode });
     advance(61);
     await flush();
@@ -259,7 +317,7 @@ describe.each(["Next", "Edge"])("%s notification delivery", runtime => {
 
   it("retries only the failed device, excluding expired and successful subscriptions", async () => {
     for (const id of ["tablet", "old"]) state.subscriptions.push({
-      ...state.subscriptions[0], id, endpoint: "https://push.example.test/" + id,
+      ...state.subscriptions[0], id, endpoint: "https://updates.push.services.mozilla.com/" + id,
     });
     state.sendNotification.mockRejectedValueOnce({ statusCode: 503 })
       .mockResolvedValueOnce({}).mockRejectedValueOnce({ statusCode: 410 });

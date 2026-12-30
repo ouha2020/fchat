@@ -6,23 +6,24 @@ async function openMembersFromChat(page: Page) {
   await page.getByRole("dialog").getByRole("link", { name: "家庭成员", exact: true }).click();
 }
 
-test("profile quick links render their icons without a separate image request", async ({ page }) => {
-  const requests: string[] = [];
-  page.on("request", request => {
-    if (request.resourceType() === "image" && decodeURIComponent(request.url()).includes("/ui-icons/sprout/")) {
-      requests.push(request.url());
-    }
+for (const [width, language, title] of [
+  [360, "ja", "マイページ"], [390, "zh", "个人页"], [430, "en", "My profile"],
+] as const) {
+  test("profile shows identity and settings without calendar summaries or shortcuts in " + language, async ({ page, app }) => {
+    await page.setViewportSize({ width, height: 780 });
+    await page.addInitScript(lang => localStorage.setItem("family-chat:language", lang), language);
+    await page.goto("/me");
+    await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
+    await expect(page.locator("#settings-heading")).toBeVisible();
+    await expect(page.locator('a[href^="/settings"], a[href="/me"]')).toHaveCount(0);
+    await expect(page.locator("header a")).toHaveCount(1);
+    await expect(page.locator('a[href^="/schedule"], a[href^="/album"], a[href^="/members"]')).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: /今天我负责|今日の担当|Assigned to me today/ })).toHaveCount(0);
+    expect(app.count("get_personal_dashboard_for_member")).toBe(0);
+    await expect(page.locator(".quick-links")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
-  await page.goto("/me");
-  const links = page.locator(".quick-links a");
-  await expect(links).toHaveCount(3);
-  expect(await links.evaluateAll(items => items.every(link => {
-    const icon = link.querySelector("img");
-    return icon?.complete && icon.naturalWidth === 64 && icon.width > 0 && !icon.srcset &&
-      icon.src.startsWith("data:image/webp;") && link.textContent?.trim();
-  }))).toBe(true);
-  expect(requests).toEqual([]);
-});
+}
 
 test("member contact preserves the private audience, assistant and removal confirmation", async ({ page, app, request }) => {
   // Compile the destination outside the browser so dev Fast Refresh cannot reload
@@ -79,16 +80,6 @@ test("member links address the first send after returning from chat without a se
   expect(app.count("create_assistant_action_cards_batch")).toBe(1);
 });
 
-test("all four empty personal sections remain visible with direct calendar access", async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 780 });
-  await page.goto("/me");
-  for (const name of ["今天我负责", "即将开始", "我创建的", "最近完成"]) {
-    await expect(page.getByRole("heading", { name })).toBeInViewport({ ratio: 1 });
-  }
-  await page.getByRole("link", { name: "查看家庭日程" }).click();
-  await expect(page.getByRole("heading", { name: "家庭日程" })).toBeVisible();
-});
-
 test("clipboard rejection and missing clipboard never report success or reveal the code", async ({ context, page }) => {
   await context.grantPermissions([], { origin: "http://127.0.0.1:3101" });
   await page.goto("/settings");
@@ -116,10 +107,13 @@ test("copy confirms only after a successful write and follows the selected langu
   await expect(page.getByText("家庭代码已复制")).toHaveCount(0);
   await page.evaluate(() => document.dispatchEvent(new Event("complete-test-write")));
   await expect(page.getByText("家庭代码已复制")).toBeVisible();
-  await page.getByRole("button", { name: "日本語" }).click();
+  const entry = await page.context().newPage();
+  await entry.goto("/login");
+  await entry.getByRole("combobox").selectOption("ja");
   await expect(page.locator("html")).toHaveAttribute("lang", "ja");
   await expect(page.getByRole("button", { name: "招待文をコピー" })).toBeVisible();
-  await page.getByRole("button", { name: "English" }).click();
+  await entry.getByRole("combobox").selectOption("en");
+  await entry.close();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await page.getByRole("button", { name: "Copy invitation" }).click();
   await page.evaluate(() => document.dispatchEvent(new Event("complete-test-write")));
@@ -131,9 +125,47 @@ test("non-admin does not get copy, unmask or remove actions", async ({ page, app
   await page.goto("/settings");
   await expect(page.getByText(/身份保存在此浏览器中/)).toBeVisible();
   await expect(page.getByRole("button", { name: /复制|显示家庭代码/ })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "管理员操作" })).toHaveCount(0);
+  expect(app.count("get_family_settings_for_member")).toBe(0);
   await page.goto("/members");
   await expect(page.getByRole("link", { name: /悄悄话/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "移除" })).toHaveCount(0);
+});
+
+test("an invitation lookup cannot apply settings for a different family to this profile", async ({ page, app }) => {
+  const read = app.hold("get_family_settings_for_member", { data: [{
+    family_id: otherMemberId, family_code: "NEWCODE", family_name: "其他家庭", join_enabled: true,
+  }] });
+  try {
+    await page.goto("/me");
+    await read.arrived;
+    await expect(page.getByRole("button", { name: "上传头像", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: /显示家庭代码|复制邀请文案/ })).toHaveCount(0);
+  } finally {
+    read.release();
+  }
+  await expect(page.locator("#settings").getByRole("button", { name: "重试" })).toBeVisible();
+  await expect(page.locator("#settings")).not.toContainText(/NEWCODE|其他家庭/);
+  await expect(page.getByRole("button", { name: /显示家庭代码|复制邀请文案/ })).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("family-chat:session")!).family_name)).toBe(session.family_name);
+});
+
+test("failed invitation lookup keeps privacy and sign-out available without exposing cached controls", async ({ page, app }) => {
+  const read = "get_family_settings_for_member";
+  app.hold(read, { status: 400, data: { message: "fixture-invitation-error" } }).release();
+  await page.goto("/me");
+  const settings = page.locator("#settings");
+  const retry = settings.getByRole("button", { name: "重试" });
+  await expect(retry).toBeVisible();
+  await expect(settings.getByRole("button", { name: /显示家庭代码|复制邀请文案|重置家庭代码/ })).toHaveCount(0);
+  await expect(settings).not.toContainText(session.family_code);
+  await expect(settings.getByRole("button", { name: /退出登录/ })).toBeEnabled();
+  await expect(settings.getByRole("heading", { name: /隐私/ })).toBeVisible();
+  await retry.click();
+  await expect(settings.getByRole("button", { name: "显示家庭代码" })).toBeEnabled();
+  expect(app.count(read)).toBe(2);
+  expect(app.count("validate_member")).toBe(1);
+  expect(app.count("get_personal_dashboard_for_member")).toBe(0);
 });
 
 test("narrow settings keep the code masked, with a separate reveal and copy sequence", async ({ page }) => {
@@ -169,7 +201,7 @@ test("family code re-masks on timeout and pagehide for administrators", async ({
   await expect(code).toHaveCount(0);
   await expect(page.getByRole("link", { name: "返回成员页" })).toHaveAttribute("href", "/members");
   await expect(page.locator('a[href="/members"]')).toHaveCount(1);
-  await expect(page.locator('a[href="/me"]')).toHaveCount(1);
+  await expect(page.locator('a[href="/me"]')).toHaveCount(0);
 });
 
 test("member search, sort and album return keep the intended member and restore reading position", async ({ page, app }) => {
@@ -216,8 +248,8 @@ test("member calendars show only the chosen assignee and retain both return step
       assignees.push(request.postDataJSON().p_assignee_member_id);
     }
   });
-  await page.goto("/me");
-  await page.locator('a[href="/members?from=me"]').click();
+  // Previously saved member links still support returning to the profile.
+  await page.goto("/members?from=me");
   for (const [item, other] of [app.items, [...app.items].reverse()]) {
     const firstRead = assignees.length;
     await page.getByRole("link", { name: `查看 ${item.assignee_nickname} 负责的日程` }).click();
@@ -241,10 +273,12 @@ test("member calendars show only the chosen assignee and retain both return step
 
 test("invitation returns through members to the original entry and rejects ambiguous parent links", async ({ page }) => {
   for (const fromProfile of [true, false]) {
-    await page.goto(fromProfile ? "/me" : "/chat");
-    if (fromProfile) await page.locator('a[href="/members?from=me"]').click();
-    else await openMembersFromChat(page);
+    await page.goto(fromProfile ? "/members?from=me" : "/chat");
+    if (!fromProfile) await openMembersFromChat(page);
     await page.getByRole("link", { name: "邀请家人" }).click();
+    await expect(page).toHaveURL(/\/me\?from=members.*#settings$/);
+    await expect(page.locator("#settings-heading")).toBeInViewport();
+    await expect(page.getByRole("button", { name: "复制家庭代码" })).toBeInViewport();
     await page.getByRole("link", { name: "返回成员页" }).click();
     await page.locator("[data-page-back]").click();
     await expect(page).toHaveURL(fromProfile ? /\/me$/ : /\/chat$/);
@@ -386,9 +420,8 @@ test("album recovers from a read failure, navigates by keyboard and only removes
     source_message_id: null, created_at: "2026-10-05T10:00:00Z",
   }));
   await page.setViewportSize({ width: 360, height: 568 });
-  await page.goto("/me");
   app.hold("list_album_items", { status: 503, data: { message: "fixture-unavailable" } }).release();
-  await page.locator("a[href='/album?from=me']").click();
+  await page.goto("/album?from=me");
   await page.getByRole("button", { name: "重试", exact: true }).click();
   const thumb = page.getByRole("button", { name: /^第 1 张照片/ });
   await thumb.press("Enter");
@@ -418,23 +451,15 @@ test("album recovers from a read failure, navigates by keyboard and only removes
   await expect(page.getByRole("link", { name: "返回成员页" })).toHaveAttribute("href", "/members");
 });
 
-test("profile shortcut opens a filtered week and returns to the profile at its previous offset", async ({ page, app }) => {
-  await page.setViewportSize({ width: 360, height: 490 });
-  await page.goto("/me");
-  const link = page.getByRole("link", { name: "我的日程", exact: true });
-  await expect(link).toBeVisible();
-  await link.evaluate(el => el.scrollIntoView({ block: "start" }));
-  const previous = await page.evaluate(() => window.scrollY);
-  expect(previous).toBeGreaterThan(50);
-  await link.click();
+test("legacy profile calendar links still open a filtered week and return to the profile", async ({ page, app }) => {
+  await page.goto("/schedule?view=week&assignee=" + session.member_id + "&from=me");
   await expect(page.getByRole("button", { name: "我负责", exact: true })).toHaveAttribute("aria-pressed", "true");
   const query = new URL(page.url()).searchParams;
   expect(query.get("view")).toBe("week");
   expect(query.get("assignee")).toBe(session.member_id);
   await expect.poll(() => app.count("search_schedule_items_for_member")).toBeGreaterThan(0);
   await page.getByRole("link", { name: "返回个人页" }).click();
-  await expect(link).toBeVisible();
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeCloseTo(previous, 0);
+  await expect(page).toHaveURL(/\/me$/);
 });
 
 test("album switches between timeline and calendar life views, links day cards and fits 360/390/430px in zh/ja/en", async ({ page, app }) => {
@@ -444,7 +469,19 @@ test("album switches between timeline and calendar life views, links day cards a
     { id: "60000000-0000-4000-8000-000000000103", image_ref: "storage://chat-images/family/" + session.family_id + "/d04.png", owner_member_id: session.member_id, source_message_id: null, created_at: "2026-12-04T12:00:00Z" },
     { id: "60000000-0000-4000-8000-000000000104", image_ref: "storage://chat-images/family/" + session.family_id + "/n21.png", owner_member_id: session.member_id, source_message_id: null, created_at: "2026-11-21T12:00:00Z" },
   ];
+  app.hold("list_note_board", { data: { topic: "", inbox: [], shares: {}, notes: [{
+    id: app.album[0].id, author_id: session.member_id, title: "照片整理", body: "周末", kind: "text",
+    audience: [], revision: 1, color: 0, items: [], weekdays: [], updated_at: "2026-12-18T12:00:00Z",
+  }] } }).release();
+  await page.goto("/notes");
+  const noteTab = page.locator('.nt-tabs button[aria-pressed="true"]').first();
+  await expect(noteTab).toBeVisible();
+  const colors = await noteTab.evaluate(el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]);
+  expect(colors[0]).toBe("rgb(181, 222, 117)");
   await page.goto("/album");
+  const selectedTab = page.locator('.view-switch button[aria-pressed="true"]');
+  await expect(selectedTab).toHaveCSS("background-color", colors[0]);
+  await expect(selectedTab).toHaveCSS("color", colors[1]);
   await expect(page.getByRole("button", { name: "时光相册", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("heading", { name: "2026年12月" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "2026年11月" })).toBeVisible();
@@ -452,6 +489,8 @@ test("album switches between timeline and calendar life views, links day cards a
 
   await page.getByRole("button", { name: "在日历生活中查看 2026年12月" }).click();
   await expect(page.getByRole("button", { name: "日历生活", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(selectedTab).toHaveCSS("background-color", colors[0]);
+  await expect(selectedTab).toHaveCSS("color", colors[1]);
   await expect(page.getByText("本月记录 2 天 · 3 张照片", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: /12月18日/ })).toBeVisible();
   await expect(page.getByText("当日 2 张", { exact: true })).toBeVisible();
@@ -468,7 +507,7 @@ test("album switches between timeline and calendar life views, links day cards a
     await page.setViewportSize({ width, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
     const calBtnBox = (await page.getByRole("button", { name: "日历生活", exact: true }).boundingBox())!;
-    expect(calBtnBox.height).toBeGreaterThanOrEqual(40);
+    expect(calBtnBox.height).toBeGreaterThanOrEqual(44);
     const prevBox = (await page.getByRole("button", { name: "上个月", exact: true }).boundingBox())!;
     expect(prevBox.height).toBeGreaterThanOrEqual(44);
     const novSection = page.locator('section[aria-label="2026年11月"]');

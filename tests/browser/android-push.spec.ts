@@ -6,26 +6,8 @@ import { expect, session, test } from "./fixtures";
 // Production registers after load. Registration and lookup must see the same fake device.
 test.use({ userAgent: "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/135 Mobile" });
 
-test("the local test notification uses a transparent Android badge and keeps the color icon", async ({ page }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(window, "Notification", { value: { permission: "granted" } });
-    const getRegistration = async () => ({
-      pushManager: { getSubscription: async () => null },
-      showNotification: async (_title: string, options: NotificationOptions) => {
-        Object.assign(window, { testNotification: options });
-      },
-    });
-    Object.defineProperty(navigator, "serviceWorker", {
-      value: Object.assign(new EventTarget(), { getRegistration, register: getRegistration }),
-    });
-  });
-  await page.goto("/settings");
-  await page.getByText("通知诊断", { exact: true }).click();
-  await page.getByRole("button", { name: "测试本机通知" }).click();
-  await expect(page.getByText("测试通知已发送，请查看通知栏")).toBeVisible();
-  const options = await page.evaluate(() => (window as Window & { testNotification?: NotificationOptions }).testNotification);
-  expect(options).toMatchObject({ icon: "/icon.png", badge: "/ui-icons/notification-badge.png" });
-
+test("the Android push badge remains legible at notification size", async ({ page }) => {
+  await page.goto("/me");
   // Android discards RGB. Both the glyph and its negative space must survive downscaling.
   const mask = await page.evaluate(async path => {
     const image = new Image();
@@ -38,7 +20,7 @@ test("the local test notification uses a transparent Android badge and keeps the
     const alpha = ctx.getImageData(0, 0, 24, 24).data.filter((_, i) => i % 4 === 3);
     return { width: image.naturalWidth, height: image.naturalHeight,
       clear: alpha.filter(a => a < 16).length, solid: alpha.filter(a => a > 240).length };
-  }, options!.badge!);
+  }, "/ui-icons/notification-badge.png");
   expect(mask).toMatchObject({ width: 96, height: 96 });
   expect(mask.clear).toBeGreaterThan(100);
   expect(mask.solid).toBeGreaterThan(100);
@@ -61,8 +43,8 @@ test("subscription rotation reaches an opted-in device outside chat without trus
     saves.push(route.request().postDataJSON().subscription.endpoint);
     await route.fulfill({ json: { ok: true } });
   });
-  await page.goto("/settings");
-  await expect(page.getByText("通知诊断", { exact: true })).toBeVisible();
+  await page.goto("/me");
+  await expect(page.getByRole("heading", { name: "家庭设置", level: 2 })).toBeVisible();
   expect(saves).toEqual([]);
   await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", {
     data: { type: "family-chat:subscription-changed", newEndpoint: "https://example.test/ignored" },
@@ -71,7 +53,7 @@ test("subscription rotation reaches an opted-in device outside chat without trus
 });
 
 for (const width of [360, 390, 430]) {
-  test(`Android push settings renew only this device's rejected endpoint at ${width}px`, async ({ page }) => {
+  test(`the Android chat bell renews only this device's rejected endpoint at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 740 });
     const old = "https://push.example.test/old";
     const fresh = "https://push.example.test/fresh";
@@ -88,9 +70,11 @@ for (const width of [360, 390, 430]) {
       Object.defineProperty(window, "Notification", {
         value: { permission: "granted", requestPermission: async () => "granted" },
       });
-      const getRegistration = async () => ({ pushManager });
+      const reg = { active: { postMessage() {} }, pushManager };
       Object.defineProperty(navigator, "serviceWorker", {
-        value: Object.assign(new EventTarget(), { getRegistration, register: getRegistration }),
+        value: Object.assign(new EventTarget(), {
+          getRegistration: async () => reg, register: async () => reg, ready: Promise.resolve(reg),
+        }),
       });
     }, { old, fresh });
 
@@ -114,84 +98,25 @@ for (const width of [360, 390, 430]) {
       await route.fulfill({ json: { ok: true, subscriptions, presence: null } });
     });
 
-    await page.goto("/settings");
-    await page.getByText("通知诊断", { exact: true }).click();
-    const enable = page.getByRole("button", { name: "开启通知", exact: true });
-    const stop = page.getByRole("button", { name: "停止通知", exact: true });
-    await expect(page.getByText(/本机的通知订阅已失效/)).toBeVisible();
-    await expect(page.getByText("当前不可用")).toBeVisible();
-    await expect(page.getByText("无记录", { exact: true })).toBeVisible();
-    await expect(page.getByText(/本机测试只检查通知显示/)).toBeVisible();
+    await page.goto("/chat");
+    await page.locator(".chat-push-trigger").click();
+    const panel = page.getByRole("dialog");
+    const enable = panel.getByRole("button", { name: "开启通知", exact: true });
+    const stop = panel.getByRole("button", { name: "停止通知", exact: true });
     await expect(enable).toBeEnabled();
     expect(saves).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    for (const button of [enable, stop, page.getByRole("button", { name: "测试本机通知" })]) {
-      expect(await button.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().height >= 44)).toBe(true);
-    }
+    expect(await enable.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().height >= 44)).toBe(true);
     await enable.click();
-    await expect(page.getByText("已保存到服务器")).toBeVisible();
-    await expect(page.getByText(/本机的通知订阅已失效/)).toHaveCount(0);
-    await expect(enable).toBeDisabled();
+    await expect(stop).toBeEnabled();
+    expect(await stop.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().height >= 44)).toBe(true);
     expect(saves).toEqual([fresh]);
     await stop.click();
-    await expect(page.getByText("无订阅", { exact: true })).toBeVisible();
-    await expect(stop).toBeDisabled();
+    await expect(enable).toBeEnabled();
     expect(stops).toEqual([fresh]);
     expect(saves).toEqual([fresh]);
   });
 }
-
-test("Android push diagnostics can recover from a temporary server failure", async ({ page }) => {
-  let failed = true;
-  await page.route("**/api/push/diagnostics", route => failed
-    ? route.fulfill({ status: 503, json: { error: "offline" } })
-    : route.fulfill({ json: { ok: true, subscriptions: [], presence: null } }));
-  await page.goto("/settings");
-  await expect(page.getByText("状态待确认")).toBeVisible();
-  const failure = page.getByRole("status").filter({ hasText: "暂时无法获取通知状态" });
-  await expect(failure).toBeVisible();
-  failed = false;
-  await failure.getByRole("button", { name: "重试", exact: true }).click();
-  await expect(page.getByText("通知诊断", { exact: true })).toBeVisible();
-  await expect(page.getByText("状态待确认")).toHaveCount(0);
-});
-
-test("Android settings distinguish a blocked permission from a stopped subscription and refresh once on wake", async ({ page }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(window, "Notification", {
-      value: { permission: "denied", requestPermission: () => { throw new Error("unexpected prompt"); } },
-    });
-    const getRegistration = async () => ({ pushManager: { getSubscription: async () => null } });
-    Object.defineProperty(navigator, "serviceWorker", {
-      value: Object.assign(new EventTarget(), { getRegistration, register: getRegistration }),
-    });
-  });
-  let lookups = 0;
-  await page.route("**/api/push/diagnostics", route => {
-    lookups++;
-    return route.fulfill({ json: { ok: true, subscriptions: [], presence: null } });
-  });
-  await page.goto("/settings");
-  const enable = page.getByRole("button", { name: "开启通知", exact: true });
-  const localTest = page.getByRole("button", { name: "测试本机通知" });
-  await page.getByText("通知诊断", { exact: true }).click();
-  await expect(enable).toBeDisabled();
-  await expect(localTest).toBeDisabled();
-  await expect(page.getByRole("status").filter({ hasText: "权限已关闭" })).toBeVisible();
-  const before = lookups;
-  await page.evaluate(async () => {
-    Object.defineProperty(Notification, "permission", { value: "granted" });
-    document.dispatchEvent(new Event("visibilitychange"));
-    await new Promise(resolve => window.setTimeout(resolve, 15));
-    window.dispatchEvent(new Event("focus"));
-    await new Promise(resolve => window.setTimeout(resolve, 15));
-    window.dispatchEvent(new Event("online"));
-  });
-  await expect(page.getByRole("status").filter({ hasText: "未开启" })).toBeVisible();
-  await expect(enable).toBeEnabled();
-  await expect(localTest).toBeEnabled();
-  expect(lookups - before).toBe(1);
-});
 
 async function chatDevice(page: Page, language = "zh", permission: NotificationPermission = "default") {
   const endpoint = "https://push.example.test/chat-device";
@@ -219,7 +144,7 @@ async function chatDevice(page: Page, language = "zh", permission: NotificationP
       getSubscription: async () => active ? subscription : null,
       subscribe: async () => { active = true; sessionStorage.setItem(device, "on"); return subscription; },
     };
-    const reg = { active: {}, pushManager };
+    const reg = { active: { postMessage() {} }, pushManager };
     Object.defineProperty(navigator, "serviceWorker", {
       value: Object.assign(new EventTarget(), {
         getRegistration: async () => reg, register: async () => reg, ready: Promise.resolve(reg),
@@ -251,6 +176,38 @@ async function chatDevice(page: Page, language = "zh", permission: NotificationP
     await route.fulfill({ json: { ok: true, subscriptions, presence: null } });
   });
   return { endpoint, saves, stops };
+}
+
+for (const admin of [true, false]) {
+  test("settings omits language and notification controls and lookups for " + (admin ? "admins" : "members"), async ({ page, app }) => {
+    app.activeSession = { ...session, is_admin: admin };
+    await chatDevice(page, "zh", "granted");
+    const requests: string[] = [];
+    page.on("request", request => {
+      const path = new URL(request.url()).pathname;
+      if (/^\/api\/push\/(diagnostics|subscribe|unsubscribe)$|\/get_schedule_reminder_health_for_member$/.test(path)) {
+        requests.push(path);
+      }
+    });
+    await page.goto("/me");
+    await expect(page.getByRole("heading", { name: "家庭设置", level: 2 })).toBeVisible();
+    const safety = page.locator("#privacy-and-safety");
+    await expect(safety.getByRole("button", { name: "管理我的数据" })).toBeVisible();
+    await expect(safety.getByRole("heading", { name: "管理员操作", level: 4 })).toHaveCount(admin ? 1 : 0);
+    await expect(page.getByRole("heading", { name: "管理员操作", level: 3 })).toHaveCount(0);
+    await expect(safety.getByRole("button", { name: "修改密码", exact: true })).toHaveCount(admin ? 1 : 0);
+    await expect(safety.getByRole("button", { name: /退出登录/ })).toHaveCount(0);
+    await expect(page.getByText(/消息与日程通知|通知诊断|本机通知|提醒健康|开启通知|停止通知|^语言$|跟随系统/)).toHaveCount(0);
+    await expect(page.getByRole("group", { name: "语言" })).toHaveCount(0);
+    await page.evaluate(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("online"));
+      await new Promise(resolve => setTimeout(resolve, 250));
+    });
+    expect(requests).toEqual([]);
+    expect(await page.evaluate(() => performance.getEntriesByName("ask-permission").length)).toBe(0);
+  });
 }
 
 for (const [width, language, label, enable, stop] of [
@@ -303,9 +260,18 @@ for (const [width, language, label, enable, stop] of [
     await expect(turnOff).toBeEnabled();
     expect(saves).toEqual([endpoint, endpoint]);
     await page.keyboard.press("Escape");
-    await page.goto("/settings");
-    await expect(page.getByRole("button", { name: stop, exact: true })).toBeEnabled();
-    await expect(page.getByRole("button", { name: enable, exact: true })).toBeDisabled();
+    await page.goto("/me");
+    const title = { ja: "家族設定", zh: "家庭设置", en: "Family settings" }[language];
+    await expect(page.getByRole("heading", { name: title, level: 2 })).toBeVisible();
+    await expect(page.getByRole("button", { name: stop, exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: enable, exact: true })).toHaveCount(0);
+    await expect(page.getByText(label, { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: /^(言語|语言|Language)$/ })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.goto("/chat");
+    await bell.click();
+    await expect(turnOff).toBeEnabled();
+    expect(saves).toEqual([endpoint, endpoint]);
   });
 }
 
@@ -345,6 +311,14 @@ test("a blocked chat bell explains how to restore permission without requesting 
   const panel = page.getByRole("dialog");
   await expect(panel).toContainText("通知权限已被拒绝");
   await expect(panel.getByRole("button", { name: /开启通知|停止通知/ })).toHaveCount(0);
+  expect(await page.evaluate(() => performance.getEntriesByName("ask-permission").length)).toBe(0);
+  await page.evaluate(() => {
+    Object.defineProperty(Notification, "permission", { value: "granted" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    window.dispatchEvent(new Event("online"));
+  });
+  await expect(panel.getByRole("button", { name: "开启通知", exact: true })).toBeEnabled();
   expect(await page.evaluate(() => performance.getEntriesByName("ask-permission").length)).toBe(0);
   expect([...saves, ...stops]).toEqual([]);
 });

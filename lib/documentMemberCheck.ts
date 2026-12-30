@@ -7,7 +7,7 @@ import { requestMemberValidation, safeRestoreSession, type RestoreSessionResult 
 import { openMemberVisit } from "./memberVisit";
 import { isSupabaseConfigured } from "./supabaseConfig";
 
-type MemberPage = "/notes" | "/album" | "/me" | "/members" | "/settings";
+type MemberPage = "/notes" | "/album" | "/me" | "/members";
 export type EntryPath = "/" | "/chat" | "/schedule" | MemberPage;
 type EntryCheck = {
   path: EntryPath;

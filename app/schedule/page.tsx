@@ -76,6 +76,7 @@ import {
 // Switching view is a primary interaction. Keep these synchronous so a first
 // tap can render without a chunk request or a Suspense fallback.
 import { DayView, MyTodaySection, ScheduleFilters, WeekView } from "./ScheduleExtras";
+import PersonalSchedule, { usePersonalSchedule } from "./PersonalSchedule";
 
 const ScheduleDetailPanel = dynamic(() => import("./ScheduleDetailPanel"), { ssr: false });
 const ScheduleFields = dynamic(() => import("./ScheduleFields"), { ssr: false });
@@ -147,6 +148,7 @@ function ScheduleContent() {
   const [editOrigin, setEditOrigin] = useState("");
   const newButton = useRef<HTMLButtonElement>(null);
   const previousScroll = useRef(0);
+  const createStep = useRef<"editing" | "returning" | null>(null);
 
   function beginWrite(key: string) {
     if (pendingWrites.current.has(key)) return false;
@@ -259,6 +261,8 @@ function ScheduleContent() {
     assigneeFilter !== "all" ||
     typeFilter !== "all" ||
     visibilityFilter !== "all";
+  const showSummary = viewMode === "month" && !searchOpen && !hasActiveFilters && !openOnly;
+  const { dashboard, failed: summaryFailed, refresh: refreshSummary } = usePersonalSchedule(session, showSummary);
   const myOpenTodayItems = useMemo(
     () =>
       myTodayItems.filter(
@@ -283,8 +287,22 @@ function ScheduleContent() {
     }
   }, [hasActiveFilters, assigneeFilter, typeFilter, visibilityFilter]);
 
+  // Back from the local create step stays on this calendar. Only the step marker
+  // belongs in history. The form and its contents stay in component state.
+  const handleCreateBack = useEffectEvent(() => {
+    if (!createStep.current) return false;
+    if (createStep.current === "editing" &&
+        (pendingWrites.current.has("create") || !mayDiscard(createDirty))) {
+      window.history.pushState({ scheduleCreate: true }, "");
+    } else {
+      restoreCalendar();
+    }
+    return true;
+  });
+
   useEffect(() => {
     const readUrlState = () => {
+      if (window.location.pathname !== "/schedule" || handleCreateBack()) return;
       const next = readScheduleLocation(new URLSearchParams(window.location.search));
       setOpenOnly(next.openOnly);
       setViewMode(next.view);
@@ -310,7 +328,7 @@ function ScheduleContent() {
 
   useEffect(() => {
     // A normalization redirect must not retire the document validation.
-    if (!session || window.location.pathname !== "/schedule") return;
+    if (!session || showForm || window.location.pathname !== "/schedule") return;
     const params = new URLSearchParams();
     if (origin.source) params.set("from", origin.source);
     params.set("view", viewMode);
@@ -318,9 +336,7 @@ function ScheduleContent() {
     if (debouncedSearchText) params.set("q", debouncedSearchText);
     if (assigneeFilter !== "all") params.set("assignee", assigneeFilter);
     if (typeFilter !== "all") params.set("type", typeFilter);
-    if (visibilityFilter !== "all") {
-      params.set("visibility", visibilityFilter);
-    }
+    if (visibilityFilter !== "all") params.set("visibility", visibilityFilter);
     if (queryItemId) params.set("item", queryItemId);
     if (origin.source === "members" && origin.fromMe) params.set("membersFrom", "me");
     if (openOnly) params.set("open", "1");
@@ -335,6 +351,7 @@ function ScheduleContent() {
     queryItemId,
     origin,
     session,
+    showForm,
     openOnly,
     selectedDate,
     typeFilter,
@@ -367,10 +384,7 @@ function ScheduleContent() {
       const todayRowsPromise = shouldReuseRangeForToday
         ? rowsPromise
         : listScheduleItems(active, todayStart, todayEnd);
-      return Promise.all([
-        rowsPromise,
-        todayRowsPromise,
-      ]);
+      return Promise.all([rowsPromise, todayRowsPromise]);
     },
     [assigneeFilter, debouncedSearchText, hasActiveFilters, range, typeFilter, visibilityFilter],
   );
@@ -453,7 +467,9 @@ function ScheduleContent() {
     const background = options?.background ?? false;
     if (background && Date.now() < refreshRetryRef.current.retryAt) return;
     if (background && itemsRequestPendingRef.current) return;
-    const isCurrent = readRequestsRef.current.items.begin();
+    const isLatest = readRequestsRef.current.items.begin();
+    const context = captureMessageCacheContext(session);
+    const isCurrent = () => isLatest() && isMessageContextCurrent(context);
     itemsRequestPendingRef.current = true;
     if (!background && !firstRange.current) setItemsLoading(true);
     try {
@@ -742,13 +758,14 @@ function ScheduleContent() {
         pendingScheduleRefreshRef.current = false;
         scheduleRefreshTimerRef.current = null;
         void refreshItems({ background: true });
+        void refreshSummary(true);
         const currentSelectedId = selectedItemIdRef.current;
         if (currentSelectedId) {
           void refreshSelectedScheduleDetail(currentSelectedId);
         }
       }, 180);
     },
-    [refreshItems, refreshSelectedScheduleDetail],
+    [refreshItems, refreshSelectedScheduleDetail, refreshSummary],
   );
 
   useEffect(() => {
@@ -897,6 +914,21 @@ function ScheduleContent() {
 
   function cancelCreate() {
     if (pendingWrites.current.has("create") || !mayDiscard(createDirty)) return;
+    finishCreate();
+  }
+
+  function finishCreate() {
+    if (createStep.current === "returning") return;
+    if (createStep.current === "editing" && window.history.state?.scheduleCreate) {
+      createStep.current = "returning";
+      window.history.back();
+      return;
+    }
+    restoreCalendar();
+  }
+
+  function restoreCalendar() {
+    createStep.current = null;
     setShowForm(false);
     requestAnimationFrame(() => {
       if (!newButton.current) return;
@@ -945,10 +977,10 @@ function ScheduleContent() {
       if (creationNotification) {
         notifyScheduleCollaboration(createdItemId, creationNotification);
       }
-      setShowForm(false);
+      finishCreate();
       setForm(defaultFormState(session));
       toast.success(t("scheduleCreateSuccess"));
-      await refreshItems();
+      await Promise.all([refreshItems(), refreshSummary()]);
     } catch (err) {
       toast.error(humanizeError(err, language) || t("scheduleCreateFailed"));
     } finally {
@@ -963,7 +995,12 @@ function ScheduleContent() {
     if (!beginWrite(writeKey)) return;
     try {
       await setScheduleItemStatus(session, item.id, nextStatus);
-      await refreshItems();
+      await Promise.all([
+        refreshItems(),
+        refreshSummary(),
+        // A summary item can fall outside the visible calendar and today's list.
+        showSummary ? refreshSelectedScheduleDetail(item.id) : undefined,
+      ]);
     } catch (err) {
       toast.error(humanizeError(err, language) || t("scheduleUpdateFailed"));
     } finally {
@@ -1006,7 +1043,7 @@ function ScheduleContent() {
       const savedItemId = recurrenceChanged
         ? await replaceScheduleItemRecurrence(session, payload)
         : (await updateScheduleItem(session, payload), selectedItem.id);
-      await refreshItems();
+      await Promise.all([refreshItems(), refreshSummary()]);
       if (detailVisitRef.current === visit && detailTargetIdRef.current === selectedItem.id) {
         editModeRef.current = false;
         setEditMode(false);
@@ -1059,7 +1096,7 @@ function ScheduleContent() {
     if (!beginWrite(writeKey)) return;
     try {
       await deleteScheduleItem(session, item.id, recurrenceScope);
-      await refreshItems();
+      await Promise.all([refreshItems(), refreshSummary()]);
       if (detailTargetIdRef.current === item.id) {
         closeDetails();
       }
@@ -1288,11 +1325,6 @@ function ScheduleContent() {
     setSelectedDate((current) => shiftDateForView(current, viewMode, 1));
   }
 
-  function handleViewModeChange(mode: ScheduleViewMode) {
-    setShowForm(false);
-    setViewMode(mode);
-  }
-
   function handleTodayRange() {
     setSelectedDate(startOfDay(new Date()));
   }
@@ -1303,9 +1335,11 @@ function ScheduleContent() {
   }, []);
 
   function handleQuickAdd(date: Date = selectedDate) {
-    if (!session) return;
+    if (!session || createStep.current) return;
     const initial = defaultFormStateForDate(session, date);
     previousScroll.current = window.scrollY;
+    window.history.pushState({ scheduleCreate: true }, "");
+    createStep.current = "editing";
     setForm(initial);
     setCreateOrigin(JSON.stringify(initial));
     setShowForm(true);
@@ -1347,17 +1381,22 @@ function ScheduleContent() {
 
   return (
     <div className="app-page schedule-page">
-      <header className="mb-3 flex items-center gap-2">
-        <Link
-          href={origin.href}
-          onNavigate={(event) => {
-            if (pendingWrites.current.has("create") || !mayDiscard(createDirty)) event.preventDefault();
-          }}
-          className="tool-icon-button !bg-white"
-          aria-label={t(origin.label)}
-        >
-          <ArrowLeftIcon className="tool-icon" aria-hidden="true" />
-        </Link>
+      <header className="mb-3 flex items-center gap-[8px]">
+        {showForm ? (
+          <button
+            type="button"
+            className="tool-icon-button !bg-white"
+            disabled={busy === "create"}
+            aria-label={t("scheduleBackToCalendar")}
+            onClick={cancelCreate}
+          >
+            <ArrowLeftIcon className="tool-icon" aria-hidden="true" />
+          </button>
+        ) : (
+          <Link href={origin.href} className="tool-icon-button !bg-white" aria-label={t(origin.label)}>
+            <ArrowLeftIcon className="tool-icon" aria-hidden="true" />
+          </Link>
+        )}
         <div className="min-w-0 flex-1">
           <h1 className="page-title truncate">
             {t("scheduleTitle")}
@@ -1372,14 +1411,14 @@ function ScheduleContent() {
         {!showForm ? (
           <button
             type="button"
-            className="native-press inline-flex min-h-11 shrink-0 items-center gap-1 rounded-xl px-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-50 focus-visible:ring-2 focus-visible:ring-brand-600"
+            className="schedule-search native-press inline-flex min-h-11 shrink-0 items-center gap-1 rounded-xl px-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-50 focus-visible:ring-2 focus-visible:ring-brand-600"
             disabled={loading}
             aria-expanded={searchOpen}
             aria-label={t("scheduleSearch")}
             onClick={() => setSearchOpen((open) => !open)}
           >
             <MagnifyingGlassIcon className="h-5 w-5" aria-hidden="true" />
-            {hasActiveFilters || openOnly ? t("scheduleFiltersActive") : t("scheduleSearchShort")}
+            <span>{hasActiveFilters || openOnly ? t("scheduleFiltersActive") : t("scheduleSearchShort")}</span>
           </button>
         ) : null}
         <button
@@ -1427,7 +1466,16 @@ function ScheduleContent() {
             />
           ) : null}
 
-          {!searchOpen && !assigneeUnavailable && myOpenTodayItems.length > 0 &&
+          <div className="view-switch mb-1.5 grid-cols-3">
+            {VIEW_MODES.map((mode) => (
+              <button key={mode} type="button" aria-pressed={viewMode === mode}
+                onClick={() => setViewMode(mode)}>
+                {viewModeLabel(mode, t)}
+              </button>
+            ))}
+          </div>
+
+          {viewMode !== "month" && !searchOpen && !assigneeUnavailable && myOpenTodayItems.length > 0 &&
             !(viewMode === "day" && toDateKey(selectedDate) === toDateKey(new Date()) && !hasActiveFilters) && (
             <MyTodaySection items={myOpenTodayItems} t={t} language={language} onOpen={openScheduleItem} />
           )}
@@ -1437,7 +1485,6 @@ function ScheduleContent() {
             selectedDate={selectedDate}
             t={t}
             language={language}
-            onViewModeChange={handleViewModeChange}
             onSelectDate={setSelectedDate}
             onPrevious={handlePreviousRange}
             onNext={handleNextRange}
@@ -1518,6 +1565,15 @@ function ScheduleContent() {
             onQuickAdd={() => handleQuickAdd(selectedDate)}
             onToggle={handleToggleStatus}
             onDelete={handleDelete}
+          />
+        )}
+        {showSummary && !itemsLoading && !rangeFailed && (
+          <PersonalSchedule
+            dashboard={dashboard}
+            today={myOpenTodayItems}
+            failed={summaryFailed}
+            onRetry={() => void refreshSummary()}
+            onOpen={openScheduleItem}
           />
         )}
       </section>
@@ -1605,7 +1661,6 @@ function ScheduleRangeControl({
   selectedDate,
   t,
   language,
-  onViewModeChange,
   onSelectDate,
   onPrevious,
   onNext,
@@ -1615,7 +1670,6 @@ function ScheduleRangeControl({
   selectedDate: Date;
   t: ReturnType<typeof useLanguage>["t"];
   language: ReturnType<typeof useLanguage>["language"];
-  onViewModeChange: (mode: ScheduleViewMode) => void;
   onSelectDate: (date: Date) => void;
   onPrevious: () => void;
   onNext: () => void;
@@ -1629,25 +1683,8 @@ function ScheduleRangeControl({
   const holiday = viewMode !== "month" ? getJapanHoliday(selectedDate) : null;
 
   return (
-    <section className="mb-2">
-      <div className="grid grid-cols-3 gap-1 rounded-2xl bg-white p-1">
-        {VIEW_MODES.map((mode) => (
-          <button
-            key={mode}
-            type="button"
-            className={`min-h-11 rounded-xl text-sm font-semibold transition ${
-              viewMode === mode
-                ? "bg-brand-500 text-brand-950"
-                : "text-slate-600 hover:bg-brand-50"
-            }`}
-            aria-pressed={viewMode === mode}
-            onClick={() => onViewModeChange(mode)}
-          >
-            {viewModeLabel(mode, t)}
-          </button>
-        ))}
-      </div>
-      <div className="mt-1.5 flex items-center gap-1">
+    <section className="schedule-range mb-2">
+      <div className="flex items-center gap-1">
         <button
           type="button"
           className="tool-icon-button !bg-white"

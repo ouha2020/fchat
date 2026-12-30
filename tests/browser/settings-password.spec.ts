@@ -4,13 +4,13 @@ import { expect, test } from "./fixtures";
 async function openPasswordDialog(page: Page) {
   const owner = { id: "80000000-0000-4000-8000-000000000001", email: "owner@example.invalid" };
   await page.addInitScript((user) => {
-    if (location.pathname !== "/settings") return;
+    if (location.pathname !== "/me") return;
     localStorage.setItem("family-chat:auth", JSON.stringify({
       access_token: "synthetic-owner", refresh_token: "synthetic-refresh",
       expires_at: Math.floor(Date.now() / 1000) + 3600, user,
     }));
   }, owner);
-  await page.goto("/settings");
+  await page.goto("/me");
   await page.getByRole("button", { name: "修改密码", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "修改密码" });
   const password = dialog.getByLabel("新密码", { exact: true });
@@ -23,12 +23,12 @@ const auth = "http://127.0.0.1:4319/auth/v1";
 
 test("opening the password dialog still requires an admin and a signed-in owner account", async ({ page, app }) => {
   const change = page.getByRole("button", { name: "修改密码", exact: true });
-  await page.goto("/settings");
+  await page.goto("/me");
   await change.click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   app.activeSession = { ...app.activeSession, is_admin: false };
-  await page.goto("/settings");
+  await page.goto("/me");
   await expect(page.getByText(/身份保存在此浏览器中/)).toBeVisible();
   await expect(change).toHaveCount(0);
 });
@@ -73,7 +73,7 @@ test("password update waits for one response, allows cancellation after failure 
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page).toHaveURL(/\/me$/);
   expect(attempts).toBe(1);
 });
 
@@ -116,7 +116,7 @@ for (const width of [360, 390, 430]) {
     await expect(password).toHaveValue("Synthetic-A");
     await expect(confirm).toHaveValue("Synthetic-A");
     await expect(password).toHaveAttribute("type", "password");
-    await expect(page).toHaveURL(/\/settings$/);
+    await expect(page).toHaveURL(/\/me$/);
     expect(signOuts).toBe(0);
     expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth &&
       el.getBoundingClientRect().bottom <= innerHeight && el.getBoundingClientRect().top >= 0)).toBe(true);

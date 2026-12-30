@@ -86,7 +86,7 @@ test("guardian explicitly confirms the invitation, can hide and revoke it", asyn
     access_token: "synthetic-owner", refresh_token: "synthetic-refresh", expires_at: Math.floor(Date.now()/1000)+3600,
     user: { id: "80000000-0000-4000-8000-000000000001", email: "fixture@example.invalid" },
   })));
-  await page.goto("/settings");
+  await page.goto("/me");
   const invite = page.getByRole("button", { name: /邀请 12/ });
   await invite.click();
   const issue = page.getByRole("button", { name: "同意并生成邀请码" });
@@ -107,7 +107,7 @@ test("guardian explicitly confirms the invitation, can hide and revoke it", asyn
 
 test("deletion request does not log out, withdrawal clears membership", async ({ page, app }) => {
   app.activeSession = member;
-  await page.goto("/settings");
+  await page.goto("/me");
   await page.getByRole("button", { name: "管理我的数据" }).click();
   await expect(page.getByRole("button", { name: /邀请 12/ })).toHaveCount(0);
   for (const name of ["申请删除我的数据", "退出家庭并停止使用"]) {
@@ -157,7 +157,7 @@ test("private confirmation names the only recipient before photo upload", async 
 });
 
 test("owner member credentials alone cannot issue a guardian invitation", async ({ page, app }) => {
-  await page.goto("/settings");
+  await page.goto("/me");
   await page.getByRole("button", { name: /邀请 12/ }).click();
   await page.locator("#guardian-name").fill("Test");
   await page.getByRole("checkbox", { name: /监护人/ }).check();
@@ -179,7 +179,7 @@ test("missing privacy RPC does not silently upload a photo", async ({ page, app 
 for (const lang of ["ja", "en"] as const) {
   test(`guardian guidance and details reflow on a narrow screen in ${lang}`, async ({ page }) => {
     await page.addInitScript(language => localStorage.setItem("family-chat:language", language), lang);
-    await page.goto("/settings");
+    await page.goto("/me");
     await page.getByRole("button", { name: lang === "ja" ? /子どもを招待/ : /Invite a child/ }).click();
     const form = page.locator("form").filter({ has: page.locator("#guardian-name") });
     await form.locator("summary").click();

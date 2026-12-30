@@ -11,7 +11,6 @@ import type {
   ScheduleContextEvent,
   ScheduleRecurrenceScope,
   ScheduleRecurrenceRule,
-  ScheduleReminderHealth,
   ScheduleReminderOffset,
   ScheduleReminderStatus,
   ScheduleItem,
@@ -347,18 +346,6 @@ export async function snoozeScheduleReminder(
   return data as string;
 }
 
-export async function getScheduleReminderHealth(
-  session: LocalSession,
-): Promise<ScheduleReminderHealth> {
-  const sb = getSupabase();
-  const { data, error } = await sb.rpc("get_schedule_reminder_health_for_member", {
-    p_member_id: session.member_id,
-    p_member_token: session.member_token,
-  });
-  if (error) throw error;
-  return normalizeReminderHealth(data);
-}
-
 export async function respondScheduleAssignment(
   session: LocalSession,
   scheduleItemId: string,
@@ -501,18 +488,5 @@ function normalizeReminderStatus(value: unknown): ScheduleReminderStatus {
     rules: normalizeReminderOffsets(raw.rules),
     current_member_delivery: raw.current_member_delivery ?? null,
     deliveries: Array.isArray(raw.deliveries) ? raw.deliveries : [],
-  };
-}
-
-function normalizeReminderHealth(value: unknown): ScheduleReminderHealth {
-  const raw = (value ?? {}) as Partial<ScheduleReminderHealth>;
-  return {
-    pending: Number(raw.pending ?? 0),
-    sent: Number(raw.sent ?? 0),
-    failed: Number(raw.failed ?? 0),
-    gone: Number(raw.gone ?? 0),
-    skipped: Number(raw.skipped ?? 0),
-    private_failed: Number(raw.private_failed ?? 0),
-    recentFailures: Array.isArray(raw.recentFailures) ? raw.recentFailures : [],
   };
 }

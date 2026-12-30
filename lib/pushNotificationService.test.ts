@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LocalSession } from "@/lib/authLocal";
 import { summarizePushEndpoint } from "@/lib/pushEndpointServer";
 import {
-  checkPushSubscriptionHealth, currentPushEndpoint, DEFAULT_PUSH_PREFERENCES,
-  fetchPushDiagnostics, isPushReady, requestMessagePush, resolveChatPushState, savePushPreferences, subscribeToPush, unsubscribePush,
+  checkPushSubscriptionHealth, DEFAULT_PUSH_PREFERENCES,
+  requestMessagePush, resolveChatPushState, savePushPreferences, subscribeToPush, unsubscribePush,
 } from "@/lib/pushNotificationService";
 import { installLocalSession } from "@/tests/helpers/localSession";
 
@@ -109,11 +109,8 @@ function androidPush(expirationTime: number | null = null) {
 
 describe("push subscription health", () => {
   it("keeps diagnostics credentials out of the URL and disables HTTP caching", async () => {
-    const fetcher = vi.fn().mockResolvedValue(Response.json({ ok: true, subscriptions: [], presence: null }));
-    vi.stubGlobal("fetch", fetcher);
-    vi.stubGlobal("navigator", { userAgent: "test" });
-    Object.assign(window, { matchMedia: () => ({ matches: false }) });
-    await fetchPushDiagnostics(session);
+    const { fetcher } = androidPush();
+    await checkPushSubscriptionHealth(session, { force: true });
     expect(fetcher).toHaveBeenCalledWith("/api/push/diagnostics", expect.objectContaining({
       method: "POST", cache: "no-store", body: JSON.stringify({ memberId: session.member_id, memberToken: session.member_token }),
     }));
@@ -141,7 +138,7 @@ describe("push subscription health", () => {
   it("reports failed diagnostics instead of pretending the server has no subscriptions", async () => {
     const { fetcher } = androidPush();
     fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
-    await expect(fetchPushDiagnostics(session)).rejects.toThrow();
+    await expect(checkPushSubscriptionHealth(session, { force: true })).rejects.toThrow("push_diagnostics_failed");
   });
 
   it("does not disable other devices when the local subscription disappears", async () => {
@@ -156,14 +153,15 @@ describe("push subscription health", () => {
     const active = { ...disabled, enabled: true, disabled_at: null, disabled_reason: null };
     const other = { ...active, endpointFingerprint: "other", last_notified_at: "2026-01-02T00:00:00Z" };
     fetcher.mockResolvedValueOnce(Response.json({ ok: true, subscriptions: [other, disabled] }));
-    const diagnostics = await fetchPushDiagnostics(session);
-    expect(currentPushEndpoint(diagnostics)).toEqual(disabled);
-    expect(isPushReady(diagnostics)).toBe(false);
-    const ready = { ...diagnostics, serverSubscriptions: [{ ...diagnostics.serverSubscriptions[1], ...active }] };
-    expect(isPushReady(ready)).toBe(true);
-    expect(isPushReady({ ...ready, permission: "denied" })).toBe(false);
-    expect(isPushReady({ ...ready, subscriptionExpiration: 1 })).toBe(false);
-    expect(isPushReady({ ...ready, serverSubscriptions: [{ ...ready.serverSubscriptions[0], messages_enabled: false }] })).toBe(false);
+    await expect(resolveChatPushState(session)).resolves.toMatchObject({ enabled: false });
+    fetcher.mockResolvedValueOnce(Response.json({ ok: true, subscriptions: [{ ...active, messages_enabled: false }] }));
+    await expect(resolveChatPushState(session)).resolves.toMatchObject({ enabled: false });
+    fetcher.mockResolvedValueOnce(Response.json({ ok: true, subscriptions: [other, active] }));
+    await expect(resolveChatPushState(session)).resolves.toMatchObject({ enabled: true });
+    vi.stubGlobal("Notification", { permission: "denied" });
+    await expect(resolveChatPushState(session)).resolves.toMatchObject({ enabled: false });
+    androidPush(1);
+    await expect(resolveChatPushState(session)).resolves.toMatchObject({ enabled: false });
   });
 
   it("never reuses the rejected endpoint if the browser cannot replace it", async () => {

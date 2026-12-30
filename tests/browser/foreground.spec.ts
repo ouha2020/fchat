@@ -161,8 +161,8 @@ test("chat navigation keeps presence active and an actual hide sends one inactiv
   await expect.poll(() => states.includes("chat+")).toBe(true);
   await page.locator('a[href="/me"]').first().click();
   await expect.poll(() => states.includes("me+")).toBe(true);
-  await page.locator('a[href="/settings?from=me"]').first().click();
-  await expect.poll(() => states.includes("settings+")).toBe(true);
+  await expect(page.locator("#settings-heading")).toBeVisible();
+  expect(states).not.toContain("settings+");
   await page.locator('a[href="/chat"]').first().click();
   await expect(page.locator("[data-message-id]")).toHaveCount(3);
   await expect.poll(() => states.at(-1)).toBe("chat+");
@@ -263,22 +263,23 @@ test("navigating across member routes emits no inactive presence and keeps one r
     await route.fulfill({ json: { ok: true } });
   });
   await page.goto("/me");
-  await expect(page.locator('a[href="/schedule?from=me"]')).toBeVisible();
+  await expect(page.locator("#settings-heading")).toBeVisible();
   const reminderChannels = () => app.channels.filter(c => c.topic.includes("schedule-reminder-notifier"));
   await expect.poll(() => reminderChannels().length).toBe(1);
   const initialChannel = reminderChannels()[0];
 
-  await page.locator('a[href="/schedule?from=me"]').click();
-  await expect(page).toHaveURL(/\/schedule\?from=me/);
+  await page.locator('a[href="/chat"]').first().click();
+  await page.locator('a[href="/schedule"]').first().click();
+  await expect(page).toHaveURL(/\/schedule/);
   await expect.poll(() => presence.some(p => p.currentPage === "schedule" && p.isActive === true)).toBe(true);
   expect(reminderChannels()).toHaveLength(1);
   expect(reminderChannels()[0]).toBe(initialChannel);
 
   await page.goBack();
-  await expect(page).toHaveURL(/\/me$/);
-  await expect(page.locator('a[href="/members?from=me"]')).toBeVisible();
-  await page.locator('a[href="/members?from=me"]').click();
-  await expect(page).toHaveURL(/\/members\?from=me/);
+  await expect(page).toHaveURL(/\/chat$/);
+  await page.locator(".chat-family-trigger").click();
+  await page.getByRole("dialog").locator('a[href="/members"]').click();
+  await expect(page).toHaveURL(/\/members$/);
   await expect.poll(() => presence.some(p => p.currentPage === "members" && p.isActive === true)).toBe(true);
   expect(reminderChannels()).toHaveLength(1);
   expect(reminderChannels()[0]).toBe(initialChannel);

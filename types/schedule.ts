@@ -175,23 +175,3 @@ export interface ScheduleReminderStatus {
   current_member_delivery: ScheduleReminderDelivery | null;
   deliveries: ScheduleReminderDelivery[];
 }
-
-export interface ScheduleReminderHealthFailure {
-  deliveryId: string;
-  status: "failed" | "gone";
-  reminderKind: ScheduleReminderKind;
-  errorStatus: number | null;
-  attemptCount: number;
-  nextRetryAt: string | null;
-  updatedAt: string | null;
-}
-
-export interface ScheduleReminderHealth {
-  pending: number;
-  sent: number;
-  failed: number;
-  gone: number;
-  skipped: number;
-  private_failed: number;
-  recentFailures: ScheduleReminderHealthFailure[];
-}

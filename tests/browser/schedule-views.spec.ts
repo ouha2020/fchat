@@ -1,13 +1,15 @@
-import { expect, test } from "./fixtures";
+import { expect, itemA, session, test } from "./fixtures";
 
 const search = "search_schedule_items_for_member";
 const members = "list_family_members_for_member";
+const dashboard = "get_personal_dashboard_for_member";
 const schedule = "/schedule?view=month&date=2026-10-05";
 
 for (const [url, rpc] of [
   [schedule, search],
   ["/album", "list_album_items"],
-  ["/me", "get_personal_dashboard_for_member"],
+  ["/me", members],
+  ["/schedule", dashboard],
   ["/members", members],
   ["/settings", "get_family_settings_for_member"],
 ] as const) {
@@ -89,4 +91,102 @@ test("a late month cannot replace the next range or trigger an RSC navigation", 
   await expect(page.getByText("回归日程 A", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("过期范围")).toHaveCount(0);
   expect(requests).toEqual([]);
+});
+
+for (const [language, width, heading, next] of [
+  ["zh", 360, "今天我负责", "下一页"],
+  ["ja", 390, "今日の担当", "次へ"],
+  ["en", 430, "Assigned to me today", "Next"],
+] as const) {
+  test("personal groups follow the calendar without a fourth tab in " + language, async ({ page, app }) => {
+    await page.setViewportSize({ width, height: 760 });
+    await page.addInitScript(lang => localStorage.setItem("family-chat:language", lang), language);
+    app.hold(dashboard, { data: { upcoming: [{ ...app.items[0], title: "接孩子放学", visibility: "private" }] } }).release();
+    await page.goto(schedule);
+    const tabs = page.locator(".view-switch");
+    await expect(tabs.getByRole("button")).toHaveCount(3);
+    await expect(tabs.getByRole("button").first()).toHaveAttribute("aria-pressed", "true");
+    const summary = page.locator(".personal-schedule");
+    await expect(summary.getByRole("heading", { level: 2 })).toHaveCount(4);
+    await expect(page.getByRole("heading", { name: heading, exact: true })).toHaveCount(1);
+    expect(await summary.evaluate(node => !!node.previousElementSibling?.querySelector(".grid-cols-7"))).toBe(true);
+    expect(app.count(dashboard)).toBe(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await tabs.getByRole("button").evaluateAll(buttons =>
+      buttons.every(button => button.clientHeight >= 44 && button.scrollWidth <= button.clientWidth))).toBe(true);
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await page.locator("header h1, .view-switch button, .personal-schedule button").evaluateAll(nodes =>
+      nodes.every(node => node.clientWidth > 0 && node.scrollWidth <= node.clientWidth + 1))).toBe(true);
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+    await page.getByRole("button", { name: next, exact: true }).click();
+    await expect(page).toHaveURL(/view=month&date=2026-11-/);
+    await expect(summary.getByRole("heading", { level: 2 })).toHaveCount(4);
+    expect(app.count(dashboard)).toBe(1);
+  });
+}
+
+test("personal schedule can retry in place and shows all four empty groups", async ({ page, app }) => {
+  app.hold(dashboard, { status: 400, data: { message: "fixture-dashboard-error" } }).release();
+  await page.goto(schedule);
+  await expect(page.getByText("回归日程 A", { exact: true }).first()).toBeVisible();
+  await page.getByRole("alert").getByRole("button", { name: "重试" }).click();
+  for (const label of [
+    "今天没有需要你负责的日程", "暂时没有即将开始的日程", "还没有你创建的日程", "最近还没有完成记录",
+  ]) {
+    await expect(page.getByText(label, { exact: true })).toBeVisible();
+  }
+  expect(app.count("validate_member")).toBe(1);
+  expect(app.count(dashboard)).toBe(2);
+  expect(app.count(search)).toBe(1);
+  expect(app.count("list_schedule_items_for_member")).toBe(1);
+});
+
+test("opening and completing a private item returns to the same personal schedule", async ({ page, app }) => {
+  await page.clock.setFixedTime(new Date("2026-10-05T08:00:00Z"));
+  const event = { ...app.items[0], visibility: "private" as const, assignee_member_id: session.member_id,
+    assignee_nickname: session.nickname, title: "接孩子放学" };
+  app.items = [event];
+  const groups = { today_assigned: [event], upcoming: [], created_by_me: [], recent_done: [] };
+  app.hold(dashboard, { data: groups }).release();
+  await page.goto(schedule);
+  const row = page.locator(".personal-schedule").getByRole("button", { name: /接孩子放学.*私人/ });
+  await row.press("Enter");
+  const sheet = page.getByRole("dialog");
+  await expect(sheet.getByRole("heading", { name: event.title, exact: true })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp("view=month.*item=" + itemA));
+  expect(app.count("get_schedule_item_for_member")).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(row).toBeFocused();
+  await row.click();
+  const done = { ...event, status: "done" as const };
+  await expect(sheet.getByRole("button", { name: "标记完成", exact: true })).toBeEnabled();
+  app.items = [done];
+  app.hold(dashboard, { data: { ...groups, today_assigned: [], recent_done: [done] } }).release();
+  await sheet.getByRole("button", { name: "标记完成", exact: true }).click();
+  await expect(sheet.getByRole("button", { name: "恢复", exact: true })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(page).not.toHaveURL(/item=/);
+  await expect(page.locator(".view-switch button").first()).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("今天没有需要你负责的日程")).toBeVisible();
+  await expect(page.locator(".personal-schedule section").filter({ has: page.getByRole("heading", { name: "最近完成" }) })
+    .getByRole("button", { name: /接孩子放学/ })).toBeFocused();
+});
+
+test("late summaries cannot replace the calendar or drop its date and filters", async ({ page, app }) => {
+  const pending = app.hold(dashboard, { data: { upcoming: [{ ...app.items[0], title: "过期日程" }] } });
+  try {
+    await page.goto(schedule);
+    await pending.arrived;
+    await expect(page.getByText("回归日程 A", { exact: true }).first()).toBeVisible();
+    await page.getByRole("button", { name: "搜索日程", exact: true }).click();
+    await page.getByPlaceholder("搜索标题或备注").fill("回归");
+    await expect(page).toHaveURL(/view=month&date=2026-10-05.*q=/);
+  } finally {
+    pending.release();
+  }
+  await pending.finished;
+  await expect(page.locator(".personal-schedule")).toHaveCount(0);
+  await expect(page.getByText("过期日程")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "月", exact: true })).toHaveAttribute("aria-pressed", "true");
 });

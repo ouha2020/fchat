@@ -34,8 +34,8 @@ const VISUALS: Record<EffectId, VisualConfig> = {
     emojis: ["🎉", "🎊", "🎈", "🪅"],
     count: 40,
     background:
-      "bg-gradient-to-br from-amber-200/60 via-emerald-100/50 to-sky-100/40",
-    captionClass: "text-emerald-700",
+      "bg-gradient-to-br from-amber-200/60 via-brand-100/50 to-sky-100/40",
+    captionClass: "text-brand-700",
     durationMs: 4500,
   },
   money: {

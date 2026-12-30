@@ -203,12 +203,12 @@ export default function ChatMessage({
     return (
       <div className="flex w-full justify-start py-1" {...actionHandlers}>
         <div
-          className={`flex min-w-0 max-w-[86%] items-start gap-2 rounded-3xl bg-emerald-50/95 px-3 py-2.5 text-sm text-slate-800 shadow-sm ring-1 ring-white/80 sm:max-w-md ${actionClass} ${highlightClass}`}
+          className={`flex min-w-0 max-w-[86%] items-start gap-2 rounded-3xl bg-brand-50/95 px-3 py-2.5 text-sm text-slate-800 shadow-sm ring-1 ring-white/80 sm:max-w-md ${actionClass} ${highlightClass}`}
         >
           <Xiaoya className="h-9 w-9 bg-white" pose="smile" />
           <div className="min-w-0 flex-1">
             <div className={`${messageMetaClass} min-w-0`}>
-              <span className="min-w-0 truncate font-semibold text-emerald-700">{t("xiaoyaName")} · {t("keeperName")}</span>
+              <span className="min-w-0 truncate font-semibold text-brand-700">{t("xiaoyaName")} · {t("keeperName")}</span>
               {time}
             </div>
             <div className="mt-1 whitespace-pre-wrap break-words leading-6">
@@ -224,7 +224,7 @@ export default function ChatMessage({
     const tone = getSystemMessageTone(message);
     const toneClass =
       tone === "joined"
-        ? "bg-emerald-50/95 text-emerald-700 shadow-sm ring-1 ring-white/80"
+        ? "bg-brand-50/95 text-brand-700 shadow-sm ring-1 ring-white/80"
         : tone === "left"
           ? "bg-white/80 text-slate-600 shadow-sm ring-1 ring-white/80"
           : "bg-white/70 text-slate-600 shadow-sm ring-1 ring-white/70";

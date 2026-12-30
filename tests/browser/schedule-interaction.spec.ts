@@ -243,3 +243,39 @@ test("recurring private edits respect the chosen scope and deletion still requir
   expect(app.count(write)).toBe(1);
   expect(app.count("delete_schedule_item")).toBe(0);
 });
+
+test("the create arrow preserves the calendar and prompts before discarding changes", async ({ page }) => {
+  await page.goto("/schedule?view=week&date=" + date + "&assignee=" + session.member_id);
+  const header = page.locator("header");
+  const add = header.getByRole("button", { name: "新建", exact: true });
+  const back = header.getByRole("button", { name: "返回家庭日程" });
+  await add.click();
+  await expect(header.getByRole("link", { name: "返回聊天" })).toHaveCount(0);
+  const title = page.locator("[data-schedule-fields] input").first();
+  await title.fill("家庭聚餐");
+  page.once("dialog", dialog => dialog.dismiss());
+  await back.click();
+  await expect(title).toHaveValue("家庭聚餐");
+  page.once("dialog", dialog => dialog.accept());
+  await back.click();
+  await expect(add).toBeFocused();
+  await expect(page).toHaveURL(new RegExp("view=week&date=" + date + "&assignee=" + session.member_id));
+  await expect(page.getByRole("button", { name: "周", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "我负责", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("browser Back after the plus closes only the new schedule form", async ({ page }) => {
+  await page.goto("/chat");
+  await page.goto("/schedule?view=month&date=" + date);
+  const header = page.locator("header");
+  const add = header.getByRole("button", { name: "新建", exact: true });
+  await add.click();
+  await expect(header.getByRole("button", { name: "返回家庭日程" })).toBeVisible();
+  await page.goBack();
+  await expect(add).toBeFocused();
+  await expect(page).toHaveURL(/\/schedule\?view=month&date=2026-10-05/);
+  await expect(page.locator(".personal-schedule")).toBeVisible();
+  await expect(header.getByRole("link", { name: "返回聊天" })).toHaveAttribute("href", "/chat");
+  await page.goBack();
+  await expect(page).toHaveURL(/\/chat/);
+});

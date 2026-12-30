@@ -2,7 +2,7 @@
 .nt-board, .nt-sheet {
   --paper: #fffdf7;
   --line: #e4e7db;
-  --grass: #37632b;
+  --grass: theme('colors.brand.700');
   color: #223322;
   overflow-wrap: anywhere;
   accent-color: #477933;
@@ -219,7 +219,7 @@
 }
 .nt-tabs .nt-segment { background: white; }
 .nt-tabs .nt-segment button { flex: 1 1 0; min-width: 0; padding: 0 3px; }
-.nt-tabs .nt-segment button[aria-pressed=true] { background: #b5de75; color: #263917; }
+.nt-tabs .nt-segment button[aria-pressed=true] { @apply bg-brand-500 text-brand-950; }
 .nt-tabs > .choice-button { max-width: 6.5rem; white-space: normal; overflow-wrap: anywhere; }
 .nt-categories { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); margin-top: .5rem; }
 .nt-categories button { min-width: 0; padding: 6px; overflow-wrap: anywhere; }

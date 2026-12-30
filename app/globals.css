@@ -246,13 +246,16 @@ body {
   .entry-form .entry-submit svg { display: none; }
 }
 
-.quick-links {
-  @apply grid grid-cols-3 divide-x divide-stone-100 rounded-2xl bg-white py-2;
+.view-switch {
+  @apply grid gap-1 rounded-2xl bg-white p-1;
 }
 
-.quick-links a {
-  @apply flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-center text-sm font-semibold text-brand-900 transition-colors hover:bg-brand-50 active:bg-brand-100;
-  overflow-wrap: anywhere;
+.view-switch > button {
+  @apply min-h-11 min-w-0 rounded-xl px-2 text-sm font-semibold text-slate-600 transition hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600;
+}
+
+.view-switch > button[aria-pressed="true"] {
+  @apply bg-brand-500 text-brand-950;
 }
 
 .choice-button {
@@ -494,6 +497,35 @@ body {
   padding-bottom: calc(env(safe-area-inset-bottom) + 2rem);
 }
 
+/* Reflow as the text grows without changing the detail sheet's fixed viewport. */
+.schedule-page > header,
+.schedule-page > .view-switch,
+.schedule-range,
+.personal-schedule {
+  container: schedule / inline-size;
+}
+
+@container schedule (max-width: 17rem) {
+  .schedule-page header :is(.tool-icon-button, .schedule-search) {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+  .schedule-page header :is(.tool-icon-button, .schedule-search) > :is(svg, img) { width: 24px; height: 24px; }
+  .schedule-search > span { display: none; }
+  .schedule-page header .page-title { white-space: normal; overflow-wrap: anywhere; }
+  .schedule-page header p > span { flex-shrink: 1; }
+  .schedule-page .view-switch > button { padding-inline: 2px; overflow-wrap: anywhere; }
+  .schedule-range > div { display: grid; grid-template-columns: 44px 1fr 44px; }
+  .schedule-range button[aria-expanded] { grid-column: 1 / -1; grid-row: 1; }
+  .schedule-range .tool-icon-button { width: 44px; height: 44px; }
+  .schedule-range .tool-icon { width: 24px; height: 24px; }
+  .personal-event { flex-direction: column; align-items: stretch; gap: 0.25rem; }
+  .personal-event-date { display: flex; align-items: center; gap: 0.5rem; width: fit-content; padding-block: 0.125rem; }
+}
+
 .app-header {
   @apply mb-4 flex items-center justify-between gap-3;
 }
@@ -531,7 +563,7 @@ body {
 }
 
 .tone-chip-success {
-  @apply bg-emerald-50 text-emerald-700 ring-emerald-100;
+  @apply bg-brand-50 text-brand-700 ring-brand-100;
 }
 
 .tone-chip-warning {
@@ -551,7 +583,7 @@ body {
 }
 
 .status-badge-success {
-  @apply bg-emerald-50 text-emerald-700 ring-emerald-100;
+  @apply bg-brand-50 text-brand-700 ring-brand-100;
 }
 
 .empty-state {
@@ -563,7 +595,7 @@ body {
 }
 
 .app-loading-screen {
-  @apply relative flex min-h-[100dvh] overflow-hidden bg-gradient-to-b from-emerald-50 via-white to-brand-50 px-6 py-10 text-slate-900;
+  @apply relative flex min-h-[100dvh] overflow-hidden bg-gradient-to-b from-brand-50 via-white to-canvas px-6 py-10 text-slate-900;
 }
 
 .app-loading-bg {
@@ -571,14 +603,14 @@ body {
 }
 
 .app-loading-branch {
-  @apply absolute block h-px w-32 origin-left bg-emerald-200/70;
+  @apply absolute block h-px w-32 origin-left bg-brand-200/70;
 }
 
 .app-loading-branch::before,
 .app-loading-branch::after {
   content: "";
   border-radius: 999px 0 999px 0;
-  @apply absolute block h-6 w-3 bg-emerald-200/80;
+  @apply absolute block h-6 w-3 bg-brand-200/80;
 }
 
 .app-loading-branch::before {
@@ -602,12 +634,12 @@ body {
 }
 
 .app-loading-mark {
-  @apply flex h-24 w-24 items-center justify-center rounded-[2rem] bg-white text-emerald-700 shadow-sm ring-1 ring-emerald-100;
+  @apply flex h-28 w-28 items-center justify-center;
   animation: app-loading-float 2.8s ease-in-out 1;
 }
 
 .app-loading-dot {
-  @apply h-2.5 w-2.5 rounded-full bg-emerald-500;
+  @apply h-2.5 w-2.5 rounded-full bg-brand-500;
   animation: app-loading-dot 1.15s ease-in-out 3;
 }
 
@@ -661,7 +693,7 @@ body {
 }
 
 .success-note {
-  @apply rounded-xl bg-emerald-50 px-3 py-2 text-sm leading-6 text-emerald-700;
+  @apply rounded-xl bg-brand-50 px-3 py-2 text-sm leading-6 text-brand-700;
 }
 
 .settings-row {
@@ -713,7 +745,7 @@ body {
 }
 
 .toast-bar-success {
-  @apply bg-emerald-50 text-emerald-800 ring-1 ring-emerald-100;
+  @apply bg-brand-50 text-brand-800 ring-1 ring-brand-100;
 }
 
 .toast-bar-error {
@@ -944,7 +976,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(button, a, input, textarea, select, summary, .quick-links a) {
+  :is(button, a, input, textarea, select, summary) {
     transition-duration: 0s !important;
   }
   button.native-press:active, a.native-press:active { transform: none !important; }

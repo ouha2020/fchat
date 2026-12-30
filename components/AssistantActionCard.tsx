@@ -79,7 +79,7 @@ export default function AssistantActionCardView({
 
   const statusClass =
     card.status === "confirmed"
-      ? "bg-emerald-50 text-emerald-700 ring-emerald-100"
+      ? "bg-brand-50 text-brand-700 ring-brand-100"
       : card.status === "cancelled"
         ? "bg-slate-100 text-slate-500 ring-slate-200"
         : card.status === "expired"
@@ -113,7 +113,7 @@ export default function AssistantActionCardView({
     <div
       className={`min-w-0 text-sm ${
         canOpenSchedule
-          ? "cursor-pointer rounded-2xl transition hover:bg-emerald-50/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-200"
+          ? "cursor-pointer rounded-2xl transition hover:bg-brand-50/55 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-200"
           : ""
       }`}
       role={canOpenSchedule ? "button" : undefined}
@@ -124,7 +124,7 @@ export default function AssistantActionCardView({
     >
       <div className="flex min-w-0 items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="truncate text-[11px] font-semibold text-emerald-700">
+          <div className="truncate text-[11px] font-semibold text-brand-700">
             {t(cardTypeKey(card.card_type))}
           </div>
           <div className="mt-1 break-words text-base font-semibold leading-6 text-slate-900">
@@ -156,7 +156,7 @@ export default function AssistantActionCardView({
         <div className="mt-2 flex justify-end">
           <button
             type="button"
-            className="rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-100 transition active:scale-[0.98]"
+            className="rounded-full bg-brand-50 px-2.5 py-1 text-[11px] font-semibold text-brand-700 ring-1 ring-brand-100 transition active:scale-[0.98]"
             onClick={(event) => {
               event.stopPropagation();
               openSchedule();

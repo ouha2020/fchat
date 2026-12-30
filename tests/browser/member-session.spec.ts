@@ -107,7 +107,7 @@ test("home validation is consumed once and a quick chat return waits for fresh a
   await expect(page.locator("[data-message-id]")).toHaveCount(3);
   expect(app.count("validate_member")).toBe(1);
   await page.locator('a[href="/me"]').first().click();
-  await expect(page.locator('a[href="/settings?from=me"]').first()).toBeVisible();
+  await expect(page.locator("#settings-heading")).toBeVisible();
   const before = app.count("validate_member");
   const expiry = app.hold("validate_member", { data: [] });
   await page.evaluate(() => {

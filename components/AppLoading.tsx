@@ -1,30 +1,34 @@
-type AppLoadingTone = "home" | "schedule" | "profile" | "settings" | "members";
+"use client";
 
-const toneCopy: Record<AppLoadingTone, string> = {
-  home: "家人空间准备中",
-  schedule: "正在整理家庭日程",
-  profile: "正在同步个人页",
-  settings: "正在打开设置",
-  members: "正在整理成员列表",
-};
+import { useEntryLanguage } from "./EntryLanguageProvider";
+import Xiaoya from "./ui/Xiaoya";
+
+const loadingKeys = {
+  home: "loadingHome",
+  schedule: "loadingSchedule",
+  profile: "loadingProfile",
+  members: "loadingMembers",
+  album: "loadingAlbum",
+} as const;
 
 interface AppLoadingProps {
   message?: string;
-  tone?: AppLoadingTone;
+  tone?: keyof typeof loadingKeys;
 }
 
 export default function AppLoading({
   message,
   tone = "home",
 }: AppLoadingProps) {
-  const displayMessage = message ?? toneCopy[tone];
+  const { t, languageReady } = useEntryLanguage();
+  const displayMessage = languageReady ? (message ?? t(loadingKeys[tone])) : "";
 
   return (
     <main
       className="app-loading-screen"
       role="status"
       aria-live="polite"
-      aria-label={displayMessage}
+      aria-label={displayMessage || "Family Chat"}
     >
       <div className="app-loading-bg" aria-hidden>
         <span className="app-loading-branch app-loading-branch-left" />
@@ -33,52 +37,14 @@ export default function AppLoading({
 
       <section className="app-loading-panel" aria-hidden>
         <div className="app-loading-mark">
-          <svg
-            className="h-16 w-16"
-            viewBox="0 0 64 64"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            <path
-              d="M14 30.5 32 14l18 16.5"
-              stroke="currentColor"
-              strokeWidth="5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M19 29v18.5A2.5 2.5 0 0 0 21.5 50h21A2.5 2.5 0 0 0 45 47.5V29"
-              stroke="currentColor"
-              strokeWidth="4.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M32 47V29"
-              stroke="#9A6A36"
-              strokeWidth="4"
-              strokeLinecap="round"
-            />
-            <path
-              d="M32 32c-4.5-4.5-8.5-4.5-12-1 4.5 4.5 8.5 4.5 12 1Z"
-              fill="#B9D989"
-            />
-            <path
-              d="M32 28c4.5-4.5 8.5-4.5 12-1-4.5 4.5-8.5 4.5-12 1Z"
-              fill="#8FBD68"
-            />
-            <path
-              d="M32 24c-2.5-4.5-2-7.5 1.5-10 2.5 4.5 2 7.5-1.5 10Z"
-              fill="#D9EAB6"
-            />
-          </svg>
+          <Xiaoya className="h-full w-full" pose="wave" loading="eager" fallback={null} />
         </div>
 
         <div className="mt-5 text-center">
-          <p className="text-[28px] font-black tracking-normal text-slate-900">
+          <p className="text-[28px] font-black tracking-normal text-brand-950">
             Family Chat
           </p>
-          <p className="mt-2 text-sm font-medium leading-6 text-slate-600">
+          <p className="mt-2 min-h-6 text-sm font-medium leading-6 text-slate-600">
             {displayMessage}
           </p>
         </div>

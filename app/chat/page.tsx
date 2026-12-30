@@ -9,7 +9,7 @@ import ChatLoading from "./loading";
 import { ChatBubbleOvalLeftIcon } from "@heroicons/react/24/solid";
 import {
   ArrowDownIcon, ArrowPathIcon,
-  Bars2Icon, BellAlertIcon, BellIcon, BellSlashIcon, CalendarDaysIcon, ClipboardDocumentListIcon, CheckCircleIcon, Cog6ToothIcon, UserCircleIcon, UsersIcon,
+  Bars2Icon, BellAlertIcon, BellIcon, BellSlashIcon, CalendarDaysIcon, ClipboardDocumentListIcon, CheckCircleIcon, UserCircleIcon, UsersIcon,
   LockClosedIcon, MagnifyingGlassIcon, PhotoIcon, XMarkIcon,
 } from "@heroicons/react/24/outline";
 import dynamic from "next/dynamic";
@@ -19,7 +19,8 @@ import { isNoteRequest } from "@/lib/notes/intent";
 import { useNoteBoard } from "@/lib/notes/useNoteBoard";
 import { noteUnreadCount } from "@/lib/notes/model";
 import { foregroundInterval, inForeground } from "@/lib/foreground";
-import Xiaoya, { XiaoyaGreeting } from "@/components/ui/Xiaoya";
+import Xiaoya from "@/components/ui/Xiaoya";
+import { XiaoyaGreeting } from "@/components/ui/XiaoyaGreeting";
 import ChatInput, { type ChatComposerHandle } from "@/components/ChatInput";
 import type { ChatTextDraft } from "@/lib/chatInputDraft";
 import ChatMessageRow, { ChatThreadRows, type ChatMessageActions, useChatMessageActions, useRowSelection } from "@/components/ChatMessageRow";
@@ -3903,6 +3904,11 @@ function ChatContent() {
               <XMarkIcon className="h-5 w-5" aria-hidden />
             </button>
           </div>
+          <Link {...intentLink("/members")} className="chat-family-action native-press"
+            onClick={() => familyMenuRef.current?.close()}>
+            <UsersIcon className="h-5 w-5 shrink-0" aria-hidden />
+            <span>{t("membersTitle")}</span>
+          </Link>
           <button type="button" className="chat-family-action native-press" onClick={() => {
             familyMenuRef.current?.close();
             setFinding(true);
@@ -3910,17 +3916,6 @@ function ChatContent() {
             <MagnifyingGlassIcon className="h-5 w-5 shrink-0" aria-hidden />
             <span>{t("chatFind")}</span>
           </button>
-          <Link {...intentLink("/members")} className="chat-family-action native-press"
-            onClick={() => familyMenuRef.current?.close()}>
-            <UsersIcon className="h-5 w-5 shrink-0" aria-hidden />
-            <span>{t("membersTitle")}</span>
-          </Link>
-          <Link className="chat-family-action native-press" href="/settings"
-            onClick={() => familyMenuRef.current?.close()}>
-            <Cog6ToothIcon className="h-5 w-5 shrink-0" aria-hidden />
-            <span>{t("settingsTitle")}</span>
-            {session.is_admin && <span className="ml-auto text-sm text-brand-700">{t("membersInvite")}</span>}
-          </Link>
           <button type="button" className="chat-family-action native-press" disabled={refreshing} aria-busy={refreshing} onClick={() => {
             familyMenuRef.current?.close();
             void refreshChatData();

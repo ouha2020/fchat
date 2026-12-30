@@ -31,21 +31,22 @@ test("destructive actions identify the operation, meet AA and keep cancel safe",
   await expect(page).not.toHaveURL(/login/);
 });
 
-test("settings returns to profile only for the known source and always offers chat", async ({ page }) => {
-  await page.goto("/me");
-  await page.getByRole("link", { name: "设置", exact: true }).click();
+test("bottom portrait opens one profile and legacy settings links focus its settings", async ({ page }) => {
+  await page.goto("/chat");
+  await page.locator('.chat-dock a[href="/me"]').click();
+  await expect(page.getByRole("heading", { name: "个人页", level: 1 })).toBeVisible();
+  await expect(page.locator("#settings-heading")).toBeVisible();
   const header = page.locator("header");
-  await expect(header.getByRole("link", { name: "聊天", exact: true })).toHaveAttribute("href", "/chat");
-  await expect(page.locator('a[href="/me"]')).toHaveCount(1);
-  await expect(page.locator('a[href="/members"]')).toHaveCount(1);
-  await header.getByRole("link", { name: "返回个人页" }).click();
-  await expect(page).toHaveURL(/\/me$/);
-  for (const suffix of ["?from=other&from=me", "?from=%2Fadmin", ""]) {
+  await expect(header.getByRole("link")).toHaveCount(1);
+  await expect(header.getByRole("link", { name: /返回聊天/ })).toHaveAttribute("href", "/chat");
+  for (const suffix of ["?from=me", "?from=other&from=me", "?from=%2Fadmin", ""]) {
     await page.goto("/settings" + suffix);
+    await expect(page).toHaveURL(/\/me#settings$/);
+    await expect(page.locator("#settings-heading")).toBeFocused();
+    await expect(page.locator("#settings-heading")).toBeInViewport();
     await expect(header.getByRole("link", { name: /返回聊天/ })).toHaveAttribute("href", "/chat");
     await expect(header.getByRole("link")).toHaveCount(1);
-    await expect(page.locator('a[href="/me"]')).toHaveCount(1);
-    await expect(page.locator('a[href="/members"]')).toHaveCount(1);
+    await expect(page.locator('a[href="/me"], a[href^="/settings"], a[href="/members"]')).toHaveCount(0);
   }
   await header.getByRole("link").click();
   await expect(page).toHaveURL(/\/chat$/);
@@ -53,16 +54,21 @@ test("settings returns to profile only for the known source and always offers ch
 
 test("language selection persists through settings, members and guest entry", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 844 });
-  for (const [label, lang, title, health, members, join] of [
-    ["日本語", "ja", "家族設定", "通知の配信状況", "家族メンバー", "家族コードで参加"],
-    ["English", "en", "Family settings", "Reminder delivery", "Family members", "Join with a code"],
-    ["中文", "zh-CN", "家庭设置", "提醒健康", "家庭成员", "用家庭代码加入"],
+  for (const [preference, lang, title, admin, members, join] of [
+    ["ja", "ja", "家族設定", "管理者操作", "家族メンバー", "家族コードで参加"],
+    ["en", "en", "Family settings", "Admin actions", "Family members", "Join with a code"],
+    ["zh", "zh-CN", "家庭设置", "管理员操作", "家庭成员", "用家庭代码加入"],
   ]) {
+    await page.goto("/login");
+    await page.getByRole("combobox").selectOption(preference);
+    await expect(page.locator("html")).toHaveAttribute("lang", lang);
     await page.goto("/settings?from=me");
-    await page.getByRole("button", { name: label, exact: true }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", lang);
     await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { name: health, exact: true })).toBeVisible();
+    const safety = page.locator("#privacy-and-safety");
+    await expect(safety.getByRole("heading", { name: admin, exact: true, level: 4 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: admin, exact: true })).toHaveCount(1);
+    await expect(page.locator("#settings")).not.toContainText(/通知の配信状況|通知診断|メッセージと予定の通知/);
     await page.goto("/chat");
     await page.locator(".chat-family-trigger").click();
     await page.getByRole("dialog").getByRole("link", { name: members, exact: true }).click();
@@ -99,21 +105,21 @@ test("assistant cancellation never creates a schedule and a whisper stays ordina
   expect(app.count("confirm_assistant_action_card")).toBe(0);
 });
 
-test("dashboard error, empty groups and keyboard navigation leave a usable profile", async ({ page, app }) => {
-  app.hold("get_personal_dashboard_for_member", { status: 400, data: { message: "fixture-dashboard-error" } }).release();
+test("profile retry and keyboard navigation leave settings usable", async ({ page, app }) => {
+  app.hold("list_family_members_for_member", { status: 400, data: { message: "fixture-profile-error" } }).release();
   await page.goto("/me");
-  await expect(page.getByRole("link", { name: "返回首页" })).toHaveAttribute("href", "/");
-  await page.reload();
-  for (const label of [
-    "今天没有需要你负责的日程", "暂时没有即将开始的日程", "还没有你创建的日程", "最近还没有完成记录",
-  ]) {
-    await expect(page.getByText(label, { exact: true })).toBeVisible();
-  }
-  const settings = page.getByRole("link", { name: "设置", exact: true });
-  await settings.press("Enter");
+  const retry = page.getByRole("alert").getByRole("button", { name: "重试" });
+  await expect(retry).toBeVisible();
   await expect(page.getByRole("button", { name: "复制家庭代码" })).toBeVisible();
-  await page.getByRole("link", { name: "返回个人页" }).press("Enter");
-  await expect(settings).toBeVisible();
+  await retry.click();
+  await expect(page.getByRole("button", { name: "上传头像", exact: true })).toBeEnabled();
+  expect(app.count("get_personal_dashboard_for_member")).toBe(0);
+  await page.getByRole("button", { name: "显示家庭代码" }).press("Enter");
+  await expect(page.getByRole("button", { name: "隐藏家庭代码" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "复制家庭代码" })).toBeFocused();
+  expect(app.count("validate_member")).toBe(1);
+  expect(app.count("get_family_settings_for_member")).toBe(1);
 });
 
 test("online recovery restores missed messages exactly once and keeps a private draft", async ({ page, app, context }) => {

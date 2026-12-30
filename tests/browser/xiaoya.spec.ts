@@ -28,7 +28,7 @@ test("the family menu opens members and guards private drafts alongside the five
   const family = page.getByRole("button", { name: /家庭菜单/ });
   const header = page.locator("header");
   await expect(family).toBeVisible();
-  await expect(header.getByRole("button", { name: "查找聊天记录" })).toHaveCount(0);
+  await expect(header.getByRole("button", { name: "查找聊天" })).toHaveCount(0);
   const dock = page.getByRole("navigation", { name: "家庭导航" });
   await expect(dock.getByRole("button", { name: "聊天", exact: true })).toHaveAttribute("aria-current", "page");
   expect(await dock.locator("a").evaluateAll(links => links.map(link => link.getAttribute("href"))))
@@ -61,25 +61,31 @@ test("the family menu opens members and guards private drafts alongside the five
   await family.press("Enter");
   const menu = page.getByRole("dialog");
   await expect(menu.getByRole("heading")).toHaveText(session.family_name);
-  await expect(menu.getByRole("link", { name: /家庭设置.*邀请家人/ })).toHaveAttribute("href", "/settings");
+  await expect(menu).not.toContainText("家庭设置");
+  await expect(menu).not.toContainText("邀请家人");
   const members = menu.getByRole("link", { name: "家庭成员", exact: true });
   await expect(members).toHaveAttribute("href", "/members");
-  await expect(menu.getByRole("link")).toHaveCount(2);
+  await expect(menu.getByRole("link")).toHaveCount(1);
   await expect(menu).not.toContainText(session.family_code);
   await expect(menu).not.toContainText(/聊天背景|设为背景/);
   await page.keyboard.press("Escape");
+  // Native dialogs restore focus before the queued close event unmounts them.
+  await expect(page.locator("dialog.chat-family-menu")).toHaveCount(0);
   await expect(family).toBeFocused();
   await family.press("Enter");
-  await page.keyboard.press("Tab");
-  const search = menu.getByRole("button", { name: "查找聊天记录" });
-  await expect(search).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(members).toBeFocused();
+  await expect(menu.getByRole("button", { name: "取消", exact: true })).toBeFocused();
+  const refresh = menu.getByRole("button", { name: "刷新", exact: true });
+  const search = menu.getByRole("button", { name: "查找聊天", exact: true });
+  for (const action of [members, search, refresh]) {
+    await page.keyboard.press("Tab");
+    await expect(action).toBeFocused();
+  }
   await page.keyboard.press("Shift+Tab");
   await expect(search).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(menu).toBeHidden();
   await expect(page.getByRole("searchbox")).toBeFocused();
+  await expect(page.getByRole("searchbox")).toHaveAttribute("placeholder", "查找聊天");
   await page.getByRole("searchbox").press("Escape");
   await expect(family).toBeFocused();
   await plus.click();
@@ -174,7 +180,7 @@ test("plus menu keeps long labels and touch targets inside a narrow chat at larg
   }
 });
 
-test("a member gets settings without invitation, hidden refresh or admin actions", async ({ page, app }) => {
+test("members use the bottom profile for settings without invitations or admin actions", async ({ page, app }) => {
   app.activeSession = { ...session, is_admin: false };
   await page.goto("/chat");
   const family = page.getByRole("button", { name: /家庭菜单/ });
@@ -184,14 +190,13 @@ test("a member gets settings without invitation, hidden refresh or admin actions
   await family.click();
   const menu = page.getByRole("dialog");
   await expect(menu.getByRole("link", { name: "家庭成员", exact: true })).toBeVisible();
-  await expect(menu.getByRole("link", { name: "家庭设置", exact: true })).toBeVisible();
-  await expect(menu.getByRole("button", { name: "查找聊天记录" })).toBeVisible();
+  await expect(menu).not.toContainText("家庭设置");
+  await expect(menu.getByRole("button", { name: "查找聊天", exact: true })).toBeVisible();
   await expect(menu).not.toContainText("邀请家人");
   expect(app.count("list_family_members_for_member")).toBe(initial);
   await menu.getByRole("button", { name: /刷新/ }).click();
   await expect.poll(() => app.count("list_family_members_for_member")).toBe(initial + 1);
-  await family.click();
-  await menu.getByRole("link", { name: "家庭设置" }).click();
+  await page.locator('.chat-dock a[href="/me"]').click();
   await expect(page.getByRole("heading", { name: "家庭设置" })).toBeVisible();
   await expect(page.getByRole("button", { name: /显示家庭代码|复制邀请文案/ })).toHaveCount(0);
 });
@@ -537,7 +542,9 @@ test("Xiaoya preserves the member's wallpaper and original light overlay", async
   await page.getByRole("button", { name: /家庭菜单/ }).click();
   const menu = page.getByRole("dialog");
   await expect(menu).not.toContainText(/聊天背景|设为背景/);
-  await menu.getByRole("link", { name: /家庭设置/ }).click();
+  await expect(menu).not.toContainText("家庭设置");
+  await page.keyboard.press("Escape");
+  await page.locator('.chat-dock a[href="/me"]').click();
   await expect(page.getByRole("button", { name: "恢复默认背景" })).toBeVisible();
 });
 

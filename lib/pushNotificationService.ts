@@ -2,7 +2,6 @@
 
 import { registerAppWorker } from "@/lib/serviceWorkerRegistration";
 import type { LocalSession } from "@/lib/authLocal";
-import type { TranslationKey } from "@/lib/i18n";
 import { assertMessageContext, captureMessageCacheContext } from "@/lib/messageCacheLifecycle";
 
 export { updatePushPresence } from "./appPresence";
@@ -210,33 +209,12 @@ export async function unsubscribePush(session: LocalSession): Promise<void> {
   await subscription.unsubscribe().catch(() => undefined);
 }
 
-export interface PushDiagnostics {
-  permission: NotificationPermission | "unsupported";
-  swRegistered: boolean;
-  subscriptionExists: boolean;
-  subscriptionEndpointHost: string | null;
-  subscriptionEndpointFingerprint: string | null;
-  subscriptionExpiration: number | null;
-  platform: PushPlatform;
-  isStandalone: boolean;
-  serverSubscriptions: ServerSubscriptionInfo[];
-  presence: { current_page: string | null; is_active: boolean; last_seen_at: string | null } | null;
-}
-
-export interface ServerSubscriptionInfo {
-  id: string;
-  endpointHost: string;
+interface ServerSubscriptionInfo {
   endpointFingerprint: string;
-  platform: string;
   enabled: boolean;
   messages_enabled: boolean;
-  location_enabled: boolean;
-  important_enabled: boolean;
-  last_notified_at: string | null;
   disabled_at: string | null;
   disabled_reason: string | null;
-  created_at: string;
-  updated_at: string;
 }
 
 export function isPushSubscriptionExpired(expiration: number | null): boolean {
@@ -251,27 +229,11 @@ function subscriptionForFingerprint(
   return subscriptions.find((entry) => entry.endpointFingerprint === fingerprint);
 }
 
-export function currentPushEndpoint(diagnostics: PushDiagnostics | null) {
-  if (!diagnostics) return undefined;
-  return subscriptionForFingerprint(
-    diagnostics.serverSubscriptions, diagnostics.subscriptionEndpointFingerprint,
-  );
-}
-
 function messagesEnabled(entry: ServerSubscriptionInfo): boolean {
   return entry.enabled && entry.messages_enabled && !entry.disabled_at && !entry.disabled_reason;
 }
 
-export function isPushReady(diagnostics: PushDiagnostics | null): boolean {
-  const entry = currentPushEndpoint(diagnostics);
-  return Boolean(diagnostics?.permission === "granted" && diagnostics.swRegistered &&
-    diagnostics.subscriptionExists && !isPushSubscriptionExpired(diagnostics.subscriptionExpiration) &&
-    entry && messagesEnabled(entry));
-}
-
-async function fetchServerPushState(
-  session: LocalSession,
-): Promise<Pick<PushDiagnostics, "serverSubscriptions" | "presence">> {
+async function fetchServerSubscriptions(session: LocalSession): Promise<ServerSubscriptionInfo[]> {
   const context = captureMessageCacheContext(session);
   assertMessageContext(context);
   const resp = await fetch("/api/push/diagnostics", {
@@ -286,7 +248,7 @@ async function fetchServerPushState(
   if (data?.ok !== true || !Array.isArray(data.subscriptions)) {
     throw new Error("push_diagnostics_failed");
   }
-  return { serverSubscriptions: data.subscriptions, presence: data.presence ?? null };
+  return data.subscriptions;
 }
 
 async function lookupServerSubscription(session: LocalSession, endpoint: string) {
@@ -294,46 +256,8 @@ async function lookupServerSubscription(session: LocalSession, endpoint: string)
   const fingerprint = await endpointFingerprint(endpoint);
   assertMessageContext(context);
   if (!fingerprint) throw new Error("push_diagnostics_failed");
-  const { serverSubscriptions } = await fetchServerPushState(session);
+  const serverSubscriptions = await fetchServerSubscriptions(session);
   return subscriptionForFingerprint(serverSubscriptions, fingerprint);
-}
-
-export async function fetchPushDiagnostics(
-  session: LocalSession,
-): Promise<PushDiagnostics> {
-  const context = captureMessageCacheContext(session);
-  const permission =
-    typeof Notification === "undefined" ? "unsupported" : Notification.permission;
-
-  const registration = "serviceWorker" in navigator
-    ? await navigator.serviceWorker.getRegistration("/")
-    : undefined;
-  const subscription = await registration?.pushManager.getSubscription();
-  const fingerprint = subscription ? await endpointFingerprint(subscription.endpoint) : null;
-  assertMessageContext(context);
-  const { serverSubscriptions, presence } = await fetchServerPushState(session);
-  assertMessageContext(context);
-
-  return {
-    permission,
-    swRegistered: Boolean(registration),
-    subscriptionExists: Boolean(subscription),
-    subscriptionEndpointHost: subscription ? endpointHost(subscription.endpoint) : null,
-    subscriptionEndpointFingerprint: fingerprint,
-    subscriptionExpiration: subscription?.expirationTime ?? null,
-    platform: detectPlatform(),
-    isStandalone: isStandalonePwa(),
-    serverSubscriptions,
-    presence,
-  };
-}
-
-function endpointHost(endpoint: string): string {
-  try {
-    return new URL(endpoint).hostname || "unknown";
-  } catch {
-    return "unknown";
-  }
 }
 
 async function endpointFingerprint(endpoint: string): Promise<string | null> {
@@ -344,18 +268,6 @@ async function endpointFingerprint(endpoint: string): Promise<string | null> {
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("")
     .slice(0, 12);
-}
-
-export function pushNotificationErrorMessage(
-  err: unknown,
-  t: (key: TranslationKey) => string,
-): string {
-  const message = err instanceof Error ? err.message : String(err);
-  if (message === "ios_not_standalone") return t("settingsPushIosGuideTitle");
-  if (message === "permission_denied") return t("settingsPushDenied");
-  if (message === "missing_vapid_key") return t("settingsPushMissingConfig");
-  if (message === "unsupported") return t("settingsPushUnsupported");
-  return t("settingsPushEnableFailed");
 }
 
 export function detectPlatform(): PushPlatform {

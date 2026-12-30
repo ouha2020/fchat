@@ -1,4 +1,5 @@
 export type Language = "zh" | "ja" | "en";
+export type LanguagePreference = Language | "system";
 
 export const LANGUAGE_OPTIONS: { value: Language; label: string }[] = [
   { value: "zh", label: "中文" },
@@ -6,7 +7,7 @@ export const LANGUAGE_OPTIONS: { value: Language; label: string }[] = [
   { value: "en", label: "English" },
 ];
 
-const STORAGE_KEY = "family-chat:language";
+export const LANGUAGE_STORAGE_KEY = "family-chat:language";
 
 export const ENTRY_ZH = {
   envTitle: "尚未配置 Supabase",
@@ -27,14 +28,20 @@ export const ENTRY_ZH = {
   welcomePlans: "便签与日程",
   welcomePlansInfo: "用便签列出采购清单，用日程安排家庭活动。只有可见范围内的成员能查看相应内容。",
   welcomePrivacy: "隐私说明",
-  welcomePrivacyInfo: "免费邀请制，限 12 岁以上使用。12–17 岁需要监护人的专用邀请码。只有成年人能注册或创建家庭。\n\n验证前不展示家庭名称、成员名单或聊天内容。发送位置需要你主动操作。\n\n在家庭设置中可停止使用或申请删除数据。",
+  welcomePrivacyInfo: "免费邀请制，限 12 岁以上使用。12–17 岁需要监护人的专用邀请码。只有成年人能注册或创建家庭。\n\n验证前不展示家庭名称、成员名单或聊天内容。发送位置需要你主动操作。\n\n在个人页的「家庭设置」中可停止使用或申请删除数据。",
   authBackHome: "返回首页",
+  loadingHome: "家人空间准备中",
+  loadingSchedule: "正在整理家庭日程",
+  loadingProfile: "正在同步个人页",
+  loadingMembers: "正在整理成员列表",
+  loadingAlbum: "正在打开相册",
   commonLoading: "加载中…",
   welcomeCreate: "创建家庭",
   joinTitle: "加入家庭",
   authLoginButton: "登录",
   authForgotLink: "忘记密码",
   settingsLanguage: "语言",
+  languageSystem: "跟随系统",
   toastDismiss: "关闭提示 {message}",
   scheduleReminderForegroundToast: "日程时间到了，请查看家庭日程。",
   dialogChangeAdmin: "修改管理密码",
@@ -79,33 +86,41 @@ export function loadEntryLanguage(language: Language): Promise<Record<string, st
 }
 
 export function normalizeLanguage(value: string | null | undefined): Language | null {
-  if (!value) return null;
-  const lower = value.toLowerCase();
-  if (lower.startsWith("zh")) return "zh";
-  if (lower.startsWith("ja")) return "ja";
-  if (lower.startsWith("en")) return "en";
-  return null;
+  const base = value?.trim().toLowerCase().split(/[-_]/, 1)[0];
+  return base === "zh" || base === "ja" || base === "en" ? base : null;
 }
 
 export function detectBrowserLanguage(): Language {
-  if (typeof navigator === "undefined") return "zh";
-  const candidates = [navigator.language, ...(navigator.languages ?? [])];
-  for (const candidate of candidates) {
-    const normalized = normalizeLanguage(candidate);
-    if (normalized) return normalized;
+  if (typeof navigator === "undefined") return "en";
+  // A secondary locale must not override an unsupported current language.
+  const current = navigator.language?.trim() || navigator.languages?.[0];
+  return normalizeLanguage(current) ?? "en";
+}
+
+export function getLanguagePreference(): LanguagePreference {
+  if (typeof window === "undefined") return "system";
+  try {
+    return normalizeLanguage(window.localStorage.getItem(LANGUAGE_STORAGE_KEY)) ?? "system";
+  } catch {
+    return "system";
   }
-  return "zh";
 }
 
 export function getStoredLanguage(): Language {
-  if (typeof window === "undefined") return "zh";
-  const stored = normalizeLanguage(window.localStorage.getItem(STORAGE_KEY));
-  return stored ?? detectBrowserLanguage();
+  if (typeof window === "undefined") return "en";
+  const preference = getLanguagePreference();
+  return preference === "system" ? detectBrowserLanguage() : preference;
 }
 
-export function saveLanguage(language: Language): void {
+export function saveLanguage(preference: LanguagePreference): void {
   if (typeof window === "undefined") return;
-  window.localStorage.setItem(STORAGE_KEY, language);
+  try {
+    // Only explicit choices persist. A detected locale must not pin the device.
+    if (preference === "system") window.localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+    else window.localStorage.setItem(LANGUAGE_STORAGE_KEY, preference);
+  } catch {
+    // Storage may be blocked. The provider still holds this tab's choice.
+  }
 }
 
 export function translateWithFallback(

@@ -397,3 +397,24 @@ test("chat bell offers home screen instructions on iOS Safari without losing imp
   await panel.getByRole("button", { name: /回归消息 1/ }).click();
   await expect(page.locator("[data-message-id]").first()).toBeFocused();
 });
+
+test("an album visit leaves the device alone until its bell is opened", async ({ page }) => {
+  const { saves, stops } = await chatDevice(page, "zh", "granted");
+  let diagnostics = 0;
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/push/diagnostics") diagnostics++;
+  });
+  await page.goto("/album");
+  const bell = page.locator(".chat-push-trigger");
+  await expect(bell).toBeVisible();
+  expect(diagnostics).toBe(0);
+  await bell.click();
+  const panel = page.getByRole("dialog");
+  await expect(panel.getByRole("button", { name: "停止通知" })).toBeEnabled();
+  expect(diagnostics).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(bell).toBeFocused();
+  expect(saves).toEqual([]);
+  expect(stops).toEqual([]);
+  expect(await page.evaluate(() => performance.getEntriesByName("ask-permission").length)).toBe(0);
+});

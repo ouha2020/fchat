@@ -1,30 +1,29 @@
 "use client";
 
 
-import Link from "next/link";
+import FamilyHeader from "@/components/ui/FamilyHeader";
+import { FamilyNotifications, indexFamilyNotices, useFamilyPush } from "@/components/ui/FamilyNotifications";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, createContext, startTransition, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import ChatLoading from "./loading";
-import { ChatBubbleOvalLeftIcon } from "@heroicons/react/24/solid";
+import FamilyDock from "@/components/ui/FamilyDock";
+import { readScheduleAttentionDot, writeScheduleAttentionDot } from "@/lib/scheduleAttention";
 import {
   ArrowDownIcon, ArrowPathIcon,
-  Bars2Icon, BellAlertIcon, BellIcon, BellSlashIcon, CalendarDaysIcon, ClipboardDocumentListIcon, CheckCircleIcon, UserCircleIcon, UsersIcon,
-  LockClosedIcon, MagnifyingGlassIcon, PhotoIcon, XMarkIcon,
+  CheckCircleIcon,
+  XMarkIcon,
 } from "@heroicons/react/24/outline";
 import dynamic from "next/dynamic";
 import { NoteShares } from "@/components/notes/NoteShare";
-import { noteLabel } from "@/lib/notes/labels";
 import { isNoteRequest } from "@/lib/notes/intent";
 import { useNoteBoard } from "@/lib/notes/useNoteBoard";
 import { noteUnreadCount } from "@/lib/notes/model";
 import { foregroundInterval, inForeground } from "@/lib/foreground";
 import Xiaoya from "@/components/ui/Xiaoya";
-import { XiaoyaGreeting } from "@/components/ui/XiaoyaGreeting";
 import ChatInput, { type ChatComposerHandle } from "@/components/ChatInput";
 import type { ChatTextDraft } from "@/lib/chatInputDraft";
 import ChatMessageRow, { ChatThreadRows, type ChatMessageActions, useChatMessageActions, useRowSelection } from "@/components/ChatMessageRow";
-import MemberAvatarCircle from "@/components/MemberAvatarCircle";
 import type { AssistantCardEdit } from "@/components/AssistantActionCard";
 import EnvWarning from "@/components/EnvWarning";
 import { useLanguage } from "@/components/LanguageProvider";
@@ -93,11 +92,10 @@ import { useChatViewport } from "./useChatViewport";
 import { useChatNotificationRecovery, type NotificationTarget } from "./useChatNotificationRecovery";
 import { createNotificationMessageLoader } from "@/lib/notificationMessageSync";
 import { vibrate } from "@/lib/notify";
-import { requestMessagePush, watchMessagePush, type ChatPushState } from "@/lib/messagePushClient";
+import { requestMessagePush } from "@/lib/messagePushClient";
 import { isUuid, safeGoogleMapsUrl } from "@/lib/security";
 import type { RecordingResult } from "@/lib/recordingService";
 import { useMemberRealtime } from "@/lib/useMemberRealtime";
-import { useIntentLink } from "@/components/ui/useIntentLink";
 import { isSupabaseConfigured } from "@/lib/supabaseConfig";
 import { withTimeout } from "@/lib/timeout";
 import type { ImportantNotification } from "@/types/importantNotification";
@@ -112,7 +110,6 @@ const ChatActionMenuItems = dynamic(() => import("@/components/ChatActionMenuIte
 const ChatWallpaper = dynamic(() => import("@/components/ChatWallpaper"), { ssr: false });
 const ChatSearch = dynamic(() => import("@/components/ChatSearch"), { ssr: false });
 const NoteAssistant = dynamic(() => import("@/components/notes/NoteAssistant"), { ssr: false });
-const ImportantNoticeBar = dynamic(() => import("@/components/ImportantNoticeBar"), { ssr: false });
 const EffectOverlay = dynamic(() => import("@/components/EffectOverlay"), { ssr: false });
 const KeeperRequestSheet = dynamic(() => import("@/components/KeeperRequestSheet"), { ssr: false });
 
@@ -221,34 +218,6 @@ interface ScheduleRealtimeEvent {
   recipient_member_id: string;
   event_type: "created" | "updated" | "status_changed" | "deleted" | "reminder_updated";
   created_at: string;
-}
-
-function scheduleAttentionStorageKey(session: Pick<LocalSession, "family_id" | "member_id">): string {
-  return `family-chat:schedule-attention:${session.family_id}:${session.member_id}`;
-}
-
-function readScheduleAttentionDot(session: Pick<LocalSession, "family_id" | "member_id">): boolean {
-  try {
-    return window.localStorage.getItem(scheduleAttentionStorageKey(session)) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function writeScheduleAttentionDot(
-  session: Pick<LocalSession, "family_id" | "member_id">,
-  active: boolean,
-) {
-  try {
-    const key = scheduleAttentionStorageKey(session);
-    if (active) {
-      window.localStorage.setItem(key, "1");
-    } else {
-      window.localStorage.removeItem(key);
-    }
-  } catch {
-    // Local attention state is only a visual hint.
-  }
 }
 
 // Background sync can still populate the cache after the screen locks.
@@ -435,7 +404,7 @@ function getMessageActionMenuPlacement({
   };
 }
 
-function removeChatParam(key: "whisper" | "keeper" | "mid"): void {
+function removeChatParam(key: "whisper" | "keeper" | "mid" | "find"): void {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
   if (!url.searchParams.has(key)) return;
@@ -615,7 +584,6 @@ export default function ChatPage() {
 }
 
 function ChatContent() {
-  const intentLink = useIntentLink();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -669,7 +637,7 @@ function ChatContent() {
   const [messageActionMenu, setMessageActionMenu] =
     useState<MessageActionMenuState | null>(null);
   const [loading, setLoading] = useState(true);
-  const [finding, setFinding] = useState(false);
+  const [finding, setFinding] = useState(() => searchParams.get("find") === "1" && !keeperMode && !whisperTargetId && !searchParams.has("mid"));
   const [offline, setOffline] = useState(false);
   const [refreshState, setRefreshState] = useState<ChatRefreshState>("idle");
   const manualRefreshRef = useRef<MessageCacheContext | null>(null);
@@ -693,11 +661,6 @@ function ChatContent() {
     };
   }, []);
   const familyButtonRef = useRef<HTMLButtonElement>(null);
-  const familyMenuRef = useRef<HTMLDialogElement>(null);
-  const [familyMenuOpen, setFamilyMenuOpen] = useState(false);
-  useLayoutEffect(() => {
-    if (familyMenuOpen) familyMenuRef.current?.showModal();
-  }, [familyMenuOpen]);
   const [historyEnded, setHistoryEnded] = useState(false);
   // A single old notification is not a continuous page of history. Preserve
   // the boundary after it independently of the top-of-thread paging cursor.
@@ -885,12 +848,8 @@ function ChatContent() {
 
   // The OS handles notification sounds. A hidden tab only updates its badge and requests vibration.
   const [unreadCount, setUnreadCount] = useState(0);
-  const pushEnabledRef = useRef(false);
-  const [pushState, setPushState] = useState<ChatPushState | null>(null);
-  const [noticePanelOpen, setNoticePanelOpen] = useState(false);
-  const [changingPush, setChangingPush] = useState(false);
-  const changingPushRef = useRef(false);
-  const [pushError, setPushError] = useState<string | null>(null);
+  const push = useFamilyPush(session);
+  const { pushEnabledRef } = push;
   const notifiedIdsRef = useRef<Set<string>>(new Set());
   const resetTimeline = useCallback(() => {
     if (deliveredReportTimerRef.current) window.clearTimeout(deliveredReportTimerRef.current);
@@ -1005,48 +964,6 @@ function ChatContent() {
     }
     setScheduleAttentionDot(readScheduleAttentionDot(session));
   }, [session]);
-  const applyPushState = useCallback((state: ChatPushState | null) => {
-    pushEnabledRef.current = state?.enabled ?? false;
-    setPushState(state);
-  }, []);
-
-  useEffect(() => {
-    applyPushState(null);
-    if (!session) return;
-    return watchMessagePush(session, applyPushState);
-  }, [session, applyPushState]);
-
-  // Keep the operation alive if the panel is closed while the OS asks for permission.
-  async function changePush(enabled: boolean) {
-    if (!session || changingPushRef.current) return;
-    const context = captureMessageCacheContext(session);
-    changingPushRef.current = true;
-    setChangingPush(true);
-    setPushError(null);
-    try {
-      const { getPushPreferences, subscribeToPush, unsubscribePush } = await import("@/lib/pushNotificationService");
-      if (!isMessageContextCurrent(context)) return;
-      if (enabled) {
-        await subscribeToPush(session, { ...getPushPreferences(session), messagesEnabled: true });
-      } else {
-        await unsubscribePush(session);
-      }
-      if (!isMessageContextCurrent(context)) return;
-      applyPushState({ enabled, canEnable: !enabled });
-      toast.success(t(enabled ? "settingsPushEnabledAlert" : "settingsPushDisabledAlert"));
-    } catch {
-      if (!isMessageContextCurrent(context)) return;
-      if (typeof Notification !== "undefined" && Notification.permission === "denied") {
-        applyPushState({ enabled: false, canEnable: false });
-      } else {
-        setPushError(t(enabled ? "settingsPushEnableFailed" : "settingsPushDisableFailed"));
-      }
-    } finally {
-      changingPushRef.current = false;
-      setChangingPush(false);
-    }
-  }
-
   const markScheduleAttention = useCallback((activeSession?: LocalSession | null) => {
     const targetSession = activeSession ?? sessionRef.current;
     if (!targetSession) return;
@@ -1098,7 +1015,7 @@ function ChatContent() {
         }
       }
     },
-    [tryTriggerEffect, refreshMemberList],
+    [tryTriggerEffect, refreshMemberList, pushEnabledRef],
   );
 
   const applyMessageRows = useCallback((next: Message[], context: MessageCacheContext) => {
@@ -2357,18 +2274,10 @@ function ChatContent() {
   }
 
   const importantByMessageId = useMemo(() => {
-    const m = new Map<string, ImportantNotification>();
-    if (!session) return m;
-    importantNotifications.forEach((notification) => {
-      const message = notification.message;
-      if (notification.removed_at || notification.family_id !== session.family_id) return;
-      if (message && (message.id !== notification.message_id || message.recipient_member_id ||
-          !isMessageVisibleToSession(message, session))) return;
-      m.set(notification.message_id, notification);
-    });
+    const m = indexFamilyNotices(session, importantNotifications);
     // Notification snapshots refresh separately from chat. A local recall or
     // newer history row must take precedence over an older public preview.
-    if (m.size) {
+    if (session && m.size) {
       for (const row of messages) {
         const notice = m.get(row.id);
         if (!notice) continue;
@@ -2388,12 +2297,6 @@ function ChatContent() {
   );
 
   const noteUnread = noteBoard ? noteUnreadCount(noteBoard) : 0;
-  const noticeCount = visibleImportantNotifications.length + noteUnread;
-  const bellLabel = noteUnread ? noteLabel[language].inbox + " " + noteUnread + " · " + t("settingsPushTitle") : noticeCount
-    ? t("importantExpand") + " " + t("importantTitle") + " " + t("importantCount", { count: noticeCount }) + " · " + t("settingsPushTitle")
-    : t("settingsPushTitle");
-  const Bell = noticeCount ? BellAlertIcon : pushState?.canEnable ? BellSlashIcon : BellIcon;
-
   const selectedActionMessage = messageActionMenu
     ? messages.find((m) => m.id === messageActionMenu.messageId) ?? null
     : null;
@@ -3551,7 +3454,6 @@ function ChatContent() {
     }
   }
 
-  const currentMember = session ? memberMap.get(session.member_id) ?? null : null;
   const backgroundRow = useMemo(() => {
     if (!chatBackgroundSource) return undefined;
     return messages.find((row) => chatBackgroundSource.messageId
@@ -3772,75 +3674,27 @@ function ChatContent() {
         />
       ) : null}
       <div ref={chatHeadRef} className="chat-head-layer relative z-20 shrink-0">
-        <header
-          className={finding ? "chat-topbar chat-paper-bg" : "chat-topbar"}
-          data-searching={finding}
-        >
-          {finding ? (
+        <FamilyHeader session={session} members={members} onRefresh={refreshChatData} chat={{
+          buttonRef: familyButtonRef, refreshing, whisper: whisperTargetId !== null,
+          onFind: () => setFinding(true),
+          search: finding && (
             <ChatSearch messages={messages} members={memberMap} onJump={scrollToMessage}
               onLoadOlder={newestBreak ? () => fillHistoryBreak(newestBreak.id) : loadOlderMessages}
               loading={loadingOlderMessages || !!fillingAfter} atStart={historyEnded && !newestBreak}
               onClose={() => {
                 setFinding(false);
+                removeChatParam("find");
                 requestAnimationFrame(() => familyButtonRef.current?.focus({ preventScroll: true }));
               }} />
-          ) : (
-            <button type="button" ref={familyButtonRef} className="chat-family-trigger native-press"
-              aria-label={t("chatFamilyMenu") + " · " + session.family_name}
-              aria-haspopup="dialog" title={session.family_name}
-              onClick={() => setFamilyMenuOpen(true)}>
-              <Bars2Icon className="h-6 w-6" aria-hidden />
-            </button>
-          )}
-          {whisperTargetId === null ? (
-            <XiaoyaGreeting
-              paused={finding || familyMenuOpen || !!messageActionMenu}
-              composerBusy={() => composerRef.current?.isInteracting() ?? false}
-              onSpeak={() => composerRef.current?.addressAssistant()}
-            />
-          ) : !finding && (
-            <div className="flex min-w-0 flex-col items-center justify-self-center rounded-2xl bg-violet-50 px-2 py-1 text-violet-800">
-              <LockClosedIcon className="h-7 w-7" aria-hidden />
-              <span className="max-w-full truncate text-xs font-semibold">{t("inputWhisper")}</span>
-            </div>
-          )}
-          {!finding && (
-            <button
-              type="button"
-              className={noticeCount ? "chat-notice-trigger native-press" : "chat-push-trigger native-press"}
-              aria-haspopup="dialog"
-              aria-expanded={noticePanelOpen}
-              aria-controls={noticePanelOpen ? "chat-notification-panel" : undefined}
-              aria-label={bellLabel}
-              title={bellLabel}
-              onClick={() => {
-                setPushError(null);
-                setNoticePanelOpen(true);
-              }}
-            >
-              <Bell className="h-5 w-5" aria-hidden />
-              <span>{t("importantShort")}</span>
-              {noticeCount > 0 && (
-                <span className="chat-notice-count" aria-hidden>{noticeCount > 99 ? "99+" : noticeCount}</span>
-              )}
-            </button>
-          )}
-          {noticePanelOpen && (
-            <ImportantNoticeBar
-              session={session}
-              notifications={visibleImportantNotifications}
-              noteUnread={noteUnread}
-              members={memberMap}
-              onSelect={handleSelectImportant}
-              onRemove={(notification) => handleRemoveImportant(notification.id)}
-              onClose={() => setNoticePanelOpen(false)}
-              pushState={pushState}
-              changingPush={changingPush}
-              pushError={pushError}
-              onChangePush={changePush}
-            />
-          )}
-        </header>
+          ),
+          paused: !!messageActionMenu,
+          composerBusy: () => composerRef.current?.isInteracting() ?? false,
+          onSpeak: () => composerRef.current?.addressAssistant(),
+          notifications: !finding && <FamilyNotifications session={session}
+            notifications={visibleImportantNotifications} noteUnread={noteUnread} members={memberMap}
+            onSelect={handleSelectImportant} onRemove={notification => handleRemoveImportant(notification.id)}
+            push={push} />,
+        }} />
 
         <div role="status" aria-atomic="true" className="chat-refresh-status">
           {positioningEntry && refreshState === "idle" && (
@@ -3882,50 +3736,6 @@ function ChatContent() {
           </div>
         ) : null}
       </div>
-      {familyMenuOpen && <dialog ref={familyMenuRef} aria-labelledby="chat-family-name" className="chat-family-menu"
-        onClose={() => setFamilyMenuOpen(false)}
-        onClick={event => {
-          if (event.target === event.currentTarget) event.currentTarget.close();
-        }}>
-        <div className="p-3">
-          <div className="flex items-center gap-2 border-b border-stone-100 pb-2 pl-2">
-            <MemberAvatarCircle session={session} avatarRef={currentMember?.avatar_url ?? null}
-              name={currentMember?.nickname ?? "?"} ariaHidden
-              className="h-10 w-10 shrink-0 rounded-full bg-brand-50 text-base font-semibold text-brand-950" />
-            <div className="min-w-0 flex-1">
-              <h1 id="chat-family-name" className="font-bold text-ink [overflow-wrap:anywhere]">{session.family_name}</h1>
-              <p className="flex flex-wrap gap-x-2 text-sm text-slate-600">
-                <span className="truncate">{currentMember?.nickname ?? session.nickname}</span>
-                {members.length > 0 && <span>{t("membersCount", { count: members.filter(m => m.status === "active").length })}</span>}
-              </p>
-            </div>
-            <button type="button" className="btn-icon inline-flex shrink-0 items-center justify-center rounded-full" aria-label={t("commonCancel")}
-              onClick={() => familyMenuRef.current?.close()}>
-              <XMarkIcon className="h-5 w-5" aria-hidden />
-            </button>
-          </div>
-          <Link {...intentLink("/members")} className="chat-family-action native-press"
-            onClick={() => familyMenuRef.current?.close()}>
-            <UsersIcon className="h-5 w-5 shrink-0" aria-hidden />
-            <span>{t("membersTitle")}</span>
-          </Link>
-          <button type="button" className="chat-family-action native-press" onClick={() => {
-            familyMenuRef.current?.close();
-            setFinding(true);
-          }}>
-            <MagnifyingGlassIcon className="h-5 w-5 shrink-0" aria-hidden />
-            <span>{t("chatFind")}</span>
-          </button>
-          <button type="button" className="chat-family-action native-press" disabled={refreshing} aria-busy={refreshing} onClick={() => {
-            familyMenuRef.current?.close();
-            void refreshChatData();
-          }}>
-            <ArrowPathIcon className={refreshing ? "h-5 w-5 motion-safe:animate-spin" : "h-5 w-5"} aria-hidden />
-            {t(refreshing ? "chatRefreshing" : "meRefresh")}
-          </button>
-        </div>
-      </dialog>}
-
       <div
         ref={scrollRef}
         data-chat-scroll
@@ -4026,31 +3836,8 @@ function ChatContent() {
           onOpenKeeper={() => enterKeeperMode()}
           onExitKeeper={exitKeeperMode}
         />
-        <nav className="chat-dock" aria-label={t("chatNavigation")}>
-          <button type="button" className="native-press" aria-current="page"
-            title={t("chatLatest")} aria-label={t(showLatest ? "chatLatest" : "settingsChatLink")}
-            onClick={jumpToLatest}>
-            {showLatest ? <ArrowDownIcon aria-hidden /> : <ChatBubbleOvalLeftIcon aria-hidden />}
-          </button>
-          {/* Warm this media destination while the dock is visible. */}
-          <Link href="/album" className="native-press" aria-label={t("albumMineTitle")} title={t("albumMineTitle")}>
-            <PhotoIcon aria-hidden />
-          </Link>
-          <Link {...intentLink("/schedule")} className="native-press relative"
-            aria-label={scheduleAttentionDot ? t("scheduleTitle") + " · " + t("chatNewSchedule") : t("scheduleTitle")}
-            title={t("scheduleTitle")} onClick={clearScheduleAttention}>
-            <CalendarDaysIcon aria-hidden />
-            {scheduleAttentionDot && (
-              <span aria-hidden className="absolute left-1/2 top-1 ml-1.5 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white" />
-            )}
-          </Link>
-          <Link {...intentLink("/notes")} className="native-press" aria-label={noteLabel[language].name} title={noteLabel[language].name}>
-            <ClipboardDocumentListIcon aria-hidden />
-          </Link>
-          <Link {...intentLink("/me")} className="native-press" aria-label={t("meTitle")} title={t("meTitle")}>
-            <UserCircleIcon aria-hidden />
-          </Link>
-        </nav>
+        <FamilyDock current="/chat" session={session} showLatest={showLatest} onLatest={jumpToLatest}
+          attention={scheduleAttentionDot} clearAttention={clearScheduleAttention} />
       </div>
     </div>
     </NoteShares>

@@ -37,18 +37,18 @@ test("bottom portrait opens one profile and legacy settings links focus its sett
   await expect(page.getByRole("heading", { name: "个人页", level: 1 })).toBeVisible();
   await expect(page.locator("#settings-heading")).toBeVisible();
   const header = page.locator("header");
-  await expect(header.getByRole("link")).toHaveCount(1);
-  await expect(header.getByRole("link", { name: /返回聊天/ })).toHaveAttribute("href", "/chat");
+  await expect(header.getByRole("link")).toHaveCount(0);
+  await expect(page.locator('.family-dock a[href="/chat"]')).toHaveAttribute("href", "/chat");
   for (const suffix of ["?from=me", "?from=other&from=me", "?from=%2Fadmin", ""]) {
     await page.goto("/settings" + suffix);
     await expect(page).toHaveURL(/\/me#settings$/);
     await expect(page.locator("#settings-heading")).toBeFocused();
     await expect(page.locator("#settings > section").first()).toBeInViewport();
-    await expect(header.getByRole("link", { name: /返回聊天/ })).toHaveAttribute("href", "/chat");
-    await expect(header.getByRole("link")).toHaveCount(1);
+    await expect(page.locator('.family-dock a[href="/chat"]')).toHaveAttribute("href", "/chat");
+    await expect(header.getByRole("link")).toHaveCount(0);
     await expect(page.locator('a[href="/me"], a[href^="/settings"], a[href="/members"]')).toHaveCount(0);
   }
-  await header.getByRole("link").click();
+  await page.locator('.family-dock a[href="/chat"]').click();
   await expect(page).toHaveURL(/\/chat$/);
 });
 

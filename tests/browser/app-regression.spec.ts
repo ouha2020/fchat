@@ -176,7 +176,7 @@ test("leaving an avatar upload aborts XHR and does not save the profile", async 
   const held = app.hold("/api/upload/avatar");
   await page.locator('input[type="file"]').setInputFiles({ name: "fixture.png", mimeType: "image/png", buffer: testPng });
   await held.arrived;
-  await page.getByRole("link", { name: /返回聊天/ }).click();
+  await page.locator('.family-dock a[href="/chat"]').click();
   await expect(page).toHaveURL(/\/chat/);
   await expect.poll(() => page.evaluate(() =>
     (window as unknown as { __uploadAborts: { count: number } }).__uploadAborts.count)).toBeGreaterThan(0);
@@ -193,7 +193,7 @@ test("a profile error arriving after navigation cannot show a stale toast", asyn
   const held = app.hold("list_family_members_for_member", { status: 500, data: { message: "late-profile-fixture-error" } });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await held.arrived;
-  await page.getByRole("link", { name: /返回聊天/ }).click();
+  await page.locator('.family-dock a[href="/chat"]').click();
   await expect(page).toHaveURL(/\/chat/);
   held.release();
   await held.finished;

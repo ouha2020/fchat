@@ -63,7 +63,7 @@ test("cold album batches signing after native cache misses and reuses its grid o
   await page.locator('button[data-album-tile^="cover-"][aria-pressed="false"]').first().click();
   await expect(page.locator('[data-album-tile^="cover-"] img').first()).toBeVisible();
   expect(await stats()).toEqual({ created: 1, disconnected: 0 });
-  await page.locator("a[data-page-back]").click();
+  await page.locator('.family-dock a[href="/chat"]').click();
   await expect(page).toHaveURL(/\/chat$/);
   await expect.poll(stats).toEqual({ created: 1, disconnected: 1 });
 });

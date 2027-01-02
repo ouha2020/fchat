@@ -4,7 +4,7 @@ export default function PageEmptyState({ icon, title, description, children }: {
   icon: ReactNode;
   title: string;
   description?: string;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <div className="flex flex-1 items-center justify-center py-8">
@@ -14,7 +14,7 @@ export default function PageEmptyState({ icon, title, description, children }: {
         </div>
         <h2 className="text-base font-bold text-ink">{title}</h2>
         {description && <p className="mt-2 max-w-[260px] text-sm leading-relaxed text-slate-600">{description}</p>}
-        <div className="mt-6 grid w-full max-w-[220px] gap-2">{children}</div>
+        {children && <div className="mt-6 grid w-full max-w-[220px] gap-2">{children}</div>}
       </section>
     </div>
   );

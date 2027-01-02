@@ -27,7 +27,7 @@ import { validateMemberPage } from "@/lib/documentMemberCheck";
 import { formatRelative } from "@/lib/format";
 import { listMembers } from "@/lib/memberService";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
-import { pageOrigin } from "@/lib/pageOrigin";
+import { membersOrigin } from "@/lib/pageOrigin";
 import { getMemberRealtime } from "@/lib/memberRealtime";
 import { isSupabaseConfigured } from "@/lib/supabaseConfig";
 import type { FamilyMember } from "@/types/member";
@@ -52,8 +52,7 @@ function MembersContent() {
   const loadError = memberLoadMessage(loadIssue, language);
   const [retryNonce, setRetryNonce] = useState(0);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const fromMe = pageOrigin(useSearchParams()).source === "me";
-  const childOrigin = fromMe ? "from=members&membersFrom=me" : "from=members";
+  const { href, label, childOrigin } = membersOrigin(useSearchParams());
   const [query, setQuery] = useState("");
   const [sortByName, setSortByName] = useState(false);
   const { rememberLink } = useListReturn("members", session, !loading && !loadError);
@@ -194,8 +193,8 @@ function MembersContent() {
   if (sortByName) visible.sort((a, b) => a.nickname.localeCompare(b.nickname, language));
   return (
     <div className="app-page" onClickCapture={rememberLink}>
-      <PageHeader title={t("membersTitle")} backHref={fromMe ? "/me" : "/chat"}
-        backLabel={t(fromMe ? "settingsBackToMe" : "commonBackToChat")} subtitle={session?.family_name}
+      <PageHeader title={t("membersTitle")} backHref={href}
+        backLabel={t(label)} subtitle={session?.family_name}
         action={!loadError && session?.is_admin ? (
           <Link href={`/me?${childOrigin}#settings`} className="btn-primary !max-w-[42%]">{t("membersInvite")}</Link>
         ) : null} />

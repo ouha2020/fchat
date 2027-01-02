@@ -113,8 +113,9 @@ body {
 .app-page-narrow {
   padding-top: max(env(safe-area-inset-top), clamp(0.75rem, 2.5svh, 1.75rem));
   padding-bottom: calc(env(safe-area-inset-bottom) + 1.5rem);
-  padding-inline: max(env(safe-area-inset-left), clamp(0.875rem, 4vw, 1.5rem))
-    max(env(safe-area-inset-right), clamp(0.875rem, 4vw, 1.5rem));
+  --page-left: max(env(safe-area-inset-left), clamp(0.875rem, 4vw, 1.5rem));
+  --page-right: max(env(safe-area-inset-right), clamp(0.875rem, 4vw, 1.5rem));
+  padding-inline: var(--page-left) var(--page-right);
 }
 
 .app-page-narrow :is(input, textarea, select) {
@@ -473,7 +474,40 @@ body {
   stroke-width: 1.8;
 }
 
-.chat-dock [aria-current] { @apply text-brand-950; }
+/* Shared tabs sit inside the composer in chat, above the safe area elsewhere. */
+.chat-dock > :is(a, button) { width: clamp(44px, 2.75rem, 18%); height: 44px; }
+.chat-dock [aria-current] { @apply bg-brand-100 text-brand-950 ring-1 ring-inset ring-brand-200; }
+
+.app-page:has(> .family-header) { padding-top: 0; }
+.family-header {
+  @apply sticky top-0 z-20 shrink-0 bg-canvas pb-2;
+  --chat-edge: clamp(14px, 3.6vw, 22px);
+  container-type: inline-size;
+  margin-inline: calc(-1 * var(--page-left)) calc(-1 * var(--page-right));
+}
+.app-page:has(> .family-dock) {
+  --dock-height: calc(54px + max(env(safe-area-inset-bottom), 6px));
+  padding-bottom: calc(var(--dock-height) + 1rem);
+}
+.family-dock {
+  @apply fixed inset-x-0 bottom-0 z-20 max-w-3xl border-t border-stone-200/80 bg-canvas;
+  padding-bottom: max(env(safe-area-inset-bottom), 6px);
+}
+.app-page:has(> .family-dock[data-keyboard="true"]) { --dock-height: 0px; }
+.family-dock[data-keyboard="true"],
+.app-page:has(> .family-dock[data-keyboard="true"]) > .family-header,
+.app-page:has([aria-modal="true"]) > :is(.family-header, .family-dock),
+.app-page:has(dialog[open]) > .family-dock { display: none; }
+
+html:has(.family-header) { scroll-padding-top: calc(env(safe-area-inset-top) + 8rem); }
+html:has(.family-dock) { scroll-padding-bottom: calc(env(safe-area-inset-bottom) + 4rem); }
+@media (max-height: 560px) {
+  .family-header .chat-topbar { padding-top: max(env(safe-area-inset-top), 2px); }
+  .family-header :is(.chat-family-trigger, .chat-notice-trigger, .chat-push-trigger) { margin-top: 0; }
+  .app-page:has(> .family-dock) { --dock-height: calc(47px + max(env(safe-area-inset-bottom), 6px)); }
+  .family-dock { padding-top: 2px; }
+  html:has(.family-header) { scroll-padding-top: calc(env(safe-area-inset-top) + 4rem); }
+}
 
 @container chat (max-height: 560px) {
   .chat-topbar { padding-top: max(env(safe-area-inset-top), 2px); }

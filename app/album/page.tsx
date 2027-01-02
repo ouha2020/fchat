@@ -1,9 +1,10 @@
 "use client";
+import FamilyHeader from "@/components/ui/FamilyHeader";
+import FamilyDock from "@/components/ui/FamilyDock";
 
 import { memberLoadMessage, type MemberLoadError } from "@/lib/memberLoadError";
 
 import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/24/outline";
-import Link from "next/link";
 import { pageOrigin } from "@/lib/pageOrigin";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -134,7 +135,8 @@ function AlbumContent() {
   const ownerParam = searchParams.get("member")?.trim() || null;
 
   const [session, setSession] = useState<LocalSession | null>(null);
-  const [owner, setOwner] = useState<FamilyMember | null>(null);
+  const [members, setMembers] = useState<FamilyMember[]>([]);
+  const owner = members.find(member => member.id === (ownerParam ?? session?.member_id));
   const [items, setItems] = useState<AlbumItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadIssue, setLoadError] = useState<MemberLoadError | null>(null);
@@ -156,7 +158,8 @@ function AlbumContent() {
     setLoadError(null);
     setLightboxIndex(null);
     setItems([]);
-    setOwner(null);
+    setSession(null);
+    setMembers([]);
     if (!isSupabaseConfigured()) {
       setLoading(false);
       return () => {
@@ -192,7 +195,7 @@ function AlbumContent() {
           listAlbumItems(fresh, ownerId),
         ]);
         if (!isCurrent()) return;
-        setOwner(members.find((m) => m.id === ownerId) ?? null);
+        setMembers(members);
         setItems(albumItems);
         setLoading(false);
       } catch (err) {
@@ -378,10 +381,12 @@ function AlbumContent() {
 
   return (
     <div className="app-page">
+      {session && !origin.source && <FamilyHeader source="album" session={session} members={members}
+        onRefresh={() => setRetry(n => n + 1)} />}
       <PageHeader
         title={title}
         backHref={origin.href}
-        backLabel={t(origin.label)}
+        backLabel={origin.source || !session ? t(origin.label) : undefined}
         avatar={owner && (
           <MemberAvatarCircle
             session={session}
@@ -425,9 +430,7 @@ function AlbumContent() {
               <path d="M22.5 14.5v4.5" />
             </svg>
           }
-        >
-          <Link href="/chat" className="btn-primary">{t("previewBackChat")}</Link>
-        </PageEmptyState>
+        />
       ) : (
         <div data-album-grid className="flex flex-col gap-5">
           {/* Two-mode switcher: Timeline vs Calendar */}
@@ -621,6 +624,7 @@ function AlbumContent() {
         </div>
       )}
 
+      {session && <FamilyDock current="/album" session={session} />}
       {lightboxIndex !== null && items[lightboxIndex] ? (
         <AlbumLightbox
           session={session}
@@ -858,7 +862,7 @@ function AlbumLightbox({
     return () => {
       document.body.style.overflow = overflow;
       if (opener?.isConnected && opener !== document.body) opener.focus({ preventScroll: true });
-      else if (album?.isConnected) album.querySelector<HTMLElement>("[data-page-back]")?.focus();
+      else if (album?.isConnected) album.querySelector<HTMLElement>('[data-page-back], .family-dock a[href="/chat"]')?.focus();
     };
   }, []);
   // Removing a photo or reaching the last arrow can detach the focused button.

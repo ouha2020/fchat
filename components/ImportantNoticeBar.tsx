@@ -28,6 +28,7 @@ interface Props {
   session: LocalSession;
   notifications: ImportantNotification[];
   noteUnread?: number;
+  status?: "loading" | "failed";
   members: Map<string, FamilyMember>;
   onSelect: (notification: ImportantNotification) => void;
   onRemove: (notification: ImportantNotification) => void;
@@ -39,7 +40,7 @@ interface Props {
 }
 
 export default function ImportantNoticeBar({
-  session, notifications, noteUnread, members, onSelect, onRemove, onClose,
+  session, notifications, noteUnread, status: noticeStatus, members, onSelect, onRemove, onClose,
   pushState, changingPush, pushError, onChangePush,
 }: Props) {
   const { language, t } = useLanguage();
@@ -146,10 +147,13 @@ export default function ImportantNoticeBar({
         {pushError && !hint && <p role="alert" className="mt-1 text-rose-800">{pushError}</p>}
       </div>
       {noteUnread !== undefined && <Link className="native-press flex min-h-11 items-center justify-between gap-2 px-4 py-2 font-semibold text-brand-800"
-        href="/notes?inbox=1" prefetch={false}>
+        href="/notes?inbox=1" prefetch={false} onNavigate={() => panel.current?.close()}>
         {noteLabel[language].name} · {noteLabel[language].inbox}
         <span>{noteUnread || ""} ›</span>
       </Link>}
+      {noticeStatus && <p className="px-4 py-3 text-sm text-slate-600" role="status">
+        {t(noticeStatus === "loading" ? "commonLoading" : "importantLoadFailed")}
+      </p>}
       {count > 0 && (
         <ul ref={list} className="native-scroll min-h-0 divide-y divide-stone-100 overflow-y-auto px-2" role="list">
           {notifications.map((notification, index) => {

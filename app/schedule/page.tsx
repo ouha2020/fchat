@@ -1,4 +1,6 @@
 "use client";
+import FamilyHeader from "@/components/ui/FamilyHeader";
+import FamilyDock from "@/components/ui/FamilyDock";
 
 import dynamic from "next/dynamic";
 import { memberLoadMessage, type MemberLoadError, useRefreshError } from "@/lib/memberLoadError";
@@ -343,7 +345,7 @@ function ScheduleContent() {
     if (typeFilter !== "all") params.set("type", typeFilter);
     if (visibilityFilter !== "all") params.set("visibility", visibilityFilter);
     if (queryItemId) params.set("item", queryItemId);
-    if (origin.source === "members" && origin.fromMe) params.set("membersFrom", "me");
+    if (origin.source === "members" && origin.parent) params.set("membersFrom", origin.parent);
     if (openOnly) params.set("open", "1");
     const nextUrl = `/schedule?${params.toString()}`;
     const currentUrl = `${window.location.pathname}${window.location.search}`;
@@ -1378,6 +1380,7 @@ function ScheduleContent() {
   if (loadError) {
     return (
       <div className="app-page">
+        {session && !origin.source && <FamilyHeader source="schedule" session={session} members={members} onRefresh={() => location.reload()} />}
         <div className="section-card text-center">
           <h1 className="text-lg font-bold text-slate-900">
             {t("scheduleTitle")}
@@ -1387,6 +1390,7 @@ function ScheduleContent() {
             {t("chatBackHome")}
           </Link>
         </div>
+        {session && <FamilyDock current="/schedule" session={session} />}
       </div>
     );
   }
@@ -1395,6 +1399,8 @@ function ScheduleContent() {
 
   return (
     <div className="app-page schedule-page">
+      {!showForm && !origin.source && <FamilyHeader source="schedule" session={session} members={members}
+        onRefresh={() => { void refreshItems(); void refreshSummary(); }} />}
       <header className="mb-3 flex items-center gap-[8px]">
         {showForm ? (
           <button
@@ -1406,11 +1412,11 @@ function ScheduleContent() {
           >
             <ArrowLeftIcon className="tool-icon" aria-hidden="true" />
           </button>
-        ) : (
+        ) : origin.source ? (
           <Link href={origin.href} className="tool-icon-button !bg-white" aria-label={t(origin.label)}>
             <ArrowLeftIcon className="tool-icon" aria-hidden="true" />
           </Link>
-        )}
+        ) : null}
         <div className="min-w-0 flex-1">
           <h1 className="page-title truncate">
             {t("scheduleTitle")}
@@ -1593,6 +1599,7 @@ function ScheduleContent() {
         )}
       </section>
 
+      {!showForm && <FamilyDock current="/schedule" session={session} />}
       {selectedItem && !loading ? (
         <ScheduleDetailPanel
           item={selectedItem}

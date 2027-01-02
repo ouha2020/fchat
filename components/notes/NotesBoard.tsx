@@ -184,16 +184,15 @@ export default function NotesBoard({ session, members, board, refresh, offline }
     </button>
   );
   return <main className="app-page nt-board">
-    <FamilyHeader source="notes" session={session} members={members} pageSearch={search.menu} noteUnread={unread} onRefresh={() => void refresh()} />
+    <FamilyHeader source="notes" session={session} members={members} pageSearch={search.menu} noteUnread={unread} onRefresh={async () => !!(await refresh())} />
     {offline ? <section className="section-card text-center">
       <p role="alert">{l.error}</p>
       <button className="btn-secondary mt-3" onClick={() => { void refresh().then(fresh => { if (fresh) retry(); }); }}>{l.retry}</button>
     </section> : <>
     <PageHeader title={label.name} action={
-      <button type="button" className="tool-icon-button native-press relative" aria-label={label.inbox+(unread ? " "+unread : "")}
+      <button type="button" className="tool-icon-button native-press" aria-label={label.inbox + (unread ? " " + unread : "")}
         onClick={() => open("inbox")}>
         <InboxIcon className="tool-icon" aria-hidden />
-        {!!unread && <b className="nt-count">{unread}</b>}
       </button>
     } />
     {search.open && <div className="mb-3 flex items-center gap-2">
@@ -244,10 +243,7 @@ export default function NotesBoard({ session, members, board, refresh, offline }
             <use href="/ui-icons/notes.svg#sprig" />
           </svg>
         </span>
-      }>
-        {newButton}
-        {templatesButton}
-      </PageEmptyState>
+      } />
     ) : !pending.length && !text.length && !completed.length && !historyCount && (
       <PageEmptyState title={l.missing} icon={<MagnifyingGlassIcon className="h-8 w-8" />}>
         <button className="btn-secondary" onClick={() => { resetFilters(); }}>
@@ -261,10 +257,10 @@ export default function NotesBoard({ session, members, board, refresh, offline }
         setError("");
         undo(notice.undo!);
       }}>{l.undo}</button>}</div>}
-    {!empty && <footer className="nt-footer sticky bottom-0 mt-auto grid grid-cols-2 gap-2 bg-canvas">
+    <footer className="nt-footer sticky bottom-0 mt-auto grid grid-cols-2 gap-2 bg-canvas">
       {templatesButton}
       {newButton}
-    </footer>}
+    </footer>
     {panel==="templates" && <NoteSheet title={l.templates} close={close}>
       <button className="btn-secondary w-full" onClick={() => begin(newDraft("template"))}><PlusIcon className="h-5 w-5" />{l.newTemplate}</button>
       {[...mine,...allTemplates].map(n => <div key={n.id || n.title} className="nt-row nt-template">

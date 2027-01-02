@@ -8,6 +8,9 @@ for (const [width, language] of [[360, "ja"], [390, "zh"], [430, "en"]] as const
     for (const path of tabs) await request.get(path);
     await page.goto("/chat");
     const dock = page.locator(".chat-dock");
+    const bell = page.locator(".chat-notice-trigger, .chat-push-trigger");
+    await expect(bell).toBeVisible();
+    const chatBell = await bell.boundingBox();
     for (const [index, path] of tabs.entries()) {
       if (index) await dock.locator('a[href="' + path + '"]').click();
       await expect.poll(() => new URL(page.url()).pathname).toBe(path);
@@ -24,6 +27,12 @@ for (const [width, language] of [[360, "ja"], [390, "zh"], [430, "en"]] as const
       const total = chat || path === "/schedule" || path === "/notes" ? 8 : 7;
       for (const height of [780, 480]) {
         await page.setViewportSize({ width, height });
+        await expect.poll(() => bell.evaluate(button => {
+          const box = button.getBoundingClientRect();
+          const label = button.querySelector("span")!.getBoundingClientRect();
+          return { width: box.width, height: box.height, fits: label.left >= box.left &&
+            label.right <= box.right && label.bottom <= box.bottom };
+        })).toEqual({ width: chatBell!.width, height: chatBell!.height, fits: true });
         if (!chat) {
           await expect(page.locator(".family-header")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
           await expect.poll(() => page.locator(".app-page > header").evaluate(header => {
@@ -183,3 +192,41 @@ test("the notes bell opens the local inbox and restores the tabs when closed", a
   await expect(inbox).toBeHidden();
   await expect(page.locator(".family-dock")).toBeVisible();
 });
+
+for (const [tab, rpc] of [
+  ["me", "list_family_members_for_member"],
+  ["schedule", "get_personal_dashboard_for_member"],
+  ["notes", "list_note_board"],
+] as const) {
+  test(tab + " keeps the current tab and reports the actual manual refresh result", async ({ page, app }) => {
+    await page.goto("/" + tab);
+    const menu = page.locator(".chat-family-trigger");
+    await expect(menu).toBeVisible();
+    await expect.poll(() => app.count(rpc)).toBeGreaterThan(0);
+    const refresh = async () => {
+      await menu.click();
+      await page.getByRole("dialog").getByRole("button", { name: "刷新", exact: true }).click();
+    };
+    const status = page.locator(".family-header .chat-refresh-status");
+    const pending = app.hold(rpc);
+    try {
+      await refresh();
+      await pending.arrived;
+      await expect(status).toHaveText("刷新中…");
+      await expect(page.locator(".family-dock")).toBeVisible();
+      await menu.click();
+      await expect(page.getByRole("dialog").getByRole("button", { name: /刷新中/ })).toBeDisabled();
+      await page.keyboard.press("Escape");
+    } finally {
+      pending.release();
+    }
+    await expect(status).toHaveText("刷新成功");
+    if (tab === "schedule" || tab === "me") {
+      app.hold(rpc, { status: 400, data: { message: "fixture-error" } }).release();
+      await refresh();
+      await expect(status).toHaveText("刷新失败");
+      await expect(page.getByRole("alert").first()).toBeVisible();
+    }
+    expect(new URL(page.url()).pathname).toBe("/" + tab);
+  });
+}

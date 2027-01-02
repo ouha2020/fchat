@@ -5,16 +5,16 @@ import FamilyDock from "@/components/ui/FamilyDock";
 import dynamic from "next/dynamic";
 import { memberLoadMessage, type MemberLoadError, useRefreshError } from "@/lib/memberLoadError";
 import { foregroundInterval, inForeground } from "@/lib/foreground";
-import { calendarLabel } from "@/lib/format";
+import { calendarLabel, monthWeekdays } from "@/lib/format";
 import {
   ArrowLeftIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   MagnifyingGlassIcon,
+  PlusIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
-import { PlusIcon } from "@/components/ui/FamilyIcons";
 import Link from "next/link";
 import { pageOrigin } from "@/lib/pageOrigin";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -26,7 +26,7 @@ import { useToast } from "@/components/Toast";
 import { clearSession, loadSession, saveSession, type LocalSession } from "@/lib/authLocal";
 import { humanizeError, isNetworkError } from "@/lib/errors";
 import { restoreEntryMember } from "@/lib/documentMemberCheck";
-import { getJapanHoliday } from "@/lib/japanHolidays";
+import { localizedJapanHoliday } from "@/lib/localizedJapanHoliday";
 import { createLatestRequestGate } from "@/lib/latestRequest";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
 import { clearScheduleMonths, readScheduleMonth, saveScheduleMonth, type MonthPreview } from "@/lib/scheduleMonthCache";
@@ -505,6 +505,7 @@ function ScheduleContent() {
           null;
         if (refreshed) setSelectedItem(refreshed);
       }
+      return true;
     } catch (err) {
       if (!isCurrent()) return;
       if (!background) setRangeFailed(true);
@@ -521,6 +522,7 @@ function ScheduleContent() {
           toast.error(message);
         }
       }
+      return false;
     } finally {
       if (isCurrent()) {
         itemsRequestPendingRef.current = false;
@@ -1401,7 +1403,11 @@ function ScheduleContent() {
   return (
     <div className="app-page schedule-page">
       {!showForm && !origin.source && <FamilyHeader source="schedule" session={session} members={members} pageSearch={search.menu}
-        onRefresh={() => { void refreshItems(); void refreshSummary(); }} />}
+        onRefresh={async () => {
+          const [itemsOk, summaryOk] = await Promise.all([refreshItems(), showSummary ? refreshSummary() : true]);
+          if (itemsOk === false || summaryOk === false) return false;
+          return itemsOk && summaryOk;
+        }} />}
       <header className="mb-3 flex items-center gap-[8px]">
         {showForm ? (
           <button
@@ -1459,7 +1465,7 @@ function ScheduleContent() {
             handleQuickAdd(selectedDate);
           }}
         >
-          {showForm ? <XMarkIcon className="tool-icon" aria-hidden="true" /> : <PlusIcon className="h-8 w-8" aria-hidden="true" />}
+          {showForm ? <XMarkIcon className="tool-icon" aria-hidden="true" /> : <PlusIcon className="tool-icon" aria-hidden="true" />}
         </button>
       </header>
 
@@ -1707,7 +1713,7 @@ function ScheduleRangeControl({
   const jumpRef = useRef<HTMLButtonElement>(null);
   const includesToday = rangeContainsToday(viewMode, selectedDate);
   const title = rangeTitle(viewMode, selectedDate, language);
-  const holiday = viewMode !== "month" ? getJapanHoliday(selectedDate) : null;
+  const holiday = viewMode !== "month" ? localizedJapanHoliday(selectedDate, language) : null;
 
   return (
     <section className="schedule-range mb-2">
@@ -1725,7 +1731,7 @@ function ScheduleRangeControl({
           ref={jumpRef}
           className="native-press flex min-h-11 min-w-0 flex-1 flex-wrap items-center justify-center gap-x-1 rounded-xl px-1 text-center text-sm font-bold tabular-nums text-ink"
           aria-expanded={jumpOpen}
-          aria-label={t("scheduleJump") + " · " + title}
+          aria-label={t("scheduleJump") + " · " + title + (holiday ? " · " + holiday.name : "")}
           onClick={() => {
             setJumpDate(toDateInput(selectedDate));
             setJumpOpen(!jumpOpen);
@@ -1820,7 +1826,7 @@ const MonthView = memo(function MonthView({
 }) {
   const selectedKey = toDateKey(selectedDate);
   const selectedMonth = selectedDate.getMonth();
-  const weekDayLabels = useMemo(() => weekDaysForLocale(language), [language]);
+  const weekDayLabels = useMemo(() => monthWeekdays(language), [language]);
 
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -1851,7 +1857,7 @@ const MonthView = memo(function MonthView({
           const dayItems = groupedItems?.get(key) ?? [];
           const isToday = key === todayKey;
           const isSelected = key === selectedKey;
-          const holiday = getJapanHoliday(day);
+          const holiday = localizedJapanHoliday(day, language);
           const isCurrentMonth = day.getMonth() === selectedMonth;
           const cachedCount = isCurrentMonth ? preview?.counts[day.getDate() - 1] : undefined;
           const isLastColumn = index % 7 === 6;
@@ -1881,6 +1887,7 @@ const MonthView = memo(function MonthView({
                 aria-label={isCurrentMonth && (groupedItems || preview) ? `${formatDate(day, language)} ${t("scheduleItemCount", {
                   count: cachedCount ?? dayItems.length,
                 })}` : t("schedulePickDay", { date: formatDate(day, language) })}
+                aria-describedby={isCurrentMonth && holiday ? "holiday-" + key : undefined}
                 aria-current={isToday ? "date" : undefined}
                 aria-pressed={isSelected}
                 className="absolute inset-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-600"
@@ -1904,7 +1911,8 @@ const MonthView = memo(function MonthView({
                       className="max-w-full truncate rounded-md bg-rose-100 px-0.5 text-[10px] font-semibold leading-4 text-rose-800"
                       title={holiday.name}
                     >
-                      {holiday.shortName}
+                      <span aria-hidden>{holiday.shortName}</span>
+                      <span className="sr-only" id={"holiday-" + key}>{holiday.name}</span>
                     </span>
                   ) : isToday ? (
                     <span className="max-w-full truncate text-[10px] font-semibold leading-4 text-brand-700">
@@ -2261,9 +2269,4 @@ function reminderToIso(
   const maxOffset = Math.max(...offsets);
   date.setMinutes(date.getMinutes() - maxOffset);
   return date.toISOString();
-}
-
-function weekDaysForLocale(language: string): string[] {
-  const sunday = new Date("2026-05-17T00:00:00");
-  return Array.from({ length: 7 }, (_, index) => calendarLabel(addDays(sunday, index), language, "weekday"));
 }

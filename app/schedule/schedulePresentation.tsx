@@ -159,6 +159,7 @@ export function HolidayChip({
   holiday: JapanHoliday;
   compact?: boolean;
 }) {
+  const { language } = useLanguage();
   return (
     <span
       className={`inline-flex max-w-full shrink-0 items-center rounded-full bg-rose-50 font-semibold text-rose-700 ring-1 ring-rose-100 ${
@@ -166,10 +167,8 @@ export function HolidayChip({
       }`}
       title={holiday.name}
     >
-      <span className="mr-1 rounded-full bg-rose-100 px-1 text-[10px] leading-4">
-        休
-      </span>
-      <span className="max-w-[7rem] truncate">{holiday.name}</span>
+      {language !== "en" && <span aria-hidden className="mr-1 rounded-full bg-rose-100 px-1 text-[10px] leading-4">休</span>}
+      <span className="max-w-[8rem] whitespace-normal break-words">{holiday.name}</span>
     </span>
   );
 }

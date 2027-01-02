@@ -2,6 +2,7 @@ import { ChevronRightIcon } from "@heroicons/react/24/outline";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLanguage } from "@/components/LanguageProvider";
 import { calendarLabel } from "@/lib/format";
+import { createLatestRequestGate } from "@/lib/latestRequest";
 import type { LocalSession } from "@/lib/authLocal";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
 import { getPersonalDashboard } from "@/lib/personalDashboardService";
@@ -13,14 +14,14 @@ import type { PersonalDashboard, PersonalDashboardScheduleItem } from "@/types/p
 export function usePersonalSchedule(session: LocalSession | null, enabled: boolean) {
   const [dashboard, setDashboard] = useState<PersonalDashboard | null>(null);
   const [failed, setFailed] = useState(false);
-  const latest = useRef(0);
+  const requests = useRef(createLatestRequestGate());
   const pending = useRef(false);
 
   const refresh = useCallback(async (background = false) => {
     if (!session || !enabled || (background && pending.current)) return;
-    const request = ++latest.current;
+    const isLatest = requests.current.begin();
     const context = captureMessageCacheContext(session);
-    const current = () => request === latest.current && isMessageContextCurrent(context);
+    const current = () => isLatest() && isMessageContextCurrent(context);
     pending.current = true;
     if (!background) setFailed(false);
     const now = new Date();
@@ -31,19 +32,23 @@ export function usePersonalSchedule(session: LocalSession | null, enabled: boole
       if (!current()) return;
       setDashboard(result);
       setFailed(false);
+      return true;
     } catch {
-      if (current()) setFailed(true);
+      if (!current()) return;
+      setFailed(true);
+      return false;
     } finally {
-      if (request === latest.current) pending.current = false;
+      if (isLatest()) pending.current = false;
     }
   }, [enabled, session]);
 
   useEffect(() => {
+    const gate = requests.current;
     setDashboard(null);
     setFailed(false);
     void refresh();
     return () => {
-      latest.current++;
+      gate.invalidate();
       pending.current = false;
     };
   }, [refresh]);

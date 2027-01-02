@@ -83,3 +83,8 @@ export function calendarLabel(value: string | Date, language: string, pattern: k
   }
   return formatter.format(date);
 }
+
+// Both month grids use Date.getDay() columns, starting on Sunday.
+export function monthWeekdays(language: string) {
+  return Array.from({ length: 7 }, (_, i) => calendarLabel(new Date(2026, 4, 17 + i), language, "weekday"));
+}

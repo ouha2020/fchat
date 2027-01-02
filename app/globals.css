@@ -302,6 +302,12 @@ body {
   }
 }
 
+.chat-scene,
+.app-page:has(> .family-header) {
+  --family-button-size: clamp(44px, 2.75rem, 14cqw);
+  --family-bell-width: clamp(44px, 14cqw, 3.5rem);
+}
+
 .chat-scene {
   /* The visual viewport can shrink independently of the layout viewport on iOS. */
   container: chat / size;
@@ -355,14 +361,14 @@ body {
 .chat-notice-trigger,
 .chat-push-trigger {
   @apply mt-1;
-  width: clamp(44px, 2.75rem, 14cqw);
-  height: clamp(44px, 2.75rem, 14cqw);
+  width: var(--family-button-size);
+  height: var(--family-button-size);
 }
 
 .chat-notice-trigger,
 .chat-push-trigger {
   @apply relative justify-self-end;
-  width: clamp(44px, 14cqw, 3.5rem);
+  width: var(--family-bell-width);
   flex-direction: column;
   gap: 1px;
   font-size: clamp(11px, min(3.5cqw, .75rem), 14px);
@@ -488,23 +494,18 @@ body {
 .family-header {
   @apply sticky z-20 shrink-0 pointer-events-none;
   top: var(--family-top);
-  container-type: inline-size;
   margin-bottom: 12px;
 }
 .family-header .chat-topbar {
   @apply flex justify-between;
   padding: 0;
 }
-.family-header .chat-topbar > button {
-  margin: 0;
-  width: 44px;
-  height: 44px;
-}
-.family-header:has(~ header) { margin-bottom: -44px; }
+.family-header .chat-topbar > button { margin: 0; }
+.family-header:has(~ header) { margin-bottom: calc(-1 * var(--family-button-size)); }
 .family-header ~ header {
-  margin-inline: 52px;
+  margin-inline: calc(var(--family-button-size) + 8px) calc(var(--family-bell-width) + 8px);
   gap: 8px;
-  min-height: 44px;
+  min-height: var(--family-button-size);
 }
 .family-header ~ header .page-title { font-size: 20px; }
 .app-page:has(> .family-dock) {
@@ -750,15 +751,11 @@ html:has(.family-dock) { scroll-padding-bottom: calc(env(safe-area-inset-bottom)
 }
 
 .settings-family-code {
-  @apply inline-flex max-w-full min-w-0 items-center justify-end gap-2;
+  @apply inline-flex max-w-full min-w-0 items-center justify-end gap-1;
 }
 
 .settings-family-code-text {
   @apply min-w-0 max-w-full break-all font-mono text-base tracking-widest;
-}
-
-.settings-action-grid {
-  @apply grid grid-cols-1 gap-2 pt-2 min-[390px]:grid-cols-2;
 }
 
 .dialog-panel {

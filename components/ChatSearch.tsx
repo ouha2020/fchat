@@ -69,8 +69,8 @@ export default function ChatSearch({ messages, members, onJump, onClose, onLoadO
           aria-label={t("chatNewerHit")} onClick={() => step(1)}>
           <ChevronDownIcon className="h-5 w-5" aria-hidden />
         </button>
-        <button type="button" className="btn-ghost btn-icon shrink-0" onClick={onClose}
-          aria-label={t("commonCancel")}>
+        <button type="button" className="tool-icon-button native-press" onClick={onClose}
+          aria-label={t("commonCloseSearch")}>
           <XMarkIcon className="h-5 w-5" aria-hidden />
         </button>
       </div>

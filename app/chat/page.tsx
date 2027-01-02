@@ -1,7 +1,7 @@
 "use client";
 
 
-import FamilyHeader from "@/components/ui/FamilyHeader";
+import FamilyHeader, { RefreshPill } from "@/components/ui/FamilyHeader";
 import { FamilyNotifications, indexFamilyNotices, useFamilyPush } from "@/components/ui/FamilyNotifications";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, createContext, startTransition, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
@@ -10,8 +10,7 @@ import ChatLoading from "./loading";
 import FamilyDock from "@/components/ui/FamilyDock";
 import { readScheduleAttentionDot, writeScheduleAttentionDot } from "@/lib/scheduleAttention";
 import {
-  ArrowDownIcon, ArrowPathIcon,
-  CheckCircleIcon,
+  ArrowDownIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
 import dynamic from "next/dynamic";
@@ -3705,12 +3704,7 @@ function ChatContent() {
             </div>
           )}
           {(refreshing || refreshState === "success") && (
-            <span className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-medium text-brand-950 shadow-sm ring-1 ring-stone-200/70">
-              {refreshing
-                ? <ArrowPathIcon className="h-5 w-5 shrink-0 motion-safe:animate-spin" aria-hidden />
-                : <CheckCircleIcon className="h-5 w-5 shrink-0 text-brand-700" aria-hidden />}
-              {t(refreshing ? "chatRefreshing" : "chatRefreshSuccess")}
-            </span>
+            <RefreshPill refreshing={refreshing} />
           )}
         </div>
         {refreshError ? (

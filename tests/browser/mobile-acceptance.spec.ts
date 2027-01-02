@@ -193,8 +193,8 @@ for (const [width, language] of [[360, "ja"], [390, "en"], [430, "zh"]] as const
     await expect(search.getByRole("searchbox")).toBeInViewport({ ratio: 1 });
     expect(await search.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await expect(draft).toBeInViewport({ ratio: 1 });
-    const cancel = { zh: "取消", en: "Cancel", ja: "キャンセル" }[language];
-    await search.getByRole("button", { name: cancel, exact: true }).click();
+    const closeSearch = { zh: "收起搜索", en: "Close search", ja: "検索を閉じる" }[language];
+    await search.getByRole("button", { name: closeSearch, exact: true }).click();
     await expect(page.locator(".chat-family-trigger")).toBeFocused();
     await expect(draft).toHaveValue("家庭草稿とEnglish\n".repeat(9));
     expect(app.count("send_message")).toBe(0);

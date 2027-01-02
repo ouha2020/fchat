@@ -8,7 +8,7 @@ import { useNoteTicks, type TickCompletion } from "@/lib/notes/useNoteTicks";
 import { useNoteItem } from "@/lib/notes/useNotePages";
 import NoteHistory from "./NoteHistory";
 import {
-  InboxIcon, BookmarkIcon, ChevronRightIcon, ClipboardDocumentListIcon, DocumentDuplicateIcon,
+  BookmarkIcon, ChevronRightIcon, ClipboardDocumentListIcon, DocumentDuplicateIcon,
   EllipsisHorizontalIcon, MagnifyingGlassIcon, PaperAirplaneIcon, PencilSquareIcon, PlusIcon,
   RectangleStackIcon, TrashIcon, CheckCircleIcon, XMarkIcon,
 } from "@heroicons/react/24/outline";
@@ -153,9 +153,14 @@ export default function NotesBoard({ session, members, board, refresh, offline }
       <button className="btn-secondary" onClick={retry}>{l.retry}</button>
     </div>}
   </>;
+  function groupTitle(title: string, count: number) {
+    return <h2 className={pendingOnly || completedOnly ? "sr-only" : "text-ink"}>
+      {title} <small className="meta-chip">{count}</small>
+    </h2>;
+  }
   function group(title: string, list: Note[]) {
     return !!list.length && <section className="nt-section">
-      <h2 className="text-ink">{title} <small className="meta-chip">{list.length}</small></h2>
+      {groupTitle(title, list.length)}
       {list.map(n => card(n))}
     </section>;
   }
@@ -189,12 +194,7 @@ export default function NotesBoard({ session, members, board, refresh, offline }
       <p role="alert">{l.error}</p>
       <button className="btn-secondary mt-3" onClick={() => { void refresh().then(fresh => { if (fresh) retry(); }); }}>{l.retry}</button>
     </section> : <>
-    <PageHeader title={label.name} action={
-      <button type="button" className="tool-icon-button native-press" aria-label={label.inbox + (unread ? " " + unread : "")}
-        onClick={() => open("inbox")}>
-        <InboxIcon className="tool-icon" aria-hidden />
-      </button>
-    } />
+    <PageHeader title={label.name} />
     {search.open && <div className="mb-3 flex items-center gap-2">
       <input type="search" ref={search.inputRef} className="field min-w-0 flex-1" aria-label={l.search}
         placeholder={l.search} value={query} onChange={e => setQuery(e.target.value)}
@@ -230,7 +230,8 @@ export default function NotesBoard({ session, members, board, refresh, offline }
     {!panel && !editor && errorView}
     {group(l.pending,pending)}
     {group(label.name,text)}
-    {!!completed.length && <section className="nt-section"><h2 className="text-ink">{label.completed} <small className="meta-chip">{completed.length}</small></h2>
+    {!!completed.length && <section className="nt-section">
+      {groupTitle(label.completed, completed.length)}
       <div className="nt-summaries">{completed.map(summary)}</div>
     </section>}
     {!!historyCount && <NoteHistory session={session} count={historyCount} nonce={board.nonce}

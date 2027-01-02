@@ -421,15 +421,9 @@ function ScheduleEmptyState({
           ? t("scheduleSearchEmptyDescription")
           : t("scheduleNoPlanDescription")}
       </p>
-      {!hasActiveFilters ? (
-        <button
-          type="button"
-          className="btn-primary mt-4"
-          onClick={onQuickAdd}
-        >
-          {t("scheduleNewForDay")}
-        </button>
-      ) : null}
+      <button type="button" className="btn-primary mt-4" onClick={onQuickAdd}>
+        {t("scheduleNewForDay")}
+      </button>
     </div>
   );
 }
@@ -476,6 +470,9 @@ export function DayView({
   );
   return (
     <div className="flex flex-col gap-3">
+      <button type="button" className="btn-secondary w-full" onClick={onQuickAdd}>
+        {t("scheduleNewForDay")}
+      </button>
       {open.map(renderCard)}
       {done.length > 0 && (
         <details open className="group">

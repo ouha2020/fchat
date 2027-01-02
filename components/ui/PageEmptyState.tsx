@@ -13,7 +13,7 @@ export default function PageEmptyState({ icon, title, description, children }: {
           {icon}
         </div>
         <h2 className="text-base font-bold text-ink">{title}</h2>
-        {description && <p className="mt-2 max-w-[260px] text-sm leading-relaxed text-slate-600">{description}</p>}
+        {description && <p className="mt-2 max-w-[260px] whitespace-pre-line text-balance text-sm leading-relaxed text-slate-600">{description}</p>}
         {children && <div className="mt-6 grid w-full max-w-[220px] gap-2">{children}</div>}
       </section>
     </div>

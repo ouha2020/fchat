@@ -92,7 +92,9 @@ test("month search starts before the member list settles and consumes its first 
     await expect.poll(() => app.count(search)).toBe(1);
     await expect.poll(() => app.count("list_schedule_items_for_member")).toBe(1);
     await expect(page.getByText("回归日程 A", { exact: true }).first()).toBeVisible();
-    await expect(page.getByRole("button", { name: "新建", exact: true })).toBeDisabled();
+    await page.locator(".chat-family-trigger").click();
+    await expect(page.getByRole("dialog").getByRole("button", { name: "新建日程", exact: true })).toBeDisabled();
+    await page.keyboard.press("Escape");
   } finally {
     pending.release();
   }
@@ -154,6 +156,9 @@ for (const [language, width, heading, next] of [
     const tabs = page.locator(".view-switch");
     await expect(tabs.getByRole("button")).toHaveCount(3);
     await expect(tabs.getByRole("button").first()).toHaveAttribute("aria-pressed", "true");
+    const header = page.locator(".app-page > header");
+    await expect(header).toHaveText({ zh: "家庭日程", ja: "家族の予定", en: "Family calendar" }[language]);
+    await expect(header.locator("button, p")).toHaveCount(0);
     const summary = page.locator(".personal-schedule");
     await expect(summary.getByRole("heading", { level: 2 })).toHaveCount(4);
     await expect(page.getByRole("heading", { name: heading, exact: true })).toHaveCount(1);
@@ -185,6 +190,7 @@ test("personal schedule can retry in place and shows all four empty groups", asy
     await expect(page.getByText(label, { exact: true })).toBeVisible();
   }
   expect(app.count("validate_member")).toBe(1);
+  await expect(page.locator(".personal-schedule").getByText("0", { exact: true })).toHaveCount(0);
   expect(app.count(dashboard)).toBe(2);
   expect(app.count(search)).toBe(1);
   expect(app.count("list_schedule_items_for_member")).toBe(1);

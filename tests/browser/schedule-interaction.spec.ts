@@ -5,13 +5,13 @@ for (const width of [360, 390, 430]) {
   test(`creating at ${width}px keeps reminders clear and restores filters`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(`/schedule?view=month&date=${date}`);
-    const header = page.locator("header");
     await openPageSearch(page);
     const query = page.getByPlaceholder("搜索标题或备注");
     await query.fill("回归");
     await expect(page).toHaveURL(/q=/);
     await page.getByRole("region", { name: "搜索日程" }).getByRole("button", { name: "已筛选" }).click();
-    await header.getByRole("button", { name: "新建" }).click();
+    await page.locator(".chat-family-trigger").click();
+    await page.getByRole("dialog").getByRole("button", { name: "新建日程", exact: true }).click();
     await expect(query).toBeHidden();
     await expect(page.locator("[data-schedule-fields] input").first()).toBeFocused();
     await page.getByRole("combobox", { name: "负责人" }).focus();
@@ -34,7 +34,7 @@ for (const width of [360, 390, 430]) {
       const rect = button.getBoundingClientRect();
       return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
     })).toBe(true);
-    await header.getByRole("button", { name: "取消" }).click();
+    await page.locator(".schedule-form-actions").getByRole("button", { name: "取消" }).click();
     await expect(query).toHaveValue("回归");
     await expect(page.getByRole("region", { name: "搜索日程" }).getByRole("combobox")).toHaveCount(3);
     await page.getByRole("button", { name: "清除筛选" }).click();
@@ -147,7 +147,7 @@ test("private recurring creation keeps duration across midnight, retries failure
   const write = "create_schedule_item_with_reminder_rules";
   await page.setViewportSize({ width: 360, height: 568 });
   await page.goto("/schedule?view=day&date=2027-01-31");
-  await page.locator("header").getByRole("button", { name: "新建" }).click();
+  await page.getByRole("button", { name: "新建日程", exact: true }).click();
   const fields = page.locator("[data-schedule-fields]");
   const title = fields.locator('input[maxlength="60"]');
   await title.fill("合成跨月安排");
@@ -247,9 +247,10 @@ test("recurring private edits respect the chosen scope and deletion still requir
 test("the create arrow preserves the calendar and prompts before discarding changes", async ({ page }) => {
   await page.goto("/schedule?view=week&date=" + date + "&assignee=" + session.member_id);
   const header = page.locator("header");
-  const add = header.getByRole("button", { name: "新建", exact: true });
+  const menu = page.locator(".chat-family-trigger");
   const back = header.getByRole("button", { name: "返回家庭日程" });
-  await add.click();
+  await menu.click();
+  await page.getByRole("dialog").getByRole("button", { name: "新建日程", exact: true }).click();
   await expect(header.getByRole("link", { name: "返回聊天" })).toHaveCount(0);
   const title = page.locator("[data-schedule-fields] input").first();
   await title.fill("家庭聚餐");
@@ -258,21 +259,22 @@ test("the create arrow preserves the calendar and prompts before discarding chan
   await expect(title).toHaveValue("家庭聚餐");
   page.once("dialog", dialog => dialog.accept());
   await back.click();
-  await expect(add).toBeFocused();
+  await expect(menu).toBeFocused();
   await expect(page).toHaveURL(new RegExp("view=week&date=" + date + "&assignee=" + session.member_id));
   await expect(page.getByRole("button", { name: "周", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: "我负责", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
-test("browser Back after the plus closes only the new schedule form", async ({ page }) => {
+test("browser Back after menu creation closes only the new schedule form", async ({ page }) => {
   await page.goto("/chat");
   await page.goto("/schedule?view=month&date=" + date);
   const header = page.locator("header");
-  const add = header.getByRole("button", { name: "新建", exact: true });
-  await add.click();
+  const menu = page.locator(".chat-family-trigger");
+  await menu.click();
+  await page.getByRole("dialog").getByRole("button", { name: "新建日程", exact: true }).click();
   await expect(header.getByRole("button", { name: "返回家庭日程" })).toBeVisible();
   await page.goBack();
-  await expect(add).toBeFocused();
+  await expect(menu).toBeFocused();
   await expect(page).toHaveURL(/\/schedule\?view=month&date=2026-10-05/);
   await expect(page.locator(".personal-schedule")).toBeVisible();
   await expect(header.getByRole("link")).toHaveCount(0);
@@ -280,3 +282,28 @@ test("browser Back after the plus closes only the new schedule form", async ({ p
   await page.goBack();
   await expect(page).toHaveURL(/\/chat/);
 });
+
+for (const populated of [true, false]) {
+  test("a date has a create action with focus restoration · " + (populated ? "populated" : "empty"), async ({ page, app }) => {
+    if (!populated) app.items = [];
+    await page.goto("/schedule?view=month&date=" + date);
+    // The center of a busy cell opens its event. Tap the day number above it.
+    const day = page.locator('.grid-cols-7 button[aria-pressed="true"]');
+    await expect(day).toHaveAccessibleName(populated ? "10/5 2 项" : "10/5 0 项");
+    const position = await day.evaluate(button => {
+      const rect = button.getBoundingClientRect();
+      const number = button.parentElement!.querySelector("span")!.getBoundingClientRect();
+      return { x: number.left + number.width / 2 - rect.left, y: number.top + number.height / 2 - rect.top };
+    });
+    await day.click({ position });
+    await expect(page.getByRole("button", { name: "日", exact: true })).toHaveAttribute("aria-pressed", "true");
+    if (populated) await expect(page.locator("article").first()).toBeVisible();
+    else await expect(page.locator("article")).toHaveCount(0);
+    const create = page.getByRole("button", { name: "新建日程", exact: true });
+    await create.click();
+    await expect(page.locator('[data-schedule-fields] input[type="date"]').first()).toHaveValue(date);
+    await page.getByRole("button", { name: "返回家庭日程" }).click();
+    await expect(create).toBeFocused();
+    await expect(page).toHaveURL(/view=day&date=2026-10-05/);
+  });
+}

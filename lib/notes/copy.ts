@@ -54,7 +54,7 @@ const strings = {
   edit: ["编辑", "編集", "Edit"],
   view: ["查看便签", "メモを見る", "View note"],
   emptyTitle: ["还没有便签", "まだメモがありません", "No notes yet"],
-  empty: ["写张便签，或从清单模板开始", "メモを書くか、リストのテンプレートを選ぼう", "Write a note or start with a checklist template"],
+  empty: ["写张便签，或从清单模板开始", "メモを書くか、テンプレートを選ぼう", "Write a note or pick a template."],
   missing: ["没有找到便签", "メモが見つかりません", "No matching notes"],
   search: ["搜索便签", "メモを検索", "Search notes"],
   untitled: ["未命名便签","無題のメモ","Untitled note"],

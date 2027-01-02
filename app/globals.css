@@ -503,6 +503,7 @@ body {
 .family-header .chat-topbar > button { margin: 0; }
 .family-header:has(~ header) { margin-bottom: calc(-1 * var(--family-button-size)); }
 .family-header ~ header {
+  margin-bottom: 12px;
   margin-inline: calc(var(--family-button-size) + 8px) calc(var(--family-bell-width) + 8px);
   gap: 8px;
   min-height: var(--family-button-size);
@@ -562,7 +563,6 @@ html:has(.family-dock) { scroll-padding-bottom: calc(env(safe-area-inset-bottom)
   .schedule-page header :is(.tool-icon-button, .schedule-search) > :is(svg, img) { width: 24px; height: 24px; }
   .schedule-search > span { display: none; }
   .schedule-page header .page-title { white-space: normal; overflow-wrap: anywhere; }
-  .schedule-page header p > span { flex-shrink: 1; }
   .schedule-page .view-switch > button { padding-inline: 2px; overflow-wrap: anywhere; }
   .schedule-range > div { display: grid; grid-template-columns: 44px 1fr 44px; }
   .schedule-range button[aria-expanded] { grid-column: 1 / -1; grid-row: 1; }

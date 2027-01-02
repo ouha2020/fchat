@@ -80,7 +80,7 @@ export default function PersonalSchedule({
   }
   if (!dashboard) return <div role="status" className="status-note">{t("commonLoading")}</div>;
 
-  // Use the same full list as the header count. The summary RPC caps this group at five.
+  // Use the full list for today. The summary RPC caps this group at five.
   const groups = [
     { items: today, title: t("meTodayAssigned"), empty: t("meTodayAssignedEmpty"), tone: "brand" },
     { items: dashboard.upcoming, title: t("meUpcoming"), empty: t("meUpcomingEmpty"), tone: "amber" },
@@ -130,9 +130,11 @@ function DashboardSection({
         <h2 className="min-w-0 break-words text-base font-bold text-slate-900">
           {title}
         </h2>
-        <span className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-stone-100 px-1.5 text-xs font-semibold text-slate-600">
-          {items.length}
-        </span>
+        {items.length > 0 && (
+          <span className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-stone-100 px-1.5 text-xs font-semibold text-slate-600">
+            {items.length}
+          </span>
+        )}
       </div>
       {items.length === 0 ? (
         <p className="mt-1 break-words pl-[18px] text-sm leading-5 text-slate-600">{empty}</p>

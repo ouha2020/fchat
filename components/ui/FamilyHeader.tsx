@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { ArrowPathIcon, Bars2Icon, CheckCircleIcon, LockClosedIcon, MagnifyingGlassIcon, UsersIcon, XMarkIcon } from "@heroicons/react/24/outline";
+import { ArrowPathIcon, Bars2Icon, CheckCircleIcon, LockClosedIcon, MagnifyingGlassIcon, CalendarDaysIcon, UsersIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { useLanguage } from "@/components/LanguageProvider";
 import MemberAvatarCircle from "@/components/MemberAvatarCircle";
 import { membersHref, type MemberSource } from "@/lib/pageOrigin";
@@ -19,6 +19,7 @@ type Props = {
   onRefresh: () => void | Promise<boolean | void>;
   source?: MemberSource;
   noteUnread?: number;
+  scheduleCreate?: { onCreate: () => void; disabled: boolean };
   pageSearch?: ReturnType<typeof usePageSearch>["menu"];
   chat?: {
     buttonRef: Ref<HTMLButtonElement>;
@@ -73,7 +74,7 @@ export function RefreshPill({ refreshing }: { refreshing: boolean }) {
   );
 }
 
-export default function FamilyHeader({ session, members, onRefresh, source, noteUnread, pageSearch, chat }: Props) {
+export default function FamilyHeader({ session, members, onRefresh, source, noteUnread, pageSearch, scheduleCreate, chat }: Props) {
   const { t } = useLanguage();
   const search = chat ?? pageSearch;
   const [status, setStatus] = useState<"busy" | "done" | "failed">();
@@ -168,6 +169,16 @@ export default function FamilyHeader({ session, members, onRefresh, source, note
           <UsersIcon className="h-5 w-5 shrink-0" aria-hidden />
           <span>{t("membersTitle")}</span>
         </Link>
+        {scheduleCreate && (
+          <button type="button" className="chat-family-action native-press" disabled={scheduleCreate.disabled}
+            onClick={() => {
+              familyMenuRef.current?.close();
+              scheduleCreate.onCreate();
+            }}>
+            <CalendarDaysIcon className="h-5 w-5 shrink-0" aria-hidden />
+            <span>{t("scheduleNewForDay")}</span>
+          </button>
+        )}
         {search && (
           <button type="button" className="chat-family-action native-press" disabled={pageSearch?.disabled}
             onClick={() => {

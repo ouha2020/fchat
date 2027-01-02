@@ -128,7 +128,8 @@ test("private completions survive reload without a badge, receipt or push and di
   await page.getByRole("checkbox",{name:"把作业放进书包"}).click();
   await expect(page.locator(".nt-summaries")).toContainText("5/5");
   await page.reload();
-  await btn(page,"完成动态").click();
+  await page.locator(".chat-push-trigger").click();
+  await page.getByRole("dialog").getByRole("link",{name:/便签 · 完成动态/}).click();
   const dialog=page.getByRole("dialog");
   const event=dialog.getByRole("button",{name:/我完成了/});
   await expect(event).toContainText("写作业打卡");
@@ -534,7 +535,9 @@ test("paging is lazy, opens older occurrences directly and shares downloads only
     } });
   });
   await page.goto("/notes");
-  await expect(btn(page, "完成动态 38")).toBeVisible();
+  const bell = page.getByRole("button", { name: /完成动态 38/ });
+  await expect(bell).toBeVisible();
+  await expect(bell.locator(".chat-notice-count")).toHaveText("38");
   await expect(page.locator(".nt-attachment img")).toBeVisible();
   await btn(page, current.title).click();
   await expect(page.getByRole("dialog").locator(".nt-attachment img")).toBeVisible();
@@ -1144,7 +1147,8 @@ for (const first of ["realtime", "HTTP", "realtime then revocation", "unrelated 
       read.release();
       revalidate.release();
     }
-    await expect(page.getByRole("button", {name:"完成动态", exact:true, includeHidden:true})).toHaveCount(1);
+    await expect(page.locator(".family-header .chat-push-trigger")).toHaveCount(1);
+    await expect(page.locator(".chat-notice-count")).toHaveCount(0);
     if (unrelated) await expect.poll(() => details).toBe(3);
     await expect(image).toBeVisible();
     expect([changes,media]).toEqual([1,1]);
@@ -1165,9 +1169,8 @@ test("one unread note shows one visible badge and the Japanese category fits at 
   board.unread_count = 1;
   await page.goto("/notes");
   await expect(page.locator(".chat-notice-count")).toHaveText("1");
-  const inbox = page.locator(".app-page > header button");
-  await expect(inbox).toHaveAccessibleName(/1$/);
-  await expect(inbox).toHaveText("");
+  await expect(page.locator(".app-page > header button")).toHaveCount(0);
+  await expect(page.locator(".chat-notice-trigger")).toHaveAccessibleName(/完了履歴 1/);
   const category = btn(page, "カテゴリー");
   await expect(category).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
@@ -1177,4 +1180,25 @@ test("one unread note shows one visible badge and the Japanese category fits at 
     return text.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth;
   })).toBe(true);
   if (process.env.NOTES_SHOTS) await page.screenshot({ path: "/tmp/nt-category-ja.png" });
+});
+
+test("a single status filter keeps its heading for screen readers without repeating the selected tab", async ({ page }) => {
+  const complete = sample();
+  complete.items[4].by = session.member_id;
+  complete.items[4].at = complete.updated_at;
+  complete.completed_at = complete.updated_at;
+  await mock(page, [sample(), { ...complete, id: itemB, title: "阅读打卡" }]);
+  await page.goto("/notes");
+  const headings = page.locator(".nt-section h2");
+  await expect(headings).toHaveCount(2);
+  for (const name of ["未完成", "已完成"]) {
+    await btn(page, name).click();
+    await expect(btn(page, name)).toHaveAttribute("aria-pressed", "true");
+    await expect(headings).toHaveCount(1);
+    await expect(headings).toHaveAccessibleName(name + " 1");
+    await expect(headings).toHaveClass(/sr-only/);
+  }
+  await btn(page, "全部").click();
+  await expect(headings).toHaveCount(2);
+  await expect(page.locator(".nt-section h2.sr-only")).toHaveCount(0);
 });

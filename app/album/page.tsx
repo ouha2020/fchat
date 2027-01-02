@@ -409,11 +409,6 @@ function AlbumContent() {
         title={title}
         backHref={origin.href}
         backLabel={origin.source || !session ? t(origin.label) : undefined}
-        action={items.length > 0 && (
-          <span className="shrink-0 whitespace-nowrap text-sm tabular-nums text-slate-600">
-            {t("albumSize", { count: items.length })}
-          </span>
-        )}
       />
 
       {loadError ? (
@@ -424,7 +419,7 @@ function AlbumContent() {
       ) : items.length === 0 ? (
         <PageEmptyState
           title={t("albumEmptyTitle")}
-          description={isOwn ? t("albumEmptyOwn") : t("albumEmptyOther")}
+          description={isOwn ? t("albumEmptyOwn") : undefined}
           icon={
             <svg
               className="h-8 w-8"

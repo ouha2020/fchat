@@ -24,7 +24,7 @@ for (const [width, language] of [[360, "ja"], [390, "zh"], [430, "en"]] as const
       await expect(dock.locator('a svg[fill="none"]')).toHaveCount(4);
       await expect(dock.locator("[aria-current]")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       const controls = page.locator(".chat-topbar > button, .chat-dock > *, .app-page > header button");
-      const total = chat || path === "/schedule" || path === "/notes" ? 8 : 7;
+      const total = chat ? 8 : 7;
       for (const height of [780, 480]) {
         await page.setViewportSize({ width, height });
         await expect.poll(() => bell.evaluate(button => {
@@ -35,6 +35,7 @@ for (const [width, language] of [[360, "ja"], [390, "zh"], [430, "en"]] as const
         })).toEqual({ width: chatBell!.width, height: chatBell!.height, fits: true });
         if (!chat) {
           await expect(page.locator(".family-header")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+          await expect(page.locator(".app-page > header")).toHaveCSS("margin-bottom", "12px");
           await expect.poll(() => page.locator(".app-page > header").evaluate(header => {
             const box = header.getBoundingClientRect();
             const menu = document.querySelector(".chat-family-trigger")!.getBoundingClientRect();

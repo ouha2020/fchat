@@ -11,6 +11,7 @@ import FamilyDock from "@/components/ui/FamilyDock";
 import { readScheduleAttentionDot, writeScheduleAttentionDot } from "@/lib/scheduleAttention";
 import {
   ArrowDownIcon,
+  HomeIcon,
   XMarkIcon,
 } from "@heroicons/react/24/outline";
 import dynamic from "next/dynamic";
@@ -506,10 +507,10 @@ function ChatEmptyState() {
       className="mx-auto flex w-full max-w-xs flex-col items-center justify-center px-5 py-10 text-center"
       role="status"
     >
-      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/90 text-base font-black text-brand-700 shadow-sm ring-1 ring-white/80">
-        家
+      <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/90 text-brand-700 shadow-sm ring-1 ring-white/80">
+        <HomeIcon className="h-6 w-6" aria-hidden />
       </div>
-      <p className="mt-3 text-sm font-semibold leading-6 text-slate-600">
+      <p className="mt-3 whitespace-pre-line text-balance text-sm font-semibold leading-6 text-slate-600">
         {t("chatEmpty")}
       </p>
     </div>

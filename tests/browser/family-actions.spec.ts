@@ -400,7 +400,7 @@ test("album uses the chat tab instead of a back arrow and returns focus after th
   await expect(header.getByRole("link")).toHaveCount(0);
   await expect(back.locator("svg")).toBeVisible();
   await expect(back).toHaveText("");
-  await expect(header).toContainText("1 张");
+  await expect(header).toHaveText("我的相册");
   await expect(header.locator('img, div[aria-hidden="true"]')).toHaveCount(0);
   const title = header.getByRole("heading", { name: "我的相册" });
   for (const width of [360, 390, 430]) {
@@ -555,6 +555,7 @@ test("album switches between timeline and calendar life views, links day cards a
     await page.evaluate(simulateDeviceLanguage, lang);
     await page.setViewportSize({ width: 360, height: 844 });
     await page.getByRole("button", { name: calendarLabel, exact: true }).click();
+    await expect(page.locator(".app-page > header")).toHaveText(lang === "ja" ? "マイアルバム" : "My album");
     await expect(page.getByRole("button", { name: timelineLabel, exact: true })).toHaveAttribute("aria-pressed", "false");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
   }
@@ -564,9 +565,13 @@ test("album warm empty state shows sprout frame card and links back to chat", as
   app.album = [];
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto("/album");
-  await expect(page.getByRole("heading", { name: "还没有收入相册的照片" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "相册里还没有照片" })).toBeVisible();
+  await expect(page.locator(".app-page section p")).toHaveText("在聊天里长按图片，选择“添加到相册”。");
   await expect(page.locator('.family-dock a[href="/chat"]')).toHaveAttribute("href", "/chat");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+  await page.goto("/album?from=members&member=" + otherMemberId);
+  await expect(page.getByRole("heading", { name: "相册里还没有照片" })).toBeVisible();
+  await expect(page.locator(".app-page section p")).toHaveCount(0);
 });
 
 test("image preview keeps minimal top bar and single-row bottom action dock across 360/390/430px", async ({ page, app }) => {

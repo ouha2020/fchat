@@ -12,8 +12,6 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   MagnifyingGlassIcon,
-  PlusIcon,
-  XMarkIcon,
 } from "@heroicons/react/24/outline";
 import Link from "next/link";
 import { pageOrigin } from "@/lib/pageOrigin";
@@ -150,7 +148,7 @@ function ScheduleContent() {
   const pendingWrites = useRef(new Set<string>());
   const [createOrigin, setCreateOrigin] = useState("");
   const [editOrigin, setEditOrigin] = useState("");
-  const newButton = useRef<HTMLButtonElement>(null);
+  const createTrigger = useRef<HTMLButtonElement | null>(null);
   const previousScroll = useRef(0);
   const createStep = useRef<"editing" | "returning" | null>(null);
 
@@ -947,8 +945,10 @@ function ScheduleContent() {
     createStep.current = null;
     setShowForm(false);
     requestAnimationFrame(() => {
-      if (!newButton.current) return;
-      newButton.current.focus({ preventScroll: true });
+      // The menu is closed on return. Focus its trigger or the original day shortcut.
+      const trigger = createTrigger.current;
+      createTrigger.current = null;
+      (trigger?.isConnected ? trigger : search.menu.buttonRef.current)?.focus({ preventScroll: true });
       window.scrollTo({ top: previousScroll.current });
     });
   }
@@ -1354,7 +1354,8 @@ function ScheduleContent() {
   }, []);
 
   function handleQuickAdd(date: Date = selectedDate) {
-    if (!session || createStep.current) return;
+    if (!session || loading || createStep.current) return;
+    createTrigger.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
     const initial = defaultFormStateForDate(session, date);
     previousScroll.current = window.scrollY;
     window.history.pushState({ scheduleCreate: true }, "");
@@ -1403,6 +1404,7 @@ function ScheduleContent() {
   return (
     <div className="app-page schedule-page">
       {!showForm && !origin.source && <FamilyHeader source="schedule" session={session} members={members} pageSearch={search.menu}
+        scheduleCreate={{ onCreate: () => handleQuickAdd(), disabled: loading || busy === "create" }}
         onRefresh={async () => {
           const [itemsOk, summaryOk] = await Promise.all([refreshItems(), showSummary ? refreshSummary() : true]);
           if (itemsOk === false || summaryOk === false) return false;
@@ -1424,17 +1426,7 @@ function ScheduleContent() {
             <ArrowLeftIcon className="tool-icon" aria-hidden="true" />
           </Link>
         ) : null}
-        <div className="min-w-0 flex-1">
-          <h1 className="page-title truncate">
-            {t("scheduleTitle")}
-          </h1>
-          <p className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-slate-600">
-            <span className="truncate">{session.family_name}</span>
-            <span className="shrink-0">
-              · {t("scheduleTodayPendingCount", { count: myOpenTodayItems.length })}
-            </span>
-          </p>
-        </div>
+        <h1 className="page-title min-w-0 flex-1 truncate">{t("scheduleTitle")}</h1>
         {/* A member's calendar has a back link instead of the family menu. */}
         {!showForm && origin.source ? (
           <button
@@ -1450,23 +1442,6 @@ function ScheduleContent() {
             <span>{hasActiveFilters || openOnly ? t("scheduleFiltersActive") : t("commonSearch")}</span>
           </button>
         ) : null}
-        <button
-          type="button"
-          className="tool-icon-button"
-          ref={newButton}
-          disabled={loading || busy === "create"}
-          aria-label={showForm ? t("commonCancel") : t("scheduleNew")}
-          title={showForm ? t("commonCancel") : t("scheduleNew")}
-          onClick={() => {
-            if (showForm) {
-              cancelCreate();
-              return;
-            }
-            handleQuickAdd(selectedDate);
-          }}
-        >
-          {showForm ? <XMarkIcon className="tool-icon" aria-hidden="true" /> : <PlusIcon className="tool-icon" aria-hidden="true" />}
-        </button>
       </header>
 
       {!showForm ? (

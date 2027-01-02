@@ -1157,3 +1157,24 @@ for (const first of ["realtime", "HTTP", "realtime then revocation", "unrelated 
     expect([changes,media]).toEqual([1,1]);
   });
 }
+
+test("one unread note shows one visible badge and the Japanese category fits at 360px", async ({ page }) => {
+  await page.addInitScript(simulateDeviceLanguage, "ja");
+  await page.setViewportSize({ width: 360, height: 740 });
+  const { board } = await mock(page, [sample()]);
+  board.unread_count = 1;
+  await page.goto("/notes");
+  await expect(page.locator(".chat-notice-count")).toHaveText("1");
+  const inbox = page.locator(".app-page > header button");
+  await expect(inbox).toHaveAccessibleName(/1$/);
+  await expect(inbox).toHaveText("");
+  const category = btn(page, "カテゴリー");
+  await expect(category).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  expect(await category.evaluate(el => {
+    const text = document.createRange();
+    text.selectNodeContents(el);
+    return text.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth;
+  })).toBe(true);
+  if (process.env.NOTES_SHOTS) await page.screenshot({ path: "/tmp/nt-category-ja.png" });
+});

@@ -1,14 +1,14 @@
 "use client";
 
 import { useState, type Ref } from "react";
-import { ChevronRightIcon, MagnifyingGlassIcon, XMarkIcon } from "@heroicons/react/24/outline";
-import { CalendarDaysIcon, PlusIcon } from "@/components/ui/FamilyIcons";
+import { ChevronRightIcon, MagnifyingGlassIcon, PlusIcon, XMarkIcon } from "@heroicons/react/24/outline";
+import { CalendarDaysIcon } from "@/components/ui/FamilyIcons";
 import type { useLanguage } from "@/components/LanguageProvider";
 import type { LocalSession } from "@/lib/authLocal";
 import type { FamilyMember } from "@/types/member";
 import type { ScheduleItem } from "@/types/schedule";
 import { calendarLabel } from "@/lib/format";
-import { getJapanHoliday } from "@/lib/japanHolidays";
+import { localizedJapanHoliday } from "@/lib/localizedJapanHoliday";
 import { canManageScheduleItem, canSetScheduleItemStatus } from "@/lib/scheduleAssignmentPolicy";
 import {
   assigneeResponseLabel, formatTime, formatDate, itemTypeLabel, LockBadge, recurrenceLabel,
@@ -518,7 +518,7 @@ export function WeekView({
     <>
       {visibleDays.map((day) => {
         const dayItems = groupedItems.get(toDateKey(day)) ?? [];
-        const holiday = getJapanHoliday(day);
+        const holiday = localizedJapanHoliday(day, language);
         return (
           <section key={toDateKey(day)} className={dayItems.length
             ? "flex flex-col gap-2"

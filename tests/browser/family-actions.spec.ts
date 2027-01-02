@@ -401,6 +401,7 @@ test("album uses the chat tab instead of a back arrow and returns focus after th
   await expect(back.locator("svg")).toBeVisible();
   await expect(back).toHaveText("");
   await expect(header).toContainText("1 张");
+  await expect(header.locator('img, div[aria-hidden="true"]')).toHaveCount(0);
   const title = header.getByRole("heading", { name: "我的相册" });
   for (const width of [360, 390, 430]) {
     await page.setViewportSize({ width, height: 720 });
@@ -462,6 +463,7 @@ test("album recovers from a read failure, navigates by keyboard and only removes
   await expect(page.getByRole("link", { name: "返回个人页" })).toHaveAttribute("href", "/me");
   await page.goto("/album?from=members&member=" + otherMemberId);
   await thumb.click();
+  await expect(page.locator('header img, header div[aria-hidden="true"]')).toHaveCount(0);
   await expect(panel.locator("img")).toBeVisible();
   await expect(remove).toHaveCount(0);
   await expect(page.getByRole("link", { name: "返回成员页" })).toHaveAttribute("href", "/members");
@@ -531,7 +533,12 @@ test("album switches between timeline and calendar life views, links day cards a
     const day20Box = (await novSection.getByText("20", { exact: true }).boundingBox())!;
     const day22Box = (await novSection.getByText("22", { exact: true }).boundingBox())!;
     expect(day20Box.x + day20Box.width).toBeLessThanOrEqual(selBox.x + 0.5);
-    expect(selBox.x + selBox.width).toBeLessThanOrEqual(day22Box.x + 0.5);
+    // Nov 21 is Saturday. Sunday the 22nd starts a new row in both month grids.
+    const sat = (await novSection.getByText("周六", { exact: true }).boundingBox())!;
+    const sun = (await novSection.getByText("周日", { exact: true }).boundingBox())!;
+    expect(Math.abs(selBox.x + selBox.width / 2 - sat.x - sat.width / 2)).toBeLessThan(1);
+    expect(Math.abs(day22Box.x + day22Box.width / 2 - sun.x - sun.width / 2)).toBeLessThan(1);
+    expect(selBox.y + selBox.height).toBeLessThanOrEqual(day22Box.y);
   }
 
   await page.getByRole("button", { name: /^第 4 张照片/ }).click();
@@ -595,4 +602,85 @@ test("image preview keeps minimal top bar and single-row bottom action dock acro
   await bgBtn.click();
   await page.getByRole("dialog", { name: "设为背景" }).getByRole("button", { name: "确认", exact: true }).click();
   await expect(page.locator("main").getByRole("status")).toContainText("已设置为聊天背景");
+});
+
+test("paused joining disables both invitation copies and keeps the code masked", async ({ page, app }) => {
+  app.hold("get_family_settings_for_member", { data: [{
+    family_id: session.family_id, family_name: session.family_name, family_code: session.family_code, join_enabled: false,
+  }] }).release();
+  await page.goto("/me");
+  await expect(page.getByText(/已暂停加入家庭/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "复制家庭代码" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "复制邀请文案" })).toBeDisabled();
+  await expect(page.getByText(session.family_code, { exact: true })).toHaveCount(0);
+});
+
+test("a manual album refresh preserves navigation and the selected date, but clears photos on expiry", async ({ page, app }) => {
+  app.album = [{
+    id: "60000000-0000-4000-8000-000000000009",
+    image_ref: "storage://chat-images/family/" + session.family_id + "/photo9.png",
+    owner_member_id: session.member_id, source_message_id: null, created_at: "2027-01-02T10:00:00Z",
+  }];
+  await page.goto("/album");
+  const calendar = page.getByRole("button", { name: "日历生活", exact: true });
+  await calendar.click();
+  const saturday = page.getByRole("button", { name: /2027\/01\/02，1 张照片/ });
+  await expect(saturday).toHaveAttribute("aria-pressed", "true");
+  expect(await saturday.evaluate(el => Array.from(el.parentElement!.children).indexOf(el) % 7)).toBe(6);
+  const refresh = async () => {
+    await page.locator(".chat-family-trigger").click();
+    await page.getByRole("dialog").getByRole("button", { name: "刷新", exact: true }).click();
+  };
+  const pending = app.hold("list_album_items");
+  try {
+    await refresh();
+    await pending.arrived;
+    await expect(page.locator(".chat-refresh-status")).toHaveText("刷新中…");
+    await expect(page.locator(".family-dock")).toBeVisible();
+    await expect(page.locator(".app-loading-screen")).toHaveCount(0);
+    await expect(saturday).toBeVisible();
+  } finally {
+    pending.release();
+  }
+  await expect(page.locator(".chat-refresh-status")).toHaveText("刷新成功");
+  await expect(calendar).toHaveAttribute("aria-pressed", "true");
+  await expect(saturday).toHaveAttribute("aria-pressed", "true");
+  app.hold("validate_member", { data: [] }).release();
+  await refresh();
+  await expect(page).toHaveURL("/");
+  await expect(saturday).toHaveCount(0);
+  await expect(page.locator("[data-album-grid], .family-dock")).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("family-chat:session") === null)).toBe(true);
+  expect(app.count("list_album_items")).toBe(2);
+});
+
+test("opening a photo during refresh keeps the same photo when a newer one arrives", async ({ page, app }) => {
+  const original = {
+    id: "60000000-0000-4000-8000-000000000011",
+    image_ref: "storage://chat-images/family/" + session.family_id + "/photo11.png",
+    owner_member_id: session.member_id, source_message_id: null, created_at: "2026-12-18T10:00:00Z",
+  };
+  app.album = [original];
+  await page.goto("/album");
+  const thumb = page.getByRole("button", { name: /^第 1 张照片/ });
+  await expect(thumb).toBeVisible();
+  const newer = {
+    ...original, id: "60000000-0000-4000-8000-000000000012",
+    image_ref: "storage://chat-images/family/" + session.family_id + "/photo12.png",
+    created_at: "2026-12-19T10:00:00Z",
+  };
+  const pending = app.hold("list_album_items", { data: [newer, original] });
+  const viewer = page.getByRole("dialog", { name: /^第 / });
+  try {
+    await page.locator(".chat-family-trigger").click();
+    await page.getByRole("dialog").getByRole("button", { name: "刷新", exact: true }).click();
+    await pending.arrived;
+    await thumb.click();
+    await expect(viewer).toContainText("12月18日 · 1 / 1");
+  } finally {
+    pending.release();
+  }
+  await expect(viewer).toContainText("12月18日 · 2 / 2");
+  await page.keyboard.press("ArrowLeft");
+  await expect(viewer).toContainText("12月19日 · 1 / 2");
 });

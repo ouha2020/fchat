@@ -1,6 +1,6 @@
 "use client";
 
-import { KeyIcon, EyeIcon, EyeSlashIcon as EyeOffIcon } from "@heroicons/react/24/outline";
+import { DocumentDuplicateIcon, KeyIcon, EyeIcon, EyeSlashIcon as EyeOffIcon } from "@heroicons/react/24/outline";
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -190,7 +190,7 @@ export default function ProfileSettings({ session, onSessionChange, profileReady
   }
 
   async function handleCopy(kind: "code" | "invite") {
-    if (!canManageFamily) return;
+    if (!canManageFamily || !joinOn) return;
     const context = captureMessageCacheContext(session);
     if (!isMessageContextCurrent(context)) return;
     if (copyPending.current || ownerAction.current) return;
@@ -283,15 +283,19 @@ export default function ProfileSettings({ session, onSessionChange, profileReady
                     >
                       {showFamilyCode ? <EyeOffIcon className="h-5 w-5" aria-hidden="true" /> : <EyeIcon className="h-5 w-5" aria-hidden="true" />}
                     </IconButton>
+                    <IconButton ariaLabel={t("settingsCopyCode")} disabled={!joinOn || !!busy}
+                      onClick={() => void handleCopy("code")}>
+                      <DocumentDuplicateIcon className="h-5 w-5" aria-hidden />
+                    </IconButton>
                   </span>
                 }
               />
               {showFamilyCode && <p className="field-hint" role="status">{t("settingsHideCodeNote")}</p>}
               {!joinOn && <p className="warning-note mt-2">{t("membersInviteClosed")}</p>}
-              <div className="settings-action-grid">
-                <SoftButton disabled={!!busy} onClick={() => void handleCopy("code")}>{t("settingsCopyCode")}</SoftButton>
-                <SoftButton disabled={!!busy} onClick={() => void handleCopy("invite")}>{t("settingsCopyInvite")}</SoftButton>
-              </div>
+              <button type="button" className="btn-primary mt-2 w-full"
+                disabled={!joinOn || !!busy} onClick={() => void handleCopy("invite")}>
+                {t("settingsCopyInvite")}
+              </button>
               {joinOn && <GuardianInvite key={session.family_code} session={session} disabled={!!busy} />}
             </>
           )}
@@ -471,42 +475,24 @@ function ToggleRow({
   );
 }
 
-function SoftButton({
-  children,
-  disabled,
-  onClick,
-}: {
-  children: ReactNode;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className="inline-flex min-h-11 min-w-0 items-center justify-center rounded-xl px-4 text-sm font-semibold transition active:translate-y-px active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 disabled:cursor-not-allowed disabled:opacity-50 btn-secondary"
-      disabled={disabled}
-      onClick={onClick}
-    >
-      <span className="min-w-0 break-words">{children}</span>
-    </button>
-  );
-}
-
 function IconButton({
   children,
   ariaLabel,
+  disabled,
   pressed,
   onClick,
 }: {
   children: ReactNode;
   ariaLabel: string;
-  pressed: boolean;
+  disabled?: boolean;
+  pressed?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
-      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-100 text-brand-950 transition hover:bg-brand-200 active:translate-y-px active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand-100 text-brand-950 transition hover:bg-brand-200 active:translate-y-px active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 disabled:cursor-not-allowed disabled:opacity-50"
+      disabled={disabled}
       aria-label={ariaLabel}
       title={ariaLabel}
       aria-pressed={pressed}

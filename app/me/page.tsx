@@ -56,7 +56,7 @@ function ProfilePage() {
   const avatarUploadRef = useRef<AbortController | null>(null);
   const profileRequestsRef = useRef({
     gate: createLatestRequestGate(),
-    pending: null as Promise<void> | null,
+    pending: null as Promise<boolean | undefined> | null,
   });
 
   const invalidateProfile = useCallback(() => {
@@ -73,7 +73,7 @@ function ProfilePage() {
   }, [session?.family_id, session?.member_id, session?.member_token]);
 
   const refreshProfile = useCallback(
-    (activeSession: LocalSession, quiet = false): Promise<void> => {
+    (activeSession: LocalSession, quiet = false): Promise<boolean | undefined> => {
       const requests = profileRequestsRef.current;
       if (requests.pending) return requests.pending;
       const isLatest = requests.gate.begin();
@@ -88,14 +88,16 @@ function ProfilePage() {
           if (!own) {
             setMembers([]);
             setLoadError("meLoadFailed");
-            return;
+            return false;
           }
           setMembers(rows);
           setLoadError(null);
+          return true;
         } catch (err) {
           if (!isCurrent()) return;
           if (quiet) toast.error(refreshError(err, "meLoadFailed"));
           else setLoadError({ error: err, fallback: "meLoadFailed" });
+          return false;
         }
       })();
       requests.pending = request;
@@ -285,7 +287,7 @@ function ProfilePage() {
     <div className="app-page">
       {origin.source !== "members" && <FamilyHeader source="me" session={session}
         members={members}
-        onRefresh={() => void refreshProfile(session)} />}
+        onRefresh={() => refreshProfile(session)} />}
       <PageHeader
         title={t("meTitle")}
         backLabel={origin.source === "members" ? t(origin.label) : undefined}

@@ -277,3 +277,22 @@ test("a month revisit previews its own counts but a private filter never does", 
   await expect(page.getByText("回归日程 B", { exact: true }).first()).toBeVisible();
   await expect(shared).toHaveCount(0);
 });
+
+test("holiday names follow the device language in the month, week and day views", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.addInitScript(simulateDeviceLanguage, "en");
+  await page.goto("/schedule?view=month&date=2027-01-11");
+  const monthCell = page.locator('button[aria-describedby="holiday-2027-01-11"]');
+  await expect(monthCell).toHaveAccessibleDescription("Coming of Age Day");
+  await expect(page.getByTitle("Coming of Age Day").locator("[aria-hidden]")).toHaveText("Age");
+  await page.getByRole("button", { name: "Week", exact: true }).click();
+  await expect(page.locator(".schedule-range")).toContainText("Coming of Age Day");
+  await expect(page.getByText("Coming of Age Day", { exact: true })).toHaveCount(2);
+  await page.getByRole("button", { name: "Day", exact: true }).click();
+  await expect(page.locator(".schedule-range")).toContainText("Coming of Age Day");
+  await page.evaluate(simulateDeviceLanguage, "zh");
+  await expect(page.locator(".schedule-range")).toContainText("成人节");
+  await page.evaluate(simulateDeviceLanguage, "ja");
+  await expect(page.locator(".schedule-range")).toContainText("成人の日");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

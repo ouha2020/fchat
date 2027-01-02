@@ -272,7 +272,7 @@ export const JA_DICTIONARY = {
   chatBusy: "先に現在の操作を完了してください",
   chatMatches: "{count} 件",
   chatHistoryError: "履歴を読み込めませんでした",
-  chatFindHint: "読み込み済みのメッセージや送信者",
+  chatFindHint: "読込済みの本文・送信者",
   chatNotFound: "読み込み済みの履歴に一致なし",
   chatOlderHit: "前の検索結果",
   chatNewerHit: "次の検索結果",

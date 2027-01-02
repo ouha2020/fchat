@@ -11,11 +11,10 @@ import { Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import PageHeader from "@/components/ui/PageHeader";
 import PageEmptyState from "@/components/ui/PageEmptyState";
-import { calendarLabel } from "@/lib/format";
+import { calendarLabel, monthWeekdays } from "@/lib/format";
 import AppLoading from "@/components/AppLoading";
 import { useDialog } from "@/components/Dialog";
 import { useLanguage } from "@/components/LanguageProvider";
-import MemberAvatarCircle from "@/components/MemberAvatarCircle";
 import { useToast } from "@/components/Toast";
 import { listAlbumItems, removeAlbumItem } from "@/lib/albumService";
 import { clearSession, loadSession, saveSession, type LocalSession } from "@/lib/authLocal";
@@ -23,7 +22,8 @@ import { humanizeError } from "@/lib/errors";
 import { validateMemberPage } from "@/lib/documentMemberCheck";
 import { trackLoadedImage, useCachedImage } from "@/lib/imageCache";
 import { listMembers } from "@/lib/memberService";
-import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
+import { captureMessageCacheContext, isMessageContextCurrent, messageIdentityMatches, watchMessageContext } from "@/lib/messageCacheLifecycle";
+import { createLatestRequestGate } from "@/lib/latestRequest";
 import { isSupabaseConfigured } from "@/lib/supabaseClient";
 import type { AlbumItem } from "@/types/album";
 import type { FamilyMember } from "@/types/member";
@@ -58,12 +58,6 @@ interface MonthGroup {
   daysMap: Map<number, DayGroup>;
   recordedDaysCount: number;
 }
-
-const WEEKDAY_LABELS = {
-  zh: ["一", "二", "三", "四", "五", "六", "日"],
-  ja: ["月", "火", "水", "木", "金", "土", "日"],
-  en: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-} as const;
 
 function toMonthKey(year: number, monthIndex: number): string {
   return `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
@@ -152,64 +146,90 @@ function AlbumContent() {
     setLightboxIndex(index);
   }, []);
 
+  const reads = useRef(createLatestRequestGate());
+  const clearAlbum = useCallback(() => {
+    setItems([]);
+    setMembers([]);
+    setLightboxIndex(null);
+  }, []);
+
+  // Initial entry and manual refresh use the same member validation. Only
+  // initial entry replaces the page. Never reuse photos after a failed read.
+  const readAlbum = useCallback(async (local: LocalSession, previous?: AlbumItem[]) => {
+    const latest = reads.current.begin();
+    const context = captureMessageCacheContext(local);
+    const current = () => latest() && isMessageContextCurrent(context);
+    if (!current()) return;
+    try {
+      const fresh = await validateMemberPage("/album", local, context);
+      if (!current()) return;
+      if (!fresh || !messageIdentityMatches(fresh, local)) {
+        clearSession();
+        return;
+      }
+      saveSession(fresh);
+      setSession(fresh);
+      const [people, photos] = await Promise.all([
+        listMembers(fresh, { includeRemoved: true }),
+        listAlbumItems(fresh, ownerParam ?? fresh.member_id),
+      ]);
+      if (!current()) return;
+      setMembers(people);
+      setItems(photos);
+      // A photo may have been opened while the refresh was in flight.
+      if (previous) setLightboxIndex(index => {
+        if (index === null) return null;
+        const next = photos.findIndex(photo => photo.id === previous[index]?.id);
+        return next < 0 ? null : next;
+      });
+      setLoadError(null);
+      return true;
+    } catch (err) {
+      if (!current()) return;
+      clearAlbum();
+      setLoadError({ error: err, fallback: "albumLoadFailed" });
+      return false;
+    } finally {
+      if (current()) setLoading(false);
+    }
+  }, [ownerParam, clearAlbum]);
+
   useEffect(() => {
-    let cancelled = false;
     setLoading(true);
     setLoadError(null);
-    setLightboxIndex(null);
-    setItems([]);
     setSession(null);
-    setMembers([]);
+    clearAlbum();
     if (!isSupabaseConfigured()) {
       setLoading(false);
-      return () => {
-        cancelled = true;
-      };
+      return;
     }
     const local = loadSession();
     if (!local) {
       router.replace("/");
-      return () => {
-        cancelled = true;
-      };
+      return;
     }
-
+    const gate = reads.current;
     const context = captureMessageCacheContext(local);
-    const isCurrent = () => !cancelled && isMessageContextCurrent(context);
-    async function run(localSession: LocalSession) {
-      try {
-        const fresh = await validateMemberPage("/album", localSession, context);
-        if (!isCurrent()) return;
-        if (!fresh) {
-          clearSession();
-          setSession(null);
-          setLoadError("chatSessionExpired");
-          setLoading(false);
-          return;
-        }
-        saveSession(fresh);
-        setSession(fresh);
-        const ownerId = ownerParam ?? fresh.member_id;
-        const [members, albumItems] = await Promise.all([
-          listMembers(fresh, { includeRemoved: true }),
-          listAlbumItems(fresh, ownerId),
-        ]);
-        if (!isCurrent()) return;
-        setMembers(members);
-        setItems(albumItems);
-        setLoading(false);
-      } catch (err) {
-        if (!isCurrent()) return;
-        setLoadError({ error: err, fallback: "albumLoadFailed" });
-        setLoading(false);
-      }
-    }
-
-    queueMicrotask(() => { if (!cancelled) void run(local); });
+    const unwatch = watchMessageContext(context, () => {
+      gate.invalidate();
+      clearAlbum();
+      setSession(null);
+      setLoadError("chatSessionExpired");
+      setLoading(false);
+    });
+    let cancelled = false;
+    queueMicrotask(() => { if (!cancelled) void readAlbum(local); });
     return () => {
       cancelled = true;
+      gate.invalidate();
+      unwatch();
     };
-  }, [ownerParam, router, retry]);
+  }, [clearAlbum, readAlbum, router, retry]);
+
+  async function refreshAlbum() {
+    if (!session || removingRef.current) return;
+    return readAlbum(session, items);
+  }
 
   const { monthGroups, monthGroupMap, earliestSerial, latestSerial } = useMemo(() => {
     const groups = new Map<string, MonthGroup>();
@@ -337,6 +357,8 @@ function AlbumContent() {
         message: t("albumRemoveConfirm"),
       });
       if (!ok || removingRef.current || !isMessageContextCurrent(context)) return;
+      // An older album snapshot must not resurrect the removed photo.
+      reads.current.invalidate();
       removingRef.current = true;
       setRemoving(true);
       try {
@@ -363,13 +385,13 @@ function AlbumContent() {
     return <AppLoading tone="album" message={t("commonLoading")} />;
   }
 
-  const title = isOwn
+  const title = isOwn || !ownerParam
     ? t("albumMineTitle")
     : t("albumOfTitle", { nickname: owner?.nickname ?? "" });
 
-  const weekdayLabels = WEEKDAY_LABELS[language] ?? WEEKDAY_LABELS.zh;
+  const weekdayLabels = monthWeekdays(language);
   const leadingBlanks = resolvedMonthInfo
-    ? (new Date(resolvedMonthInfo.year, resolvedMonthInfo.monthIndex, 1).getDay() + 6) % 7
+    ? new Date(resolvedMonthInfo.year, resolvedMonthInfo.monthIndex, 1).getDay()
     : 0;
   const daysInMonth = resolvedMonthInfo
     ? new Date(resolvedMonthInfo.year, resolvedMonthInfo.monthIndex + 1, 0).getDate()
@@ -382,20 +404,11 @@ function AlbumContent() {
   return (
     <div className="app-page">
       {session && !origin.source && <FamilyHeader source="album" session={session} members={members}
-        onRefresh={() => setRetry(n => n + 1)} />}
+        onRefresh={refreshAlbum} />}
       <PageHeader
         title={title}
         backHref={origin.href}
         backLabel={origin.source || !session ? t(origin.label) : undefined}
-        avatar={owner && (
-          <MemberAvatarCircle
-            session={session}
-            avatarRef={owner.avatar_url ?? null}
-            name={owner.nickname}
-            className="h-10 w-10 shrink-0 rounded-full bg-white text-base font-semibold text-slate-700 shadow-sm ring-1 ring-white/80"
-            ariaHidden
-          />
-        )}
         action={items.length > 0 && (
           <span className="shrink-0 whitespace-nowrap text-sm tabular-nums text-slate-600">
             {t("albumSize", { count: items.length })}
@@ -406,7 +419,7 @@ function AlbumContent() {
       {loadError ? (
         <div className="section-card text-center">
           <p role="alert" className="text-sm leading-relaxed text-slate-600">{loadError}</p>
-          <button type="button" className="btn-secondary mt-3" onClick={() => setRetry((n) => n + 1)}>{t("chatRetry")}</button>
+          <button type="button" className="btn-secondary mt-3" onClick={() => session ? void refreshAlbum() : setRetry((n) => n + 1)}>{t("chatRetry")}</button>
         </div>
       ) : items.length === 0 ? (
         <PageEmptyState

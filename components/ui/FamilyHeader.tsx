@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { ArrowPathIcon, Bars2Icon, LockClosedIcon, MagnifyingGlassIcon, UsersIcon, XMarkIcon } from "@heroicons/react/24/outline";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { ArrowPathIcon, Bars2Icon, CheckCircleIcon, LockClosedIcon, MagnifyingGlassIcon, UsersIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { useLanguage } from "@/components/LanguageProvider";
 import MemberAvatarCircle from "@/components/MemberAvatarCircle";
 import { membersHref, type MemberSource } from "@/lib/pageOrigin";
@@ -15,7 +15,8 @@ import { PageNotifications } from "./FamilyNotifications";
 type Props = {
   session: LocalSession;
   members: FamilyMember[];
-  onRefresh: () => void;
+  // Non-chat pages report success, failure or a superseded read (undefined).
+  onRefresh: () => void | Promise<boolean | void>;
   source?: MemberSource;
   noteUnread?: number;
   pageSearch?: ReturnType<typeof usePageSearch>["menu"];
@@ -60,9 +61,44 @@ export function usePageSearch(disabled = false) {
   return { open, setOpen, inputRef, close, menu: { buttonRef, onFind, disabled } };
 }
 
+export function RefreshPill({ refreshing }: { refreshing: boolean }) {
+  const { t } = useLanguage();
+  return (
+    <span className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-medium text-brand-950 shadow-sm ring-1 ring-stone-200/70">
+      {refreshing
+        ? <ArrowPathIcon className="h-5 w-5 shrink-0 motion-safe:animate-spin" aria-hidden />
+        : <CheckCircleIcon className="h-5 w-5 shrink-0 text-brand-700" aria-hidden />}
+      {t(refreshing ? "chatRefreshing" : "chatRefreshSuccess")}
+    </span>
+  );
+}
+
 export default function FamilyHeader({ session, members, onRefresh, source, noteUnread, pageSearch, chat }: Props) {
   const { t } = useLanguage();
   const search = chat ?? pageSearch;
+  const [status, setStatus] = useState<"busy" | "done" | "failed">();
+  const refreshing = chat?.refreshing ?? status === "busy";
+  useEffect(() => {
+    if (!status || status === "busy") return;
+    const timer = window.setTimeout(() => setStatus(undefined), status === "done" ? 1800 : 4000);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+
+  async function refresh() {
+    if (refreshing) return;
+    if (chat) {
+      // Chat also handles pull-to-refresh, partial sync and offline recovery.
+      void onRefresh();
+      return;
+    }
+    setStatus("busy");
+    try {
+      const result = await onRefresh();
+      setStatus(result === undefined ? undefined : result ? "done" : "failed");
+    } catch {
+      setStatus("failed");
+    }
+  }
   const intentLink = useIntentLink();
   const familyMenuRef = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
@@ -98,7 +134,13 @@ export default function FamilyHeader({ session, members, onRefresh, source, note
     </Tag>
   );
   return <>
-    {chat ? bar : <div className="family-header">{bar}</div>}
+    {chat ? bar : <div className="family-header">
+      {bar}
+      <div role="status" aria-atomic="true" className="chat-refresh-status">
+        {status === "failed" ? <span className="error-note">{t("chatRefreshFailed")}</span>
+          : status && <RefreshPill refreshing={refreshing} />}
+      </div>
+    </div>}
     {open && <dialog ref={familyMenuRef} aria-labelledby="chat-family-name" className="chat-family-menu"
       onClose={() => setOpen(false)}
       onClick={event => {
@@ -136,10 +178,10 @@ export default function FamilyHeader({ session, members, onRefresh, source, note
             <span>{t("commonSearch")}</span>
           </button>
         )}
-        <button type="button" className="chat-family-action native-press" disabled={chat?.refreshing}
-          aria-busy={chat?.refreshing} onClick={() => { familyMenuRef.current?.close(); onRefresh(); }}>
-          <ArrowPathIcon className={chat?.refreshing ? "h-5 w-5 motion-safe:animate-spin" : "h-5 w-5"} aria-hidden />
-          {t(chat?.refreshing ? "chatRefreshing" : "meRefresh")}
+        <button type="button" className="chat-family-action native-press" disabled={refreshing}
+          aria-busy={refreshing} onClick={() => { familyMenuRef.current?.close(); void refresh(); }}>
+          <ArrowPathIcon className={refreshing ? "h-5 w-5 motion-safe:animate-spin" : "h-5 w-5"} aria-hidden />
+          {t(refreshing ? "chatRefreshing" : "meRefresh")}
         </button>
       </div>
     </dialog>}

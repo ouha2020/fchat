@@ -1,7 +1,7 @@
 "use client";
 
-import { ChevronRightIcon } from "@heroicons/react/24/outline";
-import { CalendarDaysIcon, MapPinIcon, LockClosedIcon, PlusIcon, MicrophoneIcon } from "@/components/ui/FamilyIcons";
+import { ChevronRightIcon, PlusIcon } from "@heroicons/react/24/outline";
+import { CalendarDaysIcon, MapPinIcon, LockClosedIcon, MicrophoneIcon } from "@/components/ui/FamilyIcons";
 import {
   useEffect,
   useLayoutEffect,
@@ -1342,7 +1342,7 @@ export default function ScheduleDetailPanel({
                           setWhisperPickerOpen(false);
                           setComposerOptionsOpen((open) => !open);
                         }}
-                      ><PlusIcon className="h-8 w-8" aria-hidden="true" /></button>
+                      ><PlusIcon className="tool-icon" aria-hidden="true" /></button>
                       <button
                         type="button"
                         className={`${SCHEDULE_COMPOSER_ICON_BUTTON_CLASS} ${

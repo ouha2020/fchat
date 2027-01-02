@@ -392,8 +392,8 @@ export const test = base.extend<{ app: AppFixture }>({
     expect(app.unexpected, "all external/API/RPC traffic must be explicitly mocked").toEqual([]);
   }, { auto: true }],
 });
-export async function openChatSearch(page: Page, language: "zh" | "ja" | "en" = "zh") {
-  const name = { zh: "查找聊天", ja: "メッセージを検索", en: "Find messages" }[language];
+export async function openPageSearch(page: Page, language: "zh" | "ja" | "en" = "zh") {
+  const name = { zh: "搜索", ja: "検索", en: "Search" }[language];
   await page.locator(".chat-family-trigger").click();
   const menu = page.getByRole("dialog");
   await menu.getByRole("button", { name, exact: true }).click();
@@ -401,4 +401,4 @@ export async function openChatSearch(page: Page, language: "zh" | "ja" | "en" = 
   await expect(page.getByRole("searchbox")).toBeFocused();
 }
 
-export { expect };
+export { expect, openPageSearch as openChatSearch };

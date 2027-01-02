@@ -41,7 +41,7 @@ export default function ChatSearch({ messages, members, onJump, onClose, onLoadO
   }
 
   return (
-    <div role="search" aria-label={t("chatFind")} className="w-full min-w-0"
+    <div role="search" aria-label={t("commonSearch")} className="w-full min-w-0"
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
         if (e.key === "Escape") {
@@ -52,7 +52,7 @@ export default function ChatSearch({ messages, members, onJump, onClose, onLoadO
       <div className="flex items-center gap-1">
         <input type="search" autoFocus autoComplete="off" spellCheck={false}
           className="field flex-1" enterKeyHint="search" value={query}
-          aria-label={t("chatFindHint")} placeholder={t("chatFind")}
+          aria-label={t("chatFindHint")} placeholder={t("commonSearch")}
           onChange={(e) => { setQuery(e.target.value); setSelected(null); }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;

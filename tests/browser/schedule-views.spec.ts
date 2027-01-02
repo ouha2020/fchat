@@ -1,4 +1,4 @@
-import { expect, itemA, session, test, simulateDeviceLanguage } from "./fixtures";
+import { openPageSearch, expect, itemA, session, test, simulateDeviceLanguage } from "./fixtures";
 
 const search = "search_schedule_items_for_member";
 const members = "list_family_members_for_member";
@@ -227,7 +227,7 @@ test("late summaries cannot replace the calendar or drop its date and filters", 
     await page.goto(schedule);
     await pending.arrived;
     await expect(page.getByText("回归日程 A", { exact: true }).first()).toBeVisible();
-    await page.getByRole("button", { name: "搜索日程", exact: true }).click();
+    await openPageSearch(page);
     await page.getByPlaceholder("搜索标题或备注").fill("回归");
     await expect(page).toHaveURL(/view=month&date=2026-10-05.*q=/);
   } finally {

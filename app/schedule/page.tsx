@@ -1,5 +1,5 @@
 "use client";
-import FamilyHeader from "@/components/ui/FamilyHeader";
+import FamilyHeader, { usePageSearch } from "@/components/ui/FamilyHeader";
 import FamilyDock from "@/components/ui/FamilyDock";
 
 import dynamic from "next/dynamic";
@@ -220,7 +220,8 @@ function ScheduleContent() {
     noticeShown: false,
   });
   const [origin, setOrigin] = useState(initial.origin);
-  const [searchOpen, setSearchOpen] = useState(false);
+  const search = usePageSearch(loading);
+  const { open: searchOpen, setOpen: setSearchOpen } = search;
 
   const invalidateDetailReads = useCallback(() => {
     const gates = readRequestsRef.current;
@@ -292,7 +293,7 @@ function ScheduleContent() {
     if (assigneeFilter !== "all" || typeFilter !== "all" || visibilityFilter !== "all") {
       setFiltersOpen(true);
     }
-  }, [hasActiveFilters, assigneeFilter, typeFilter, visibilityFilter]);
+  }, [hasActiveFilters, assigneeFilter, typeFilter, visibilityFilter, setSearchOpen]);
 
   // Back from the local create step stays on this calendar. Only the step marker
   // belongs in history. The form and its contents stay in component state.
@@ -1399,7 +1400,7 @@ function ScheduleContent() {
 
   return (
     <div className="app-page schedule-page">
-      {!showForm && !origin.source && <FamilyHeader source="schedule" session={session} members={members}
+      {!showForm && !origin.source && <FamilyHeader source="schedule" session={session} members={members} pageSearch={search.menu}
         onRefresh={() => { void refreshItems(); void refreshSummary(); }} />}
       <header className="mb-3 flex items-center gap-[8px]">
         {showForm ? (
@@ -1428,17 +1429,19 @@ function ScheduleContent() {
             </span>
           </p>
         </div>
-        {!showForm ? (
+        {/* A member's calendar has a back link instead of the family menu. */}
+        {!showForm && origin.source ? (
           <button
+            ref={search.menu.buttonRef}
             type="button"
             className="schedule-search native-press inline-flex min-h-11 shrink-0 items-center gap-1 rounded-xl px-1.5 text-sm font-semibold text-brand-700 hover:bg-brand-50 focus-visible:ring-2 focus-visible:ring-brand-600"
             disabled={loading}
             aria-expanded={searchOpen}
             aria-label={t("scheduleSearch")}
-            onClick={() => setSearchOpen((open) => !open)}
+            onClick={searchOpen ? search.close : search.menu.onFind}
           >
             <MagnifyingGlassIcon className="h-5 w-5" aria-hidden="true" />
-            <span>{hasActiveFilters || openOnly ? t("scheduleFiltersActive") : t("scheduleSearchShort")}</span>
+            <span>{hasActiveFilters || openOnly ? t("scheduleFiltersActive") : t("commonSearch")}</span>
           </button>
         ) : null}
         <button
@@ -1464,6 +1467,8 @@ function ScheduleContent() {
         <>
           {searchOpen && !loading ? (
             <ScheduleFilters
+              inputRef={search.inputRef}
+              onClose={search.close}
               searchText={searchText}
               assigneeFilter={assigneeFilter}
               assigneeUnavailable={assigneeUnavailable}

@@ -2,8 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ChatBubbleOvalLeftIcon } from "@heroicons/react/24/solid";
-import { ArrowDownIcon, CalendarDaysIcon, ClipboardDocumentListIcon, PhotoIcon, UserCircleIcon } from "@heroicons/react/24/outline";
+import {
+  ArrowDownIcon, CalendarDaysIcon as ActiveCalendar, ChatBubbleOvalLeftIcon as ActiveChat,
+  ClipboardDocumentListIcon as ActiveNotes, PhotoIcon as ActiveAlbum, UserCircleIcon as ActiveProfile,
+} from "@heroicons/react/24/solid";
+import { ChatBubbleOvalLeftIcon, CalendarDaysIcon, ClipboardDocumentListIcon, PhotoIcon, UserCircleIcon } from "@heroicons/react/24/outline";
 import { useLanguage } from "@/components/LanguageProvider";
 import { noteLabel } from "@/lib/notes/labels";
 import type { LocalSession } from "@/lib/authLocal";
@@ -46,21 +49,21 @@ export default function FamilyDock(props: Props) {
   }
   const latest = props.current === "/chat" && props.showLatest;
   const tabs = [
-    ["/chat", t(latest ? "chatLatest" : "settingsChatLink"), latest ? ArrowDownIcon : ChatBubbleOvalLeftIcon],
-    ["/album", t("albumMineTitle"), PhotoIcon],
-    ["/schedule", t("scheduleTitle"), CalendarDaysIcon],
-    ["/notes", noteLabel[language].name, ClipboardDocumentListIcon],
-    ["/me", t("meTitle"), UserCircleIcon],
+    ["/chat", t(latest ? "chatLatest" : "settingsChatLink"), ChatBubbleOvalLeftIcon, latest ? ArrowDownIcon : ActiveChat],
+    ["/album", t("albumMineTitle"), PhotoIcon, ActiveAlbum],
+    ["/schedule", t("scheduleTitle"), CalendarDaysIcon, ActiveCalendar],
+    ["/notes", noteLabel[language].name, ClipboardDocumentListIcon, ActiveNotes],
+    ["/me", t("meTitle"), UserCircleIcon, ActiveProfile],
   ] as const;
   return (
     <nav className={current === "/chat" ? "chat-dock" : "chat-dock family-dock"}
       data-keyboard={keyboard} aria-label={t("chatNavigation")}>
-      {tabs.map(([href, label, Icon]) => {
+      {tabs.map(([href, label, Icon, ActiveIcon]) => {
         if (current === href) return (
           <button key={href} type="button" className="native-press" aria-current="page"
             title={current === "/chat" ? t("chatLatest") : label} aria-label={label}
             onClick={props.current === "/chat" ? props.onLatest : () => window.scrollTo({ top: 0 })}>
-            <Icon aria-hidden />
+            <ActiveIcon aria-hidden />
           </button>
         );
         const dot = href === "/schedule" && attention;

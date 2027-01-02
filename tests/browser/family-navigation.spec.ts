@@ -1,8 +1,8 @@
-import { expect, otherMemberId, simulateDeviceLanguage, test } from "./fixtures";
+import { expect, openPageSearch, otherMemberId, simulateDeviceLanguage, test } from "./fixtures";
 
 const tabs = ["/chat", "/album", "/schedule", "/notes", "/me"];
 for (const [width, language] of [[360, "ja"], [390, "zh"], [430, "en"]] as const) {
-  test(`all five family destinations keep the same controls at ${width}px`, async ({ page, request, app }) => {
+  test(`family tabs share navigation and only chat shows the mascot at ${width}px`, async ({ page, request, app }) => {
     await page.addInitScript(simulateDeviceLanguage, language);
     await page.setViewportSize({ width, height: 780 });
     for (const path of tabs) await request.get(path);
@@ -14,20 +14,35 @@ for (const [width, language] of [[360, "ja"], [390, "zh"], [430, "en"]] as const
       await expect(dock.locator("button[aria-current=page]")).toHaveCount(1);
       await expect(dock.locator(":scope > *").nth(index)).toHaveAttribute("aria-current", "page");
       await expect(page.locator("header [data-page-back], header a")).toHaveCount(0);
-      await expect(page.locator(".chat-topbar > button")).toHaveCount(3);
-      await expect(page.locator(".chat-topbar [data-hello]")).toBeVisible();
-      const controls = page.locator(".chat-topbar > button, .chat-dock > *");
+      const chat = path === "/chat";
+      await expect(page.locator(".chat-topbar > button")).toHaveCount(chat ? 3 : 2);
+      await expect(page.locator(".chat-topbar [data-hello]")).toHaveCount(chat ? 1 : 0);
+      await expect(dock.locator('[aria-current] svg')).toHaveAttribute("fill", "currentColor");
+      await expect(dock.locator('a svg[fill="none"]')).toHaveCount(4);
+      await expect(dock.locator("[aria-current]")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      const controls = page.locator(".chat-topbar > button, .chat-dock > *, .app-page > header button");
+      const total = chat || path === "/schedule" || path === "/notes" ? 8 : 7;
       for (const height of [780, 480]) {
         await page.setViewportSize({ width, height });
-        await expect.poll(() => controls.evaluateAll(nodes => nodes.length === 8 &&
+        if (!chat) {
+          await expect(page.locator(".family-header")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+          await expect.poll(() => page.locator(".app-page > header").evaluate(header => {
+            const box = header.getBoundingClientRect();
+            const menu = document.querySelector(".chat-family-trigger")!.getBoundingClientRect();
+            const bell = document.querySelector(".chat-topbar > button:last-of-type")!.getBoundingClientRect();
+            return Math.abs(menu.top - box.top) < 2 && box.left >= menu.right &&
+              box.right <= bell.left && header.scrollWidth <= header.clientWidth + 1;
+          })).toBe(true);
+        }
+        await expect.poll(() => controls.evaluateAll((nodes, expected) => nodes.length === expected &&
           document.documentElement.scrollWidth <= innerWidth && nodes.every(el => {
             const b = el.getBoundingClientRect();
             return b.width >= 44 && b.height >= 44 && b.x >= 0 && b.right <= innerWidth + 1 &&
               b.y >= 0 && b.bottom <= innerHeight + 1 &&
               el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
-          }))).toBe(true);
-        if (process.env.NAV_SHOTS && language === "ja") {
-          await page.screenshot({ path: "/tmp/nav-" + path.slice(1) + "-" + height + ".png" });
+          }), total)).toBe(true);
+        if (process.env.NAV_SHOTS) {
+          await page.screenshot({ path: "/tmp/compact-" + language + "-" + path.slice(1) + "-" + height + ".png" });
         }
       }
       await page.setViewportSize({ width, height: 780 });
@@ -67,25 +82,32 @@ test("a tab bell opens in place, excludes whispers and jumps to the selected pub
   await expect(page).toHaveURL(/\/chat/);
 });
 
-test("tab menu opens chat search and the mascot selects the assistant without sending", async ({ page, app }) => {
-  await page.goto("/me");
-  await page.locator(".chat-family-trigger").click();
-  await expect(page.getByRole("dialog").getByRole("link", { name: "家庭成员" })).toHaveAttribute("href", "/members?from=me");
-  await page.getByRole("button", { name: "查找聊天" }).click();
-  await expect(page.getByRole("search")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.locator(".chat-family-trigger")).toBeFocused();
-  await page.locator('.chat-dock a[href="/notes"]').click();
-  await expect(page.locator(".nt-board")).toBeVisible();
+test("only searchable tabs offer a local search, with no unexpected navigation or send", async ({ page, app }) => {
+  for (const path of ["/me", "/album"]) {
+    await page.goto(path);
+    await page.locator(".chat-family-trigger").click();
+    const menu = page.getByRole("dialog");
+    await expect(menu.getByRole("link", { name: "家庭成员" })).toHaveAttribute("href", path === "/me" ? "/members?from=me" : "/members?from=album");
+    await expect(menu.getByRole("button", { name: /搜索|查找聊天/ })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+  }
+  for (const path of ["/schedule", "/notes", "/chat"]) {
+    await page.goto(path);
+    await expect(page.locator("header").getByRole("button", { name: /搜索/ })).toHaveCount(0);
+    await openPageSearch(page);
+    expect(new URL(page.url()).pathname).toBe(path);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("searchbox")).toHaveCount(0);
+    await expect(page.locator(".chat-family-trigger")).toBeFocused();
+  }
   await page.locator("[data-hello]").click();
-  await expect(page).toHaveURL(/\/chat\?keeper=1/);
-  await expect(page.getByRole("log")).toBeVisible();
+  await expect(page.getByRole("button", { name: "退出家庭助理" })).toBeVisible();
   expect(app.count("send_message")).toBe(0);
 });
 
 test("notes search keeps its value when the keyboard hides and restores navigation", async ({ page }) => {
   await page.goto("/notes");
-  await page.getByRole("button", { name: "搜索便签" }).click();
+  await openPageSearch(page);
   const field = page.getByRole("searchbox");
   await field.fill("旅行");
   const resize = (height: number | null) => page.evaluate(value => {

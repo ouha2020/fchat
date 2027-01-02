@@ -62,12 +62,12 @@ test("no notes or business request precedes member validation", async({page,app}
   } finally {gate.release();request.release();}
 });
 
-test("notes are third, text and items coexist, templates and selected sharing survive reload",async({page,app,request})=>{
+test("notes are fourth, text and items coexist, templates and selected sharing survive reload",async({page,app,request})=>{
   await request.get("/notes");
   app.makeMessages(2);
   const {writes}=await mock(page,[]);
   await page.goto("/chat");
-  const nav=page.locator(".chat-dock > *").nth(2);
+  const nav=page.locator(".chat-dock > *").nth(3);
   await expect(nav).toHaveAttribute("href","/notes");
   await nav.click();
   await btn(page,"新建便签").click();

@@ -5,6 +5,54 @@ const members = "list_family_members_for_member";
 const dashboard = "get_personal_dashboard_for_member";
 const schedule = "/schedule?view=month&date=2026-10-05";
 
+test("a validated month shows only cached family counts until the server replaces them", async ({ page, app }) => {
+  app.items[1].visibility = "private";
+  await page.goto(schedule);
+  await expect(page.getByText("回归日程 B", { exact: true }).first()).toBeVisible();
+  const stored = () => page.evaluate(() => Object.keys(localStorage)
+    .filter(key => key.startsWith("family-chat:schedule-months:"))
+    .map(key => localStorage.getItem(key)));
+  expect(await stored()).toHaveLength(1);
+  expect(JSON.stringify(await stored())).not.toMatch(/回归日程|合成备注|member_token|family_code/);
+
+  const validation = app.hold("validate_member");
+  const pending = app.hold(search, { data: [] });
+  const preview = page.getByText("暂显上次同步的家庭日程数量，正在更新…", { exact: true });
+  try {
+    await page.reload();
+    await validation.arrived;
+    await expect(preview).toHaveCount(0);
+    expect(app.count(search)).toBe(1);
+    validation.release();
+    await pending.arrived;
+    await expect(preview).toBeVisible();
+    await expect(page.getByRole("button", { name: / 1 项$/ })).toHaveCount(1);
+    await expect(page.getByText(/回归日程/)).toHaveCount(0);
+  } finally {
+    validation.release();
+    pending.release();
+  }
+  await expect(preview).toHaveCount(0);
+  await expect(page.getByRole("button", { name: / 1 项$/ })).toHaveCount(0);
+  await expect(page.getByText(/回归日程/)).toHaveCount(0);
+  expect(app.count(search)).toBe(2);
+});
+
+test("an expired membership clears the month preview before any schedule request", async ({ page, app }) => {
+  const hasCache = () => page.evaluate(() =>
+    Object.keys(localStorage).some(key => key.startsWith("family-chat:schedule-months:")));
+  await page.goto(schedule);
+  await expect(page.getByText("回归日程 A", { exact: true }).first()).toBeVisible();
+  expect(await hasCache()).toBe(true);
+
+  app.hold("validate_member", { data: [] }).release();
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("family-chat:session") === null)).toBe(true);
+  expect(await hasCache()).toBe(false);
+  await expect(page.getByText(/回归日程|暂显上次同步/)).toHaveCount(0);
+  expect(app.count(search)).toBe(1);
+});
+
 for (const [url, rpc] of [
   [schedule, search],
   ["/album", "list_album_items"],
@@ -189,4 +237,43 @@ test("late summaries cannot replace the calendar or drop its date and filters", 
   await expect(page.locator(".personal-schedule")).toHaveCount(0);
   await expect(page.getByText("过期日程")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "月", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a month revisit previews its own counts but a private filter never does", async ({ page, app }) => {
+  await page.setViewportSize({ width: 360, height: 520 });
+  await page.addInitScript(simulateDeviceLanguage, "ja-JP");
+  app.items[1].visibility = "private";
+  await page.goto(schedule);
+  const shared = page.getByText("回归日程 A", { exact: true }).first();
+  await expect(shared).toBeVisible();
+  await page.getByRole("button", { name: "次へ", exact: true }).click();
+  await expect(page).toHaveURL(/date=2026-11-/);
+  await expect.poll(() => app.count(search)).toBe(2);
+  await expect(page.locator("section[aria-busy]")).toHaveAttribute("aria-busy", "false");
+
+  const pending = app.hold(search);
+  const preview = page.getByText(/前回の家族の予定件数/);
+  try {
+    await page.getByRole("button", { name: "前へ", exact: true }).click();
+    await pending.arrived;
+    await expect(preview).toBeVisible();
+    await expect(page.getByRole("button", { name: / 1 件$/ })).toHaveCount(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  } finally {
+    pending.release();
+  }
+  await expect(shared).toBeVisible();
+
+  const filtered = app.hold(search);
+  try {
+    await page.goto(schedule + "&visibility=private");
+    await filtered.arrived;
+    await expect(page.locator("section[aria-busy]")).toHaveAttribute("aria-busy", "true");
+    await expect(preview).toHaveCount(0);
+    await expect(page.getByRole("button", { name: / 1 件$/ })).toHaveCount(0);
+  } finally {
+    filtered.release();
+  }
+  await expect(page.getByText("回归日程 B", { exact: true }).first()).toBeVisible();
+  await expect(shared).toHaveCount(0);
 });

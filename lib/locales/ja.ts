@@ -231,6 +231,7 @@ export const JA_DICTIONARY = {
   schedulePickDay: "{date} を表示",
   scheduleAddOn: "{date} に予定を追加",
   scheduleRangeError: "予定を更新できません。再試行してください",
+  scheduleCachedCounts: "前回の家族の予定件数を表示中です。更新しています…",
   scheduleOverflow: "最初の300件を表示中です。期間や条件を絞ってください",
   scheduleTitle: "家族の予定",
   scheduleToday: "今日",

@@ -32,7 +32,7 @@ test("the family menu opens members and guards private drafts alongside the five
   const dock = page.getByRole("navigation", { name: "家庭导航" });
   await expect(dock.getByRole("button", { name: "聊天", exact: true })).toHaveAttribute("aria-current", "page");
   expect(await dock.locator("a").evaluateAll(links => links.map(link => link.getAttribute("href"))))
-    .toEqual(["/album", "/notes", "/schedule", "/me"]);
+    .toEqual(["/album", "/schedule", "/notes", "/me"]);
   const plus = page.getByRole("button", { name: "更多操作" });
   const mic = page.getByRole("button", { name: "录制语音" });
   const send = page.getByRole("button", { name: "发送", exact: true });
@@ -862,7 +862,8 @@ for (const [width, language] of [[360, "ja"], [390, "en"], [430, "zh"]] as const
     expect(await header.boundingBox()).toEqual(before);
     expect(await hello.locator("[aria-live]").evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await expect(page.locator(".chat-dock > *")).toHaveCount(5);
-    await expect(page.locator(".chat-dock > *").nth(2)).toHaveAttribute("href", "/notes");
+    await expect(page.locator(".chat-dock > *").nth(2)).toHaveAttribute("href", "/schedule");
+    await expect(page.locator(".chat-dock > *").nth(3)).toHaveAttribute("href", "/notes");
     await input.fill("明日の予定 tomorrow 8:00\n".repeat(6));
     for (const size of [{ width, height: 810 }, { width, height: 480 }, { width: 844, height: width }]) {
       await page.setViewportSize(size);

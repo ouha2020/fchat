@@ -114,6 +114,7 @@ const ZH_DICTIONARY = {
   schedulePickDay: "查看 {date}",
   scheduleAddOn: "在 {date} 新建日程",
   scheduleRangeError: "日程暂未更新，请重试",
+  scheduleCachedCounts: "暂显上次同步的家庭日程数量，正在更新…",
   scheduleOverflow: "当前显示前 300 项，请缩小日期范围或筛选",
   chatLeaveDraft: "离开会清除未发送的内容。确定离开吗？",
   chatAbandonUpload: "仅移除此设备上的失败预览。确定移除吗？",

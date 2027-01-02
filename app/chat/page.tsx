@@ -4036,9 +4036,6 @@ function ChatContent() {
           <Link href="/album" className="native-press" aria-label={t("albumMineTitle")} title={t("albumMineTitle")}>
             <PhotoIcon aria-hidden />
           </Link>
-          <Link {...intentLink("/notes")} className="native-press" aria-label={noteLabel[language].name} title={noteLabel[language].name}>
-            <ClipboardDocumentListIcon aria-hidden />
-          </Link>
           <Link {...intentLink("/schedule")} className="native-press relative"
             aria-label={scheduleAttentionDot ? t("scheduleTitle") + " · " + t("chatNewSchedule") : t("scheduleTitle")}
             title={t("scheduleTitle")} onClick={clearScheduleAttention}>
@@ -4046,6 +4043,9 @@ function ChatContent() {
             {scheduleAttentionDot && (
               <span aria-hidden className="absolute left-1/2 top-1 ml-1.5 h-2.5 w-2.5 rounded-full bg-rose-500 ring-2 ring-white" />
             )}
+          </Link>
+          <Link {...intentLink("/notes")} className="native-press" aria-label={noteLabel[language].name} title={noteLabel[language].name}>
+            <ClipboardDocumentListIcon aria-hidden />
           </Link>
           <Link {...intentLink("/me")} className="native-press" aria-label={t("meTitle")} title={t("meTitle")}>
             <UserCircleIcon aria-hidden />

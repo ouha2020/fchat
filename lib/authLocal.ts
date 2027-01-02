@@ -2,6 +2,7 @@
 
 import type { FamilyRole } from "@/types/family";
 import { clearImageCacheForSession } from "@/lib/mediaCacheStore";
+import { clearScheduleMonths } from "@/lib/scheduleMonthCache";
 import { invalidateMessageCacheContext, messageIdentityMatches } from "@/lib/messageCacheLifecycle";
 
 const STORAGE_KEY = "family-chat:session";
@@ -88,6 +89,7 @@ export function clearSession(): void {
 
 function clearLocalMemberCaches(session: LocalSession): void {
   invalidateMessageCacheContext(session);
+  clearScheduleMonths(session);
   void clearImageCacheForSession(session, true);
   import("@/lib/messageCache")
     .then(({ clearMessageCacheForSession }) => clearMessageCacheForSession(session, true))

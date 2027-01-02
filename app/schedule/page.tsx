@@ -27,6 +27,7 @@ import { restoreEntryMember } from "@/lib/documentMemberCheck";
 import { getJapanHoliday } from "@/lib/japanHolidays";
 import { createLatestRequestGate } from "@/lib/latestRequest";
 import { captureMessageCacheContext, isMessageContextCurrent } from "@/lib/messageCacheLifecycle";
+import { clearScheduleMonths, readScheduleMonth, saveScheduleMonth, type MonthPreview } from "@/lib/scheduleMonthCache";
 import { getCurrentLocation } from "@/lib/locationService";
 import { listMembers } from "@/lib/memberService";
 import { sendScheduleCollaborationNotification } from "@/lib/scheduleCollaborationClient";
@@ -138,6 +139,7 @@ function ScheduleContent() {
   const [openOnly, setOpenOnly] = useState(initial.openOnly);
   const [rangeFailed, setRangeFailed] = useState(false);
   const [itemsLoading, setItemsLoading] = useState(true);
+  const [monthPreview, setMonthPreview] = useState<MonthPreview | null>(null);
   const [loadIssue, setLoadError] = useState<MemberLoadError | null>(null);
   const loadError = memberLoadMessage(loadIssue, language);
   const refreshError = useRefreshError(language);
@@ -262,6 +264,9 @@ function ScheduleContent() {
     typeFilter !== "all" ||
     visibilityFilter !== "all";
   const showSummary = viewMode === "month" && !searchOpen && !hasActiveFilters && !openOnly;
+  const cacheMonth = viewMode === "month" && !hasActiveFilters ? range.start : null;
+  const preview = showSummary && itemsLoading && monthPreview?.start === range.start.getTime()
+    ? monthPreview : null;
   const { dashboard, failed: summaryFailed, refresh: refreshSummary } = usePersonalSchedule(session, showSummary);
   const myOpenTodayItems = useMemo(
     () =>
@@ -471,7 +476,10 @@ function ScheduleContent() {
     const context = captureMessageCacheContext(session);
     const isCurrent = () => isLatest() && isMessageContextCurrent(context);
     itemsRequestPendingRef.current = true;
-    if (!background && !firstRange.current) setItemsLoading(true);
+    if (!background) {
+      setMonthPreview(cacheMonth ? readScheduleMonth(context, cacheMonth) : null);
+      setItemsLoading(true);
+    }
     try {
       const initial = firstRange.current;
       firstRange.current = null;
@@ -481,6 +489,7 @@ function ScheduleContent() {
           : readRange(session, assigneeUnavailable)
       );
       if (!isCurrent()) return;
+      if (cacheMonth) saveScheduleMonth(context, cacheMonth, rows);
       refreshRetryRef.current = { failures: 0, retryAt: 0, noticeShown: false };
       setRangeFailed(false);
       setItems(rows);
@@ -512,10 +521,11 @@ function ScheduleContent() {
     } finally {
       if (isCurrent()) {
         itemsRequestPendingRef.current = false;
+        setMonthPreview(null);
         setItemsLoading(false);
       }
     }
-  }, [assigneeUnavailable, readRange, refreshError, resolvingAssignee, session, toast]);
+  }, [assigneeUnavailable, cacheMonth, readRange, refreshError, resolvingAssignee, session, toast]);
 
   const clearItemParam = useCallback(() => {
     setQueryItemId(null);
@@ -863,6 +873,7 @@ function ScheduleContent() {
           seen.add(eventId);
           if (seen.size > 500) seen.clear();
 
+          clearScheduleMonths(session);
           scheduleRefresh(false);
         },
       )
@@ -974,6 +985,7 @@ function ScheduleContent() {
         assignee_member_id: assigneeMemberId,
         visibility: form.visibility,
       });
+      clearScheduleMonths(session);
       if (creationNotification) {
         notifyScheduleCollaboration(createdItemId, creationNotification);
       }
@@ -1043,6 +1055,7 @@ function ScheduleContent() {
       const savedItemId = recurrenceChanged
         ? await replaceScheduleItemRecurrence(session, payload)
         : (await updateScheduleItem(session, payload), selectedItem.id);
+      clearScheduleMonths(session);
       await Promise.all([refreshItems(), refreshSummary()]);
       if (detailVisitRef.current === visit && detailTargetIdRef.current === selectedItem.id) {
         editModeRef.current = false;
@@ -1096,6 +1109,7 @@ function ScheduleContent() {
     if (!beginWrite(writeKey)) return;
     try {
       await deleteScheduleItem(session, item.id, recurrenceScope);
+      clearScheduleMonths(session);
       await Promise.all([refreshItems(), refreshSummary()]);
       if (detailTargetIdRef.current === item.id) {
         closeDetails();
@@ -1357,7 +1371,7 @@ function ScheduleContent() {
 
   // A validated, unfiltered range is independent of the roster. Keep member
   // selection, edits and private replies gated until their options are known.
-  if (loading && (!session || resolvingAssignee || itemsLoading || queryItemId || showForm)) {
+  if (loading && (!session || resolvingAssignee || (itemsLoading && !showSummary) || queryItemId || showForm)) {
     return <AppLoading tone="schedule" message={t("commonLoading")} />;
   }
 
@@ -1521,9 +1535,9 @@ function ScheduleContent() {
         ) : null}
         {assigneeUnavailable ? (
           <p role="status" className="warning-note">{t("scheduleMemberUnavailable")}</p>
-        ) : itemsLoading ? (
+        ) : itemsLoading && !showSummary ? (
           <div role="status" className="status-note">{t("commonLoading")}</div>
-        ) : rangeFailed ? (
+        ) : rangeFailed && !itemsLoading ? (
           <div role="alert" className="error-note flex flex-wrap items-center justify-between gap-2">
             {t("scheduleRangeError")}
             <button type="button" className="btn-secondary" onClick={() => void refreshItems()}>{t("chatRetry")}</button>
@@ -1531,7 +1545,8 @@ function ScheduleContent() {
         ) : viewMode === "month" ? (
           <MonthView
             todayKey={toDateKey(new Date())}
-            groupedItems={groupedItems}
+            groupedItems={itemsLoading ? null : groupedItems}
+            preview={preview}
             visibleDays={visibleDays}
             selectedDate={selectedDate}
             t={t}
@@ -1773,6 +1788,7 @@ function dayNumberClass({
 const MonthView = memo(function MonthView({
   todayKey,
   groupedItems,
+  preview,
   visibleDays,
   selectedDate,
   t,
@@ -1781,7 +1797,8 @@ const MonthView = memo(function MonthView({
   onOpen,
 }: {
   todayKey: string;
-  groupedItems: Map<string, ScheduleItem[]>;
+  groupedItems: Map<string, ScheduleItem[]> | null;
+  preview: MonthPreview | null;
   visibleDays: Date[];
   selectedDate: Date;
   t: ReturnType<typeof useLanguage>["t"];
@@ -1795,6 +1812,11 @@ const MonthView = memo(function MonthView({
 
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      {!groupedItems && (
+        <p role="status" className="px-3 py-1.5 text-xs text-slate-600">
+          {t(preview ? "scheduleCachedCounts" : "commonLoading")}
+        </p>
+      )}
       <div className="grid grid-cols-7 bg-slate-50/80">
         {weekDayLabels.map((label, index) => (
           <div
@@ -1814,11 +1836,12 @@ const MonthView = memo(function MonthView({
       <div className="grid grid-cols-7">
         {visibleDays.map((day, index) => {
           const key = toDateKey(day);
-          const dayItems = groupedItems.get(key) ?? [];
+          const dayItems = groupedItems?.get(key) ?? [];
           const isToday = key === todayKey;
           const isSelected = key === selectedKey;
           const holiday = getJapanHoliday(day);
           const isCurrentMonth = day.getMonth() === selectedMonth;
+          const cachedCount = isCurrentMonth ? preview?.counts[day.getDate() - 1] : undefined;
           const isLastColumn = index % 7 === 6;
           const isLastRow = index >= visibleDays.length - 7;
           const visibleItems = dayItems.length > 3 ? dayItems.slice(0, 3) : dayItems;
@@ -1843,8 +1866,8 @@ const MonthView = memo(function MonthView({
             >
               <button
                 type="button"
-                aria-label={isCurrentMonth ? `${formatDate(day, language)} ${t("scheduleItemCount", {
-                  count: dayItems.length,
+                aria-label={isCurrentMonth && (groupedItems || preview) ? `${formatDate(day, language)} ${t("scheduleItemCount", {
+                  count: cachedCount ?? dayItems.length,
                 })}` : t("schedulePickDay", { date: formatDate(day, language) })}
                 aria-current={isToday ? "date" : undefined}
                 aria-pressed={isSelected}
@@ -1878,6 +1901,11 @@ const MonthView = memo(function MonthView({
                   ) : null}
                 </div>
                 <div className="mt-1 flex min-w-0 flex-1 flex-col gap-0.5 overflow-hidden">
+                  {!!cachedCount && (
+                    <span aria-hidden className="self-center rounded-md bg-brand-50 px-1.5 text-xs font-semibold tabular-nums text-brand-800">
+                      {cachedCount}
+                    </span>
+                  )}
                   {visibleItems.map((item) => (
                     <ScheduleMonthChip
                       key={item.id}

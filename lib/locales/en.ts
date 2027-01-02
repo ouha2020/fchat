@@ -233,6 +233,7 @@ export const EN_DICTIONARY = {
   schedulePickDay: "View {date}",
   scheduleAddOn: "Add an event on {date}",
   scheduleRangeError: "Couldn’t refresh events. Try again.",
+  scheduleCachedCounts: "Showing saved family event counts while refreshing…",
   scheduleOverflow: "Showing the first 300 events. Narrow the dates or filters.",
   scheduleTitle: "Family calendar",
   scheduleToday: "Today",

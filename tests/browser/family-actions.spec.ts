@@ -291,7 +291,10 @@ test("invitation returns through members to the original entry and rejects ambig
     await expect(page.locator("#settings > section").first()).toBeInViewport();
     await expect(page.getByRole("button", { name: "复制家庭代码" })).toBeInViewport();
     await page.getByRole("link", { name: "返回成员页" }).click();
-    await page.locator("[data-page-back]").click();
+    await expect(page.getByRole("heading", { name: "家庭成员", level: 1, exact: true })).toBeVisible();
+    const back = page.getByRole("link", { name: fromProfile ? "返回个人页" : "返回聊天", exact: true });
+    await expect(back).toHaveAttribute("href", fromProfile ? "/me" : "/chat");
+    await back.click();
     await expect(page).toHaveURL(fromProfile ? /\/me$/ : /\/chat$/);
   }
   for (const suffix of ["membersFrom=me&membersFrom=me", "membersFrom=%2Fadmin"]) {

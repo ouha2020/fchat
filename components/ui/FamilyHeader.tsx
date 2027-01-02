@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { ArrowPathIcon, Bars2Icon, LockClosedIcon, MagnifyingGlassIcon, UsersIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { useLanguage } from "@/components/LanguageProvider";
@@ -19,6 +18,7 @@ type Props = {
   onRefresh: () => void;
   source?: MemberSource;
   noteUnread?: number;
+  pageSearch?: ReturnType<typeof usePageSearch>["menu"];
   chat?: {
     buttonRef: Ref<HTMLButtonElement>;
     onFind: () => void;
@@ -32,9 +32,37 @@ type Props = {
   };
 };
 
-export default function FamilyHeader({ session, members, onRefresh, source, noteUnread, chat }: Props) {
+// Focus only after an explicit menu action. Restoring a filtered URL should
+// neither open the keyboard nor move the user away from the selected date.
+export function usePageSearch(disabled = false) {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const requested = useRef(false);
+  useLayoutEffect(() => {
+    if (open && requested.current) {
+      inputRef.current?.focus({ preventScroll: true });
+      requested.current = false;
+    }
+  }, [open]);
+  function onFind() {
+    window.scrollTo({ top: 0 });
+    if (open) inputRef.current?.focus({ preventScroll: true });
+    else {
+      requested.current = true;
+      setOpen(true);
+    }
+  }
+  function close() {
+    setOpen(false);
+    buttonRef.current?.focus({ preventScroll: true });
+  }
+  return { open, setOpen, inputRef, close, menu: { buttonRef, onFind, disabled } };
+}
+
+export default function FamilyHeader({ session, members, onRefresh, source, noteUnread, pageSearch, chat }: Props) {
   const { t } = useLanguage();
-  const router = useRouter();
+  const search = chat ?? pageSearch;
   const intentLink = useIntentLink();
   const familyMenuRef = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
@@ -47,20 +75,20 @@ export default function FamilyHeader({ session, members, onRefresh, source, note
   const bar = (
     <Tag className={searching ? "chat-topbar chat-paper-bg" : "chat-topbar"} data-searching={searching}>
       {chat?.search || (
-        <button type="button" ref={chat?.buttonRef} className="chat-family-trigger native-press"
+        <button type="button" ref={search?.buttonRef} className="chat-family-trigger native-press"
           aria-label={t("chatFamilyMenu") + " · " + session.family_name}
           aria-haspopup="dialog" aria-expanded={open} title={session.family_name}
           onClick={() => setOpen(true)}>
           <Bars2Icon className="h-6 w-6" aria-hidden />
         </button>
       )}
-      {!chat?.whisper ? (
+      {chat && !chat.whisper ? (
         <XiaoyaGreeting
-          paused={searching || open || !!chat?.paused}
-          composerBusy={chat?.composerBusy ?? (() => !!document.querySelector('dialog[open], [aria-modal="true"]'))}
-          onSpeak={chat?.onSpeak ?? (() => router.push("/chat?keeper=1"))}
+          paused={searching || open || chat.paused}
+          composerBusy={chat.composerBusy}
+          onSpeak={chat.onSpeak}
         />
-      ) : !searching && (
+      ) : chat && !searching && (
         <div className="flex min-w-0 flex-col items-center justify-self-center rounded-2xl bg-violet-50 px-2 py-1 text-violet-800">
           <LockClosedIcon className="h-7 w-7" aria-hidden />
           <span className="max-w-full truncate text-xs font-semibold">{t("inputWhisper")}</span>
@@ -98,14 +126,16 @@ export default function FamilyHeader({ session, members, onRefresh, source, note
           <UsersIcon className="h-5 w-5 shrink-0" aria-hidden />
           <span>{t("membersTitle")}</span>
         </Link>
-        <button type="button" className="chat-family-action native-press" onClick={() => {
-          familyMenuRef.current?.close();
-          if (chat) chat.onFind();
-          else router.push("/chat?find=1");
-        }}>
-          <MagnifyingGlassIcon className="h-5 w-5 shrink-0" aria-hidden />
-          <span>{t("chatFind")}</span>
-        </button>
+        {search && (
+          <button type="button" className="chat-family-action native-press" disabled={pageSearch?.disabled}
+            onClick={() => {
+              familyMenuRef.current?.close();
+              search.onFind();
+            }}>
+            <MagnifyingGlassIcon className="h-5 w-5 shrink-0" aria-hidden />
+            <span>{t("commonSearch")}</span>
+          </button>
+        )}
         <button type="button" className="chat-family-action native-press" disabled={chat?.refreshing}
           aria-busy={chat?.refreshing} onClick={() => { familyMenuRef.current?.close(); onRefresh(); }}>
           <ArrowPathIcon className={chat?.refreshing ? "h-5 w-5 motion-safe:animate-spin" : "h-5 w-5"} aria-hidden />

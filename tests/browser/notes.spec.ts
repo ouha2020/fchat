@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test, session, itemA, otherMemberId, itemB, testPng, simulateDeviceLanguage } from "./fixtures";
+import { openPageSearch, expect, test, session, itemA, otherMemberId, itemB, testPng, simulateDeviceLanguage } from "./fixtures";
 import type { Note, NoteBoard } from "@/lib/notes/model";
 
 const sample = (): Note => ({
@@ -279,7 +279,7 @@ test("an empty search can be cleared without losing the notes or the bottom acti
   await btn(page, "分类").click();
   await btn(page, "购物").click();
   await expect(page.getByText("没有找到便签")).toBeVisible();
-  await btn(page, "搜索便签").click();
+  await openPageSearch(page);
   const input = page.getByRole("searchbox");
   await input.fill("找不到");
   await btn(page, "清除筛选").click();

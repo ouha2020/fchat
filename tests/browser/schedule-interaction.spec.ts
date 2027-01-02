@@ -1,4 +1,4 @@
-import { test, expect, itemA, otherMemberId, session } from "./fixtures";
+import { openPageSearch, test, expect, itemA, otherMemberId, session } from "./fixtures";
 
 const date = "2026-10-05";
 for (const width of [360, 390, 430]) {
@@ -6,7 +6,7 @@ for (const width of [360, 390, 430]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(`/schedule?view=month&date=${date}`);
     const header = page.locator("header");
-    await header.getByRole("button", { name: "搜索日程" }).click();
+    await openPageSearch(page);
     const query = page.getByPlaceholder("搜索标题或备注");
     await query.fill("回归");
     await expect(page).toHaveURL(/q=/);
@@ -203,7 +203,7 @@ test("jump to date and active-only filtering preserve the current view, reset an
   await expect(page).toHaveURL(/date=2026-10-05/);
   expect(new URL(page.url()).searchParams.get("view")).toBe("week");
   await expect(page.getByText("回归日程 B", { exact: true }).first()).toBeVisible();
-  await page.locator("header").getByRole("button", { name: "搜索日程" }).click();
+  await openPageSearch(page);
   await page.getByRole("button", { name: "仅未完成" }).click();
   await expect(page).toHaveURL(/open=1/);
   await expect(page.getByText("回归日程 B", { exact: true })).toHaveCount(0);

@@ -1,5 +1,5 @@
 "use client";
-import FamilyHeader from "@/components/ui/FamilyHeader";
+import FamilyHeader, { usePageSearch } from "@/components/ui/FamilyHeader";
 import FamilyDock from "@/components/ui/FamilyDock";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefreshNotes } from "@/lib/notes/useNoteBoard";
@@ -10,7 +10,7 @@ import NoteHistory from "./NoteHistory";
 import {
   InboxIcon, BookmarkIcon, ChevronRightIcon, ClipboardDocumentListIcon, DocumentDuplicateIcon,
   EllipsisHorizontalIcon, MagnifyingGlassIcon, PaperAirplaneIcon, PencilSquareIcon, PlusIcon,
-  RectangleStackIcon, TrashIcon, CheckCircleIcon,
+  RectangleStackIcon, TrashIcon, CheckCircleIcon, XMarkIcon,
 } from "@heroicons/react/24/outline";
 import type { LocalSession } from "@/lib/authLocal";
 import type { FamilyMember } from "@/types/member";
@@ -40,7 +40,7 @@ export default function NotesBoard({ session, members, board, refresh, offline }
   const [selected, select] = useState(params.get("item"));
   const [panel, show] = useState<Panel | null>(params.has("item") ? "view" : params.has("inbox") ? "inbox" : null);
   const [editor, edit] = useState<NoteDraft>();
-  const [search, toggleSearch] = useState(false);
+  const search = usePageSearch(offline);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<string|null>(null);
   const [categoriesOpen,showCategories] = useState(false);
@@ -170,6 +170,7 @@ export default function NotesBoard({ session, members, board, refresh, offline }
   const targets = current ? readers(current,members,current.author_id) : [];
   const owner = current && !pendingTicks.has(current.id) && current.author_id===me && !current.archived;
   const close = () => { if (!busy) open(panel==="view" && returnToInbox?"inbox":null); };
+  function closeSearch() { search.close(); setQuery(""); }
   function resetFilters(){setPending(false);setCompleted(false);setFilter(null);setQuery("")}
   const empty = !historyCount && !notes.some(n => n.kind !== "template") && !pendingOnly && !completedOnly && filter===null && !query.trim();
   const newButton = (
@@ -183,26 +184,31 @@ export default function NotesBoard({ session, members, board, refresh, offline }
     </button>
   );
   return <main className="app-page nt-board">
-    <FamilyHeader source="notes" session={session} members={members} noteUnread={unread} onRefresh={() => void refresh()} />
+    <FamilyHeader source="notes" session={session} members={members} pageSearch={search.menu} noteUnread={unread} onRefresh={() => void refresh()} />
     {offline ? <section className="section-card text-center">
       <p role="alert">{l.error}</p>
       <button className="btn-secondary mt-3" onClick={() => { void refresh().then(fresh => { if (fresh) retry(); }); }}>{l.retry}</button>
     </section> : <>
     <PageHeader title={label.name} action={
-      <div className="flex shrink-0 items-center gap-2">
-        <button aria-label={l.search} aria-expanded={search} className="tool-icon-button native-press"
-          onClick={() => { toggleSearch(!search); setQuery(""); }}>
-          <MagnifyingGlassIcon className="tool-icon" aria-hidden />
-        </button>
-        <button className="tool-icon-button native-press relative" aria-label={label.inbox+(unread ? " "+unread : "")}
-          onClick={() => open("inbox")}>
-          <InboxIcon className="tool-icon" aria-hidden />
-          {!!unread && <b className="nt-count">{unread}</b>}
-        </button>
-      </div>
+      <button type="button" className="tool-icon-button native-press relative" aria-label={label.inbox+(unread ? " "+unread : "")}
+        onClick={() => open("inbox")}>
+        <InboxIcon className="tool-icon" aria-hidden />
+        {!!unread && <b className="nt-count">{unread}</b>}
+      </button>
     } />
-    {search && <input type="search" autoFocus className="field mb-3" aria-label={l.search}
-      placeholder={l.search} value={query} onChange={e => setQuery(e.target.value)} />}
+    {search.open && <div className="mb-3 flex items-center gap-2">
+      <input type="search" ref={search.inputRef} className="field min-w-0 flex-1" aria-label={l.search}
+        placeholder={l.search} value={query} onChange={e => setQuery(e.target.value)}
+        onKeyDown={event => {
+          if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            closeSearch();
+          }
+        }} />
+      <button type="button" className="tool-icon-button native-press" onClick={closeSearch} aria-label={t("commonCloseSearch")}>
+        <XMarkIcon className="tool-icon" aria-hidden />
+      </button>
+    </div>}
     {!empty && <div className="nt-tabs">
       <div className="nt-segment">
         <button aria-pressed={!pendingOnly&&!completedOnly} onClick={()=>{setPending(false);setCompleted(false)}}>{l.all}</button>

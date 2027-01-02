@@ -28,7 +28,7 @@ test("the family menu opens members and guards private drafts alongside the five
   const family = page.getByRole("button", { name: /家庭菜单/ });
   const header = page.locator("header");
   await expect(family).toBeVisible();
-  await expect(header.getByRole("button", { name: "查找聊天" })).toHaveCount(0);
+  await expect(header.getByRole("button", { name: "搜索" })).toHaveCount(0);
   const dock = page.getByRole("navigation", { name: "家庭导航" });
   await expect(dock.getByRole("button", { name: "聊天", exact: true })).toHaveAttribute("aria-current", "page");
   expect(await dock.locator("a").evaluateAll(links => links.map(link => link.getAttribute("href"))))
@@ -75,7 +75,7 @@ test("the family menu opens members and guards private drafts alongside the five
   await family.press("Enter");
   await expect(menu.getByRole("button", { name: "取消", exact: true })).toBeFocused();
   const refresh = menu.getByRole("button", { name: "刷新", exact: true });
-  const search = menu.getByRole("button", { name: "查找聊天", exact: true });
+  const search = menu.getByRole("button", { name: "搜索", exact: true });
   for (const action of [members, search, refresh]) {
     await page.keyboard.press("Tab");
     await expect(action).toBeFocused();
@@ -85,7 +85,7 @@ test("the family menu opens members and guards private drafts alongside the five
   await page.keyboard.press("Enter");
   await expect(menu).toBeHidden();
   await expect(page.getByRole("searchbox")).toBeFocused();
-  await expect(page.getByRole("searchbox")).toHaveAttribute("placeholder", "查找聊天");
+  await expect(page.getByRole("searchbox")).toHaveAttribute("placeholder", "搜索");
   await page.getByRole("searchbox").press("Escape");
   await expect(family).toBeFocused();
   await plus.click();
@@ -191,7 +191,7 @@ test("members use the bottom profile for settings without invitations or admin a
   const menu = page.getByRole("dialog");
   await expect(menu.getByRole("link", { name: "家庭成员", exact: true })).toBeVisible();
   await expect(menu).not.toContainText("家庭设置");
-  await expect(menu.getByRole("button", { name: "查找聊天", exact: true })).toBeVisible();
+  await expect(menu.getByRole("button", { name: "搜索", exact: true })).toBeVisible();
   await expect(menu).not.toContainText("邀请家人");
   expect(app.count("list_family_members_for_member")).toBe(initial);
   await menu.getByRole("button", { name: /刷新/ }).click();

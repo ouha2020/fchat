@@ -7,7 +7,7 @@ import styles from "./Xiaoya.module.css";
 
 type Gesture = "blink" | "double" | "sway" | "tilt";
 
-// Only the shared header mounts this timer. It never calls the assistant or
+// Only the chat header mounts this timer. It never calls the assistant or
 // reads a draft. Realtime updates must not restart the idle countdown.
 function IdleGesture({ composerBusy }: { composerBusy: () => boolean }) {
   const busy = useEffectEvent(composerBusy);

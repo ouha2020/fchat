@@ -89,11 +89,6 @@
   .greeting[data-hello="true"] .hero { @apply bg-brand-100; }
 }
 
-@media (max-height: 560px) {
-  :global(.family-header) .greeting, :global(.family-header) .hero { width: 44px; }
-  :global(.family-header) .name { @apply sr-only; }
-}
-
 /* Move the entire figure, then change frames in discrete steps, never tween the strip. */
 @media (prefers-reduced-motion: no-preference) {
   .greeting .portrait[data-loading="true"] .actor { opacity: 0; }

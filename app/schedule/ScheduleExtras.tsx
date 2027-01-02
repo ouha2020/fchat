@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { ChevronRightIcon, MagnifyingGlassIcon } from "@heroicons/react/24/outline";
+import { useState, type Ref } from "react";
+import { ChevronRightIcon, MagnifyingGlassIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { CalendarDaysIcon, PlusIcon } from "@/components/ui/FamilyIcons";
 import type { useLanguage } from "@/components/LanguageProvider";
 import type { LocalSession } from "@/lib/authLocal";
@@ -175,6 +175,8 @@ function ScheduleCard({
 }
 
 export function ScheduleFilters({
+  inputRef,
+  onClose,
   searchText,
   assigneeFilter,
   assigneeUnavailable,
@@ -195,6 +197,8 @@ export function ScheduleFilters({
   onToggleOpen,
   onClear,
 }: {
+  inputRef: Ref<HTMLInputElement>;
+  onClose: () => void;
   searchText: string;
   assigneeFilter: ScheduleAssigneeFilter;
   assigneeUnavailable: boolean;
@@ -304,7 +308,14 @@ export function ScheduleFilters({
             value={searchText}
             maxLength={40}
             type="search" autoComplete="off" enterKeyHint="search"
+            ref={inputRef}
             placeholder={t("scheduleSearchPlaceholder")}
+            onKeyDown={event => {
+              if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                onClose();
+              }
+            }}
             onChange={(event) => onSearchTextChange(event.target.value)}
           />
         </label>
@@ -319,6 +330,9 @@ export function ScheduleFilters({
           aria-expanded={open}
         >
           {hasActiveFilters ? t("scheduleFiltersActive") : t("scheduleFilters")}
+        </button>
+        <button type="button" className="tool-icon-button native-press" onClick={onClose} aria-label={t("commonCloseSearch")}>
+          <XMarkIcon className="tool-icon" aria-hidden />
         </button>
       </div>
       <div className="mt-2 flex flex-wrap gap-2">

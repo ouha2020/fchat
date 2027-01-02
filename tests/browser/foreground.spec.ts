@@ -268,8 +268,9 @@ test("navigating across member routes emits no inactive presence and keeps one r
   await expect.poll(() => reminderChannels().length).toBe(1);
   const initialChannel = reminderChannels()[0];
 
-  await page.locator('a[href="/chat"]').first().click();
-  await page.locator('a[href="/schedule"]').first().click();
+  await page.locator('.family-dock a[href="/chat"]').click();
+  await expect(page.getByRole("log")).toBeVisible();
+  await page.locator('.chat-scene .chat-dock a[href="/schedule"]').click();
   await expect(page).toHaveURL(/\/schedule/);
   await expect.poll(() => presence.some(p => p.currentPage === "schedule" && p.isActive === true)).toBe(true);
   expect(reminderChannels()).toHaveLength(1);

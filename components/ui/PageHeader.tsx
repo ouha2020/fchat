@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { ArrowLeftIcon } from "@heroicons/react/24/outline";
 import type { ReactNode } from "react";
-import type { pageOrigin } from "@/lib/pageOrigin";
+import type { membersOrigin, pageOrigin } from "@/lib/pageOrigin";
 
-type PageOrigin = ReturnType<typeof pageOrigin>["href"];
+type PageOrigin = ReturnType<typeof pageOrigin | typeof membersOrigin>["href"];
 
 export function PageBackLink({ href, label }: { href: PageOrigin | "/"; label: string }) {
   return (
@@ -15,7 +15,7 @@ export function PageBackLink({ href, label }: { href: PageOrigin | "/"; label: s
 
 export default function PageHeader({ title, backLabel, backHref = "/chat", avatar, subtitle, action }: {
   title: string;
-  backLabel: string;
+  backLabel?: string;
   backHref?: PageOrigin;
   avatar?: ReactNode;
   subtitle?: ReactNode;
@@ -23,7 +23,7 @@ export default function PageHeader({ title, backLabel, backHref = "/chat", avata
 }) {
   return (
     <header className="mb-5 flex min-h-11 items-center gap-3">
-      <PageBackLink href={backHref} label={backLabel} />
+      {backLabel && <PageBackLink href={backHref} label={backLabel} />}
       {avatar}
       <div className="min-w-0 flex-1">
         <h1 className="page-title [overflow-wrap:anywhere]">{title}</h1>

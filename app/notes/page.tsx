@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import AppLoading from "@/components/AppLoading";
 import { useLanguage } from "@/components/LanguageProvider";
 import NotesBoard from "@/components/notes/NotesBoard";
+import FamilyHeader from "@/components/ui/FamilyHeader";
+import FamilyDock from "@/components/ui/FamilyDock";
 import PageHeader from "@/components/ui/PageHeader";
 import { noteLabel } from "@/lib/notes/labels";
 import { clearSession, loadSession, saveSession, type LocalSession } from "@/lib/authLocal";
@@ -54,11 +56,13 @@ function Entry() {
   }, [router]);
 
   if (issue || (failed && !board)) return <main className="app-page">
-    <PageHeader title={noteLabel[language].name} backLabel={t("commonBackToChat")} />
+    {identity && <FamilyHeader source="notes" session={identity} members={people ?? []} noteUnread={0} onRefresh={() => location.reload()} />}
+    <PageHeader title={noteLabel[language].name} backLabel={identity ? undefined : t("commonBackToChat")} />
     <div className="section-card text-center">
       <p className="text-sm leading-relaxed text-slate-600" role="alert">{noteCopy[language].error}</p>
       <button className="btn-secondary mt-3" onClick={() => location.reload()}>{noteCopy[language].retry}</button>
     </div>
+    {identity && <FamilyDock session={identity} current="/notes" />}
   </main>;
   if (!identity || !people || !board) return <AppLoading message={t("commonLoading")} />;
   return <NotesBoard session={identity} members={people} board={board} refresh={refresh} offline={!!failed} />;

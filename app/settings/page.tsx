@@ -11,7 +11,7 @@ export default function SettingsRedirect() {
   useEffect(() => {
     const origin = pageOrigin(new URLSearchParams(window.location.search));
     const query = origin.source === "members"
-      ? (origin.fromMe ? "?from=members&membersFrom=me" : "?from=members")
+      ? (origin.parent ? "?from=members&membersFrom=" + origin.parent : "?from=members")
       : "";
     const target = window.location.hash === "#chat-background" ? "#chat-background" : "#settings";
     router.replace("/me" + query + target);

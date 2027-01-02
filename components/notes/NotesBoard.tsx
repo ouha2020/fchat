@@ -1,4 +1,6 @@
 "use client";
+import FamilyHeader from "@/components/ui/FamilyHeader";
+import FamilyDock from "@/components/ui/FamilyDock";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefreshNotes } from "@/lib/notes/useNoteBoard";
 import { useNoteOpen } from "@/lib/notes/useNoteOpen";
@@ -6,7 +8,7 @@ import { useNoteTicks, type TickCompletion } from "@/lib/notes/useNoteTicks";
 import { useNoteItem } from "@/lib/notes/useNotePages";
 import NoteHistory from "./NoteHistory";
 import {
-  BellIcon, BookmarkIcon, ChevronRightIcon, ClipboardDocumentListIcon, DocumentDuplicateIcon,
+  InboxIcon, BookmarkIcon, ChevronRightIcon, ClipboardDocumentListIcon, DocumentDuplicateIcon,
   EllipsisHorizontalIcon, MagnifyingGlassIcon, PaperAirplaneIcon, PencilSquareIcon, PlusIcon,
   RectangleStackIcon, TrashIcon, CheckCircleIcon,
 } from "@heroicons/react/24/outline";
@@ -180,12 +182,13 @@ export default function NotesBoard({ session, members, board, refresh, offline }
       <RectangleStackIcon className="h-5 w-5 shrink-0" aria-hidden />{l.templates}
     </button>
   );
-  return <main className={empty ? "app-page nt-board" : "app-page nt-board !pb-0"}>
+  return <main className="app-page nt-board">
+    <FamilyHeader source="notes" session={session} members={members} noteUnread={unread} onRefresh={() => void refresh()} />
     {offline ? <section className="section-card text-center">
       <p role="alert">{l.error}</p>
       <button className="btn-secondary mt-3" onClick={() => { void refresh().then(fresh => { if (fresh) retry(); }); }}>{l.retry}</button>
     </section> : <>
-    <PageHeader title={label.name} backLabel={t("commonBackToChat")} action={
+    <PageHeader title={label.name} action={
       <div className="flex shrink-0 items-center gap-2">
         <button aria-label={l.search} aria-expanded={search} className="tool-icon-button native-press"
           onClick={() => { toggleSearch(!search); setQuery(""); }}>
@@ -193,7 +196,7 @@ export default function NotesBoard({ session, members, board, refresh, offline }
         </button>
         <button className="tool-icon-button native-press relative" aria-label={label.inbox+(unread ? " "+unread : "")}
           onClick={() => open("inbox")}>
-          <BellIcon className="tool-icon" aria-hidden />
+          <InboxIcon className="tool-icon" aria-hidden />
           {!!unread && <b className="nt-count">{unread}</b>}
         </button>
       </div>
@@ -313,6 +316,7 @@ export default function NotesBoard({ session, members, board, refresh, offline }
       </NoteDetailFiles>
     </NoteSheet>}
     </>}
+    <FamilyDock current="/notes" session={session} />
     {editor && <NoteEditor initial={editor} pendingOpen={!!destination} retrySync={offline ? () => { void refresh(); } : undefined} session={session} members={members} board={board} close={() => edit(undefined)}
       save={async value => {
         await mutate({action:"save",data:value});

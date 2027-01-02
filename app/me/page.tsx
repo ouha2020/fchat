@@ -1,4 +1,6 @@
 "use client";
+import FamilyHeader from "@/components/ui/FamilyHeader";
+import FamilyDock from "@/components/ui/FamilyDock";
 
 import { memberLoadMessage, type MemberLoadError, useRefreshError } from "@/lib/memberLoadError";
 
@@ -41,7 +43,9 @@ function ProfilePage() {
   const dialog = useDialog();
   const { language, languageReady, t } = useLanguage();
   const [session, setSession] = useState<LocalSession | null>(null);
-  const [member, setMember] = useState<FamilyMember | null>(null);
+  const [members, setMembers] = useState<FamilyMember[]>([]);
+  const member = members.find(row => row.id === session?.member_id &&
+    row.family_id === session.family_id && row.status === "active");
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
   const [avatarBusy, setAvatarBusy] = useState(false);
@@ -82,11 +86,11 @@ function ProfilePage() {
           const own = rows.find((row) => row.id === activeSession.member_id &&
             row.family_id === activeSession.family_id && row.status === "active");
           if (!own) {
-            setMember(null);
+            setMembers([]);
             setLoadError("meLoadFailed");
             return;
           }
-          setMember(own);
+          setMembers(rows);
           setLoadError(null);
         } catch (err) {
           if (!isCurrent()) return;
@@ -108,7 +112,7 @@ function ProfilePage() {
     invalidateProfile();
     setLoading(true);
     setSession(null);
-    setMember(null);
+    setMembers([]);
     setLoadError(null);
 
     if (!isSupabaseConfigured()) {
@@ -197,7 +201,7 @@ function ProfilePage() {
       // shows instantly everywhere without a round-trip to storage.
       await cacheImageBlob(session, savedUrl ?? url, prepared).catch(() => undefined);
       if (!isCurrent()) return;
-      setMember((current) => current ? { ...current, avatar_url: savedUrl } : current);
+      setMembers(rows => rows.map(row => row.id === session.member_id ? { ...row, avatar_url: savedUrl } : row));
       notifyMemberProfileChanged({
         familyId: session.family_id,
         memberId: session.member_id,
@@ -232,7 +236,7 @@ function ProfilePage() {
       await updateMemberAvatar(session, null);
       if (!isCurrent()) return;
       invalidateProfile();
-      setMember((current) => current ? { ...current, avatar_url: null } : current);
+      setMembers(rows => rows.map(row => row.id === session.member_id ? { ...row, avatar_url: null } : row));
       notifyMemberProfileChanged({
         familyId: session.family_id,
         memberId: session.member_id,
@@ -279,9 +283,12 @@ function ProfilePage() {
 
   return (
     <div className="app-page">
+      {origin.source !== "members" && <FamilyHeader source="me" session={session}
+        members={members}
+        onRefresh={() => void refreshProfile(session)} />}
       <PageHeader
         title={t("meTitle")}
-        backLabel={t(origin.source === "members" ? origin.label : "commonBackToChat")}
+        backLabel={origin.source === "members" ? t(origin.label) : undefined}
         backHref={origin.source === "members" ? origin.href : "/chat"}
       />
 
@@ -357,6 +364,7 @@ function ProfilePage() {
       ) : null}
 
       <ProfileSettings session={session} onSessionChange={setSession} profileReady={!!member || !!loadError} />
+      <FamilyDock current="/me" session={session} />
     </div>
   );
 }

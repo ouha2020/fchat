@@ -275,7 +275,8 @@ test("browser Back after the plus closes only the new schedule form", async ({ p
   await expect(add).toBeFocused();
   await expect(page).toHaveURL(/\/schedule\?view=month&date=2026-10-05/);
   await expect(page.locator(".personal-schedule")).toBeVisible();
-  await expect(header.getByRole("link", { name: "返回聊天" })).toHaveAttribute("href", "/chat");
+  await expect(header.getByRole("link")).toHaveCount(0);
+  await expect(page.locator('.family-dock a[href="/chat"]')).toHaveAttribute("href", "/chat");
   await page.goBack();
   await expect(page).toHaveURL(/\/chat/);
 });

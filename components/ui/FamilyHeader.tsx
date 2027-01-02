@@ -1,0 +1,117 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { ArrowPathIcon, Bars2Icon, LockClosedIcon, MagnifyingGlassIcon, UsersIcon, XMarkIcon } from "@heroicons/react/24/outline";
+import { useLanguage } from "@/components/LanguageProvider";
+import MemberAvatarCircle from "@/components/MemberAvatarCircle";
+import { membersHref, type MemberSource } from "@/lib/pageOrigin";
+import type { LocalSession } from "@/lib/authLocal";
+import type { FamilyMember } from "@/types/member";
+import { XiaoyaGreeting } from "./XiaoyaGreeting";
+import { useIntentLink } from "./useIntentLink";
+import { PageNotifications } from "./FamilyNotifications";
+
+type Props = {
+  session: LocalSession;
+  members: FamilyMember[];
+  onRefresh: () => void;
+  source?: MemberSource;
+  noteUnread?: number;
+  chat?: {
+    buttonRef: Ref<HTMLButtonElement>;
+    onFind: () => void;
+    search: ReactNode;
+    whisper: boolean;
+    paused: boolean;
+    refreshing: boolean;
+    onSpeak: () => void;
+    composerBusy: () => boolean;
+    notifications: ReactNode;
+  };
+};
+
+export default function FamilyHeader({ session, members, onRefresh, source, noteUnread, chat }: Props) {
+  const { t } = useLanguage();
+  const router = useRouter();
+  const intentLink = useIntentLink();
+  const familyMenuRef = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    if (open) familyMenuRef.current?.showModal();
+  }, [open]);
+  const currentMember = open ? members.find(member => member.id === session.member_id) : null;
+  const searching = !!chat?.search;
+  const Tag = chat ? "header" : "div";
+  const bar = (
+    <Tag className={searching ? "chat-topbar chat-paper-bg" : "chat-topbar"} data-searching={searching}>
+      {chat?.search || (
+        <button type="button" ref={chat?.buttonRef} className="chat-family-trigger native-press"
+          aria-label={t("chatFamilyMenu") + " · " + session.family_name}
+          aria-haspopup="dialog" aria-expanded={open} title={session.family_name}
+          onClick={() => setOpen(true)}>
+          <Bars2Icon className="h-6 w-6" aria-hidden />
+        </button>
+      )}
+      {!chat?.whisper ? (
+        <XiaoyaGreeting
+          paused={searching || open || !!chat?.paused}
+          composerBusy={chat?.composerBusy ?? (() => !!document.querySelector('dialog[open], [aria-modal="true"]'))}
+          onSpeak={chat?.onSpeak ?? (() => router.push("/chat?keeper=1"))}
+        />
+      ) : !searching && (
+        <div className="flex min-w-0 flex-col items-center justify-self-center rounded-2xl bg-violet-50 px-2 py-1 text-violet-800">
+          <LockClosedIcon className="h-7 w-7" aria-hidden />
+          <span className="max-w-full truncate text-xs font-semibold">{t("inputWhisper")}</span>
+        </div>
+      )}
+      {chat ? chat.notifications : <PageNotifications session={session} members={members} noteUnread={noteUnread} />}
+    </Tag>
+  );
+  return <>
+    {chat ? bar : <div className="family-header">{bar}</div>}
+    {open && <dialog ref={familyMenuRef} aria-labelledby="chat-family-name" className="chat-family-menu"
+      onClose={() => setOpen(false)}
+      onClick={event => {
+        if (event.target === event.currentTarget) event.currentTarget.close();
+      }}>
+      <div className="p-3">
+        <div className="flex items-center gap-2 border-b border-stone-100 pb-2 pl-2">
+          <MemberAvatarCircle session={session} avatarRef={currentMember?.avatar_url ?? null}
+            name={currentMember?.nickname ?? session.nickname} ariaHidden
+            className="h-10 w-10 shrink-0 rounded-full bg-brand-50 text-base font-semibold text-brand-950" />
+          <div className="min-w-0 flex-1">
+            <h1 id="chat-family-name" className="font-bold text-ink [overflow-wrap:anywhere]">{session.family_name}</h1>
+            <p className="flex flex-wrap gap-x-2 text-sm text-slate-600">
+              <span className="truncate">{currentMember?.nickname ?? session.nickname}</span>
+              {members.length > 0 && <span>{t("membersCount", { count: members.filter(m => m.status === "active").length })}</span>}
+            </p>
+          </div>
+          <button type="button" className="btn-icon inline-flex shrink-0 items-center justify-center rounded-full" aria-label={t("commonCancel")}
+            onClick={() => familyMenuRef.current?.close()}>
+            <XMarkIcon className="h-5 w-5" aria-hidden />
+          </button>
+        </div>
+        <Link {...intentLink(membersHref(source))} className="chat-family-action native-press"
+          onClick={() => familyMenuRef.current?.close()}>
+          <UsersIcon className="h-5 w-5 shrink-0" aria-hidden />
+          <span>{t("membersTitle")}</span>
+        </Link>
+        <button type="button" className="chat-family-action native-press" onClick={() => {
+          familyMenuRef.current?.close();
+          if (chat) chat.onFind();
+          else router.push("/chat?find=1");
+        }}>
+          <MagnifyingGlassIcon className="h-5 w-5 shrink-0" aria-hidden />
+          <span>{t("chatFind")}</span>
+        </button>
+        <button type="button" className="chat-family-action native-press" disabled={chat?.refreshing}
+          aria-busy={chat?.refreshing} onClick={() => { familyMenuRef.current?.close(); onRefresh(); }}>
+          <ArrowPathIcon className={chat?.refreshing ? "h-5 w-5 motion-safe:animate-spin" : "h-5 w-5"} aria-hidden />
+          {t(chat?.refreshing ? "chatRefreshing" : "meRefresh")}
+        </button>
+      </div>
+    </dialog>}
+  </>;
+}

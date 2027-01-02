@@ -250,7 +250,7 @@ test("empty notes and album use the same mobile margins, header and empty card",
       await page.setViewportSize({ width, height });
       const box = await card.boundingBox();
       expect(box!.y + box!.height).toBeLessThanOrEqual(height);
-      const back = page.locator("[data-page-back]");
+      const back = page.locator('.family-dock a[href="/chat"]');
       await expect(back).toHaveAttribute("href", "/chat");
       frames.push({ back: await back.boundingBox(), left: box!.x, width: box!.width });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -875,8 +875,8 @@ for (const scenario of ["temporary", "reply lost", "retry", "leave for chat", "s
       await expect(page.locator("input:checked")).toHaveCount(5);
       await expect.poll(() => sent.length).toBe(1);
       if (leave) {
-        await page.locator("[data-page-back]").click();
-        await expect(page.locator(".chat-dock")).toBeVisible();
+        await page.locator('.family-dock a[href="/chat"]').click();
+        await expect(page.locator(".chat-scene .chat-dock")).toBeVisible();
       } else if (scenario === "switch identity") {
         await page.evaluate(() => {
           localStorage.removeItem("family-chat:session");

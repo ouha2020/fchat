@@ -11,7 +11,7 @@ for (const [width, language, title, photo, admin] of [
   [390, "zh", "个人页", "上传头像", "管理员"],
   [430, "en", "My profile", "Add photo", "Admin"],
 ] as const) {
-  test("profile shows identity and settings without calendar summaries or shortcuts in " + language, async ({ page, app }) => {
+  test("profile keeps shortcuts in the dock and calendar summaries off the page in " + language, async ({ page, app }) => {
     await page.setViewportSize({ width, height: 780 });
     await page.addInitScript(simulateDeviceLanguage, language);
     await page.goto("/me");
@@ -23,8 +23,10 @@ for (const [width, language, title, photo, admin] of [
     await expect(identity).not.toContainText(/このブラウザ|身份保存在|saved in this browser/);
     await expect(page.locator("#settings-heading")).toBeVisible();
     await expect(page.locator('a[href^="/settings"], a[href="/me"]')).toHaveCount(0);
-    await expect(page.locator("header a")).toHaveCount(1);
-    await expect(page.locator('a[href^="/schedule"], a[href^="/album"], a[href^="/members"]')).toHaveCount(0);
+    await expect(page.locator("header a")).toHaveCount(0);
+    expect(await page.locator('a[href^="/schedule"], a[href^="/album"], a[href^="/members"]').evaluateAll(
+      links => links.map(link => [link.closest("nav")?.classList.contains("family-dock"), link.getAttribute("href")])
+    )).toEqual([[true, "/album"], [true, "/schedule"]]);
     await expect(page.getByRole("heading", { name: /今天我负责|今日の担当|Assigned to me today/ })).toHaveCount(0);
     expect(app.count("get_personal_dashboard_for_member")).toBe(0);
     await expect(page.locator(".quick-links")).toHaveCount(0);
@@ -384,7 +386,7 @@ test("system health drops stale clipboard success, clears secret on pagehide and
   expect(reads).toBe(1);
 });
 
-test("album keeps a single back arrow beside the title and returns focus after the last photo is removed", async ({ page, app }) => {
+test("album uses the chat tab instead of a back arrow and returns focus after the last photo is removed", async ({ page, app }) => {
   app.album = [{
     id: "60000000-0000-4000-8000-000000000009",
     image_ref: "storage://chat-images/family/" + session.family_id + "/photo9.png",
@@ -393,21 +395,21 @@ test("album keeps a single back arrow beside the title and returns focus after t
   await page.goto("/chat");
   await page.locator('.chat-dock a[href="/album"]').click();
   const header = page.locator("header");
-  const back = header.getByRole("link", { name: "返回聊天", exact: true });
+  const back = page.locator('.family-dock a[href="/chat"]');
   await expect(back).toHaveAttribute("href", "/chat");
-  await expect(header.getByRole("link")).toHaveCount(1);
+  await expect(header.getByRole("link")).toHaveCount(0);
   await expect(back.locator("svg")).toBeVisible();
   await expect(back).toHaveText("");
   await expect(header).toContainText("1 张");
   const title = header.getByRole("heading", { name: "我的相册" });
   for (const width of [360, 390, 430]) {
     await page.setViewportSize({ width, height: 720 });
-    const arrow = (await back.boundingBox())!;
+    const tab = (await back.boundingBox())!;
     const heading = (await title.boundingBox())!;
-    expect(arrow.width).toBeGreaterThanOrEqual(44);
-    expect(arrow.height).toBeGreaterThanOrEqual(44);
-    expect(arrow.x + arrow.width).toBeLessThan(heading.x);
-    expect(Math.abs(arrow.y + arrow.height / 2 - heading.y - heading.height / 2)).toBeLessThan(1);
+    expect(tab.width).toBeGreaterThanOrEqual(44);
+    expect(tab.height).toBeGreaterThanOrEqual(44);
+    expect(tab.y).toBeGreaterThan(heading.y + heading.height);
+    expect(tab.y + tab.height).toBeLessThanOrEqual(720);
     expect(await header.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   }
   const thumb = page.getByRole("button", { name: /^第 1 张照片/ });
@@ -556,7 +558,7 @@ test("album warm empty state shows sprout frame card and links back to chat", as
   await page.setViewportSize({ width: 360, height: 740 });
   await page.goto("/album");
   await expect(page.getByRole("heading", { name: "还没有收入相册的照片" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "返回聊天", exact: true }).last()).toHaveAttribute("href", "/chat");
+  await expect(page.locator('.family-dock a[href="/chat"]')).toHaveAttribute("href", "/chat");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
 });
 
